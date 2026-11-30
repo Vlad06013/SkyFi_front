@@ -10,7 +10,13 @@
     @pointerdown="onPlayerDragStart"
     @pointermove="onClipPointerMove"
   >
-    <img v-if="clipActive && clipPoster && !expandedFrame" class="clip-bg" :src="clipPoster" alt="">
+    <img
+      v-if="clipActive && coverShown(clipPoster) && !expandedFrame"
+      class="clip-bg"
+      :src="clipPoster"
+      alt=""
+      @error="markCoverBroken(clipPoster)"
+    >
     <div v-if="clipActive" class="clip-scrim" />
     <div v-if="clipActive" ref="clipHostEl" class="clip-host" />
     <!-- Раскадровка выключена для проверки тормозов на телевизоре.
@@ -170,8 +176,13 @@
         <template v-if="layer === 'queue'">
           <div class="p-now">
             <div class="thumb" :style="{ background: coverVar(current.source_type) }">
-              <img v-if="current.type === 'track'" :src="trackCover(current)" alt="">
-              <img v-else-if="current.cover_url" :src="resolveUrl(current.cover_url)" alt="">
+              <img
+                v-if="coverShown(queueRowCover(current))"
+                :src="queueRowCover(current)"
+                alt=""
+                @error="markCoverBroken(queueRowCover(current))"
+              >
+              <span v-else class="cover-fallback"><span>{{ title }}</span></span>
               <SourceBadge :source="current.source_type" />
             </div>
             <div class="track-meta">
@@ -252,7 +263,13 @@
           class="cover-big"
           :style="{ background: coverVar(current.source_type) }"
         >
-          <img v-if="current.type === 'track'" :src="trackCover(current, 1000)" alt="">
+          <img
+            v-if="coverShown(stageCover)"
+            :src="stageCover"
+            alt=""
+            @error="markCoverBroken(stageCover)"
+          >
+          <span v-else class="cover-fallback"><span>{{ title }}</span></span>
           <SourceBadge :source="current.source_type" />
           <div v-if="audioLoading || clipBuffering" class="clip-spinner" aria-hidden="true">
             <svg class="spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">

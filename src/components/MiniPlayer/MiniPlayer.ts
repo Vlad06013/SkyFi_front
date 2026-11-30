@@ -3,9 +3,10 @@ import { storeToRefs } from 'pinia';
 import { usePlayerStore } from '@/stores/player';
 import { clipBuffering, clipFrameReady, clipSurface, setMiniClipHost } from '@/composables/useVideoPlayback';
 import ClipLikeMenu from '@/components/ClipLikeMenu/ClipLikeMenu.vue';
+import { useCoverFallback } from '@/composables/useCoverFallback';
 import { useResolvedClip } from '@/composables/useResolvedClip';
 import { trackPointer } from '@/lib/pointer-drag';
-import { artistsLine, coverVar, trackCover } from '@/lib/cover';
+import { artistsLine, coverVar, snapshotCover } from '@/lib/cover';
 import { resolveUrl } from '@/lib/endpoints';
 import SourceBadge from '@/components/SourceBadge/SourceBadge.vue';
 import type { AnySnapshot } from '@/types';
@@ -43,6 +44,8 @@ export default defineComponent({
     let lastDx = 0;
     let settleTimer: ReturnType<typeof setTimeout> | null = null;
 
+    const { markCoverBroken, coverShown } = useCoverFallback();
+
     const panes = computed(() => {
       const now = current.value;
       if (!now) return [];
@@ -53,6 +56,10 @@ export default defineComponent({
           currentPane && pair.value
             ? videoLine.value
             : `${artistsLine(snapshot.artists)}${snapshot.type === 'video' ? ' · клип' : ''}`,
+        cover:
+          currentPane && clipActive.value && snapshot.type !== 'video' && clipCover.value
+            ? clipCover.value
+            : snapshotCover(snapshot),
       });
       return [
         toPane(previewPrevious.value ?? now),
@@ -274,7 +281,8 @@ export default defineComponent({
       onClipHost,
       trackEl,
       coverVar,
-      trackCover,
+      coverShown,
+      markCoverBroken,
       resolveUrl,
       onDragStart,
       onScroll,

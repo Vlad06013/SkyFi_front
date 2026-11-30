@@ -11,6 +11,7 @@ import { getAudioElement } from '@/composables/useAudioPlayback';
 import { useLyrics } from '@/composables/useLyrics';
 import { useMediaMenu } from '@/composables/useMediaMenu';
 import { clipBuffering, clipFrameReady, clipSurface, getClipVideoElement, setClipHost } from '@/composables/useVideoPlayback';
+import { useCoverFallback } from '@/composables/useCoverFallback';
 import { useResolvedClip } from '@/composables/useResolvedClip';
 import { aheadRanges } from '@/lib/buffer-ranges';
 import { coverVar, artistsLine, trackCover } from '@/lib/cover';
@@ -91,6 +92,13 @@ export default defineComponent({
     });
     const { pair, trackLine, videoLine, trackLiked, videoLiked, liked, likeMenu, onHeart, closeLikeMenu, likeSide } =
       useResolvedClip();
+    const { markCoverBroken, coverShown } = useCoverFallback();
+    const stageCover = computed(() => {
+      const snap = current.value;
+      if (!snap) return '';
+      if (snap.type === 'track') return trackCover(snap, 1000);
+      return resolveUrl(snap.cover_url);
+    });
     const repeatLabel = computed(() => {
       if (state.value.repeat_mode === 'one') return 'повтор одного';
       if (state.value.repeat_mode === 'all') return 'повтор всех';
@@ -680,6 +688,9 @@ export default defineComponent({
       queueSheetStyle,
       topLabel,
       clipPoster,
+      stageCover,
+      coverShown,
+      markCoverBroken,
       coverVar,
       artistsLine,
       trackCover,

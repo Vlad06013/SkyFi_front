@@ -7,7 +7,13 @@
         class="tv-clip-host"
         :class="{ 'is-frame': homeFrame }"
       />
-      <img v-if="showHomePoster" class="tv-clip-poster" :src="coverSrc" alt="">
+      <img
+        v-if="showHomePoster && coverShown(coverSrc)"
+        class="tv-clip-poster"
+        :src="coverSrc"
+        alt=""
+        @error="markCoverBroken(coverSrc)"
+      >
       <div v-if="clipActive" class="tv-clip-shade" />
       <div class="tv-hero-copy" :inert="clipWatch || undefined">
         <div class="tv-kicker">{{ clipActive ? 'Клип' : (current ? 'Сейчас играет' : 'Волна') }}</div>
@@ -49,7 +55,8 @@
       </div>
       <div v-if="!clipActive && current" class="tv-disc" :class="{ 'is-on': playing }" aria-hidden="true">
         <span class="tv-face" :style="{ background: coverVar(current.source_type) }">
-          <img v-if="discCover" :src="discCover" alt="">
+          <img v-if="coverShown(discCover)" :src="discCover" alt="" @error="markCoverBroken(discCover)">
+          <span v-else class="cover-fallback"><span>{{ title }}</span></span>
           <SourceBadge :source="current.source_type" />
         </span>
       </div>
@@ -107,7 +114,15 @@
             class="home-clip-host"
             :class="{ 'is-frame': homeFrame }"
           />
-          <img v-if="coverSrc" class="home-cover" :class="{ 'is-behind': homeFrame }" :src="coverSrc" alt="">
+          <img
+            v-if="coverShown(coverSrc)"
+            class="home-cover"
+            :class="{ 'is-behind': homeFrame }"
+            :src="coverSrc"
+            alt=""
+            @error="markCoverBroken(coverSrc)"
+          >
+          <span v-else-if="current && !homeFrame" class="cover-fallback"><span>{{ title }}</span></span>
           <SourceBadge v-if="current" :source="current.source_type" />
           <div v-if="audioLoading || clipBuffering" class="clip-spinner" aria-hidden="true">
             <svg class="spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">

@@ -77,6 +77,11 @@
 .mini-player .thumb {
   position: relative;
   overflow: hidden;
+  container-type: size;
+}
+
+.mini-player .thumb :deep(.src) {
+  z-index: 3;
 }
 
 .mp-clip-host {

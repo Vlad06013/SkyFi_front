@@ -29,6 +29,11 @@
   display: block;
 }
 
+.wave-disc .cover,
+.tv-face {
+  container-type: size;
+}
+
 .home-cover {
   z-index: 2;
   pointer-events: none;

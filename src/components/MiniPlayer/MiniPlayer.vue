@@ -22,20 +22,17 @@
               :class="{ 'is-frame': miniFrame }"
             />
             <img
-              v-if="index === 1 && clipActive && clipCover && pane.snapshot.type !== 'video'"
+              v-if="coverShown(pane.cover)"
               class="mp-cover"
-              :class="{ 'is-behind': miniFrame }"
-              :src="clipCover"
+              :class="{ 'is-behind': index === 1 && miniFrame }"
+              :src="pane.cover"
               alt=""
+              @error="markCoverBroken(pane.cover)"
             >
+            <span v-else-if="!(index === 1 && miniFrame)" class="cover-fallback">
+              <span>{{ pane.snapshot.title }}</span>
+            </span>
             <template v-if="pane.snapshot.type === 'video'">
-              <img
-                v-if="pane.snapshot.cover_url"
-                class="mp-cover"
-                :class="{ 'is-behind': index === 1 && miniFrame }"
-                :src="resolveUrl(pane.snapshot.cover_url)"
-                alt=""
-              >
               <div v-if="index === 1 && clipBuffering" class="clip-spinner" aria-hidden="true">
                 <svg class="spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
                   <circle cx="12" cy="12" r="8" opacity=".25" />
@@ -50,7 +47,6 @@
               </span>
             </template>
             <template v-else>
-              <img v-if="pane.snapshot.type === 'track'" :src="trackCover(pane.snapshot)" alt="">
               <SourceBadge :source="pane.snapshot.source_type" />
               <div v-if="index === 1 && (audioLoading || clipBuffering)" class="clip-spinner" aria-hidden="true">
                 <svg class="spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">

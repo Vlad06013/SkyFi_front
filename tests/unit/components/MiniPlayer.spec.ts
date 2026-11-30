@@ -39,6 +39,65 @@ async function frames(count: number) {
   }
 }
 
+describe('components/MiniPlayer — обложка', () => {
+  it('без обложки пишет название трека и не рисует картинку', async () => {
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    const player = usePlayerStore();
+    player.state = {
+      ...player.state,
+      current_snapshot: { ...track('t1'), title: 'Кукушка' },
+      is_playing: false,
+    };
+
+    const wrapper = mount(MiniPlayer, { global: { plugins: [pinia] } });
+    await nextTick();
+
+    const playing = wrapper.findAll('.mp-pane')[1];
+    expect(playing?.find('img').exists()).toBe(false);
+    expect(playing?.get('.cover-fallback').text()).toBe('Кукушка');
+  });
+
+  it('есть обложка — картинка, без подписи на подложке', async () => {
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    const player = usePlayerStore();
+    player.state = {
+      ...player.state,
+      current_snapshot: { ...track('t1'), title: 'Кукушка', cover_url: 'https://cdn.example/c.jpg' },
+      is_playing: false,
+    };
+
+    const wrapper = mount(MiniPlayer, { global: { plugins: [pinia] } });
+    await nextTick();
+
+    const playing = wrapper.findAll('.mp-pane')[1];
+    expect(playing?.get('img').attributes('src')).toBe('https://cdn.example/c.jpg');
+    expect(playing?.find('.cover-fallback').exists()).toBe(false);
+  });
+
+  it('битая ссылка обложки сменяется названием', async () => {
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    const player = usePlayerStore();
+    player.state = {
+      ...player.state,
+      current_snapshot: { ...track('t1'), title: 'Кукушка', cover_url: 'https://cdn.example/missing.jpg' },
+      is_playing: false,
+    };
+
+    const wrapper = mount(MiniPlayer, { global: { plugins: [pinia] } });
+    await nextTick();
+
+    const playing = wrapper.findAll('.mp-pane')[1];
+    await playing?.get('img').trigger('error');
+    await nextTick();
+
+    expect(playing?.find('img').exists()).toBe(false);
+    expect(playing?.get('.cover-fallback').text()).toBe('Кукушка');
+  });
+});
+
 describe('components/MiniPlayer — кнопка play', () => {
   it('видимый дубль текущего трека показывает паузу и тоглит', async () => {
     const pinia = createPinia();

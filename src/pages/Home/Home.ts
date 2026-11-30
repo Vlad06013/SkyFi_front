@@ -7,6 +7,7 @@ import { useOnlineStore } from '@/stores/online';
 import { useLayoutStore } from '@/stores/layout';
 import { useFavoritesStore } from '@/stores/favorites';
 import ClipLikeMenu from '@/components/ClipLikeMenu/ClipLikeMenu.vue';
+import { useCoverFallback } from '@/composables/useCoverFallback';
 import { useResolvedClip } from '@/composables/useResolvedClip';
 import { clipBuffering, clipFrameReady, clipSurface, resyncClipAttachment, setHomeClipHost } from '@/composables/useVideoPlayback';
 import { artistsLine, coverVar, sourceTitle, trackCover } from '@/lib/cover';
@@ -28,6 +29,7 @@ export default defineComponent({
     const { togglePlay, openExpanded, skipNext, skipPrevious } = player;
     const { pair, trackLine, videoLine, trackLiked, videoLiked, liked, likeMenu, onHeart, closeLikeMenu, likeSide } =
       useResolvedClip();
+    const { markCoverBroken, coverShown } = useCoverFallback();
 
     // Волна — отдельный режим с серверной ротацией (api.md §14). Кнопка
     // входа висит, пока плеер не в волне; любое включение трека вне волны
@@ -284,6 +286,8 @@ export default defineComponent({
       homeFrame: computed(() => clipFrameReady.value && clipSurface.value === 'home'),
       showHomePoster: computed(() => clipActive.value && !player.expanded && !(clipFrameReady.value && clipSurface.value === 'home') && coverSrc.value !== ''),
       coverSrc,
+      coverShown,
+      markCoverBroken,
       discCover,
       heroMeta,
       isTv,

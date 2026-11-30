@@ -167,6 +167,16 @@
   height: min(100cqw, 100cqh);
   border-radius: var(--radius-l);
   border: 1px solid var(--color-border);
+  container-type: size;
+}
+
+.now-playing .p-now .thumb {
+  container-type: size;
+}
+
+.now-playing .cover-big :deep(.src),
+.now-playing .p-now .thumb :deep(.src) {
+  z-index: 3;
 }
 
 .now-footer {
