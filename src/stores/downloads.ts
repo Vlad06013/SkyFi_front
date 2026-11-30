@@ -79,6 +79,23 @@ export const useDownloadsStore = defineStore('downloads', () => {
     return trackRows.value.some((row) => row.key === key);
   }
 
+  function downloadedKeys() {
+    return new Set(trackRows.value.map((row) => row.key));
+  }
+
+  /** Связь трека с владельцем. Память сразу, запись в базу не ждёт проверки файла. */
+  function linkExisting(trackKeys: string[], ownerKey: string) {
+    const writes: Promise<void>[] = [];
+    for (const trackKey of trackKeys) {
+      const id = linkId(trackKey, ownerKey);
+      if (links.value.some((link) => link.id === id)) continue;
+      const row: LinkRecord = { id, trackKey, ownerKey };
+      links.value = [...links.value, row];
+      writes.push(saveLinkRecord(row));
+    }
+    return writes;
+  }
+
   function linkedCount(ownerKey: string) {
     return links.value.filter(
       (link) => link.ownerKey === ownerKey && trackRows.value.some((row) => row.key === link.trackKey),
@@ -300,30 +317,21 @@ export const useDownloadsStore = defineStore('downloads', () => {
   }
 
   async function addLink(trackKey: string, ownerKey: string) {
-    const id = linkId(trackKey, ownerKey);
-    if (links.value.some((link) => link.id === id)) return;
-    const row: LinkRecord = { id, trackKey, ownerKey };
-    links.value = [...links.value, row];
-    await saveLinkRecord(row);
+    await Promise.all(linkExisting([trackKey], ownerKey));
   }
 
   async function saveTrack(snapshot: TrackSnapshot, ownerKey: string, signal: AbortSignal, report: boolean) {
     if (signal.aborted) aborted();
-    // Повторная загрузка: трек с файлом, связью и обложкой пропускаем
-    // целиком — без файловых/сетевых проверок на каждый из 500+ треков
-    // (publishCover/openDownload на трек растягивал прогон на минуты).
     const key = entityKey(snapshot);
-    const row = trackRows.value.find((item) => item.key === key);
-    const linked = links.value.some((link) => link.trackKey === key && link.ownerKey === ownerKey);
-    if (row && linked && (row.coverPath || !coverUrlOf(snapshot))) {
-      if (report) finishFile();
+    // Уже в индексе — файл не открываем и обложку не перепроверяем.
+    // Недостающие обложки добирает repairCovers, не прогон «скачать всё».
+    if (hasTrack(key)) {
+      await addLink(key, ownerKey);
       return;
     }
-    // «Что сейчас качается» для плашки библиотеки: без неё прогон уже
-    // скачанного (проверка связей/обложек) выглядел мёртвым зависанием.
     if (report && bulk.value) bulk.value = { ...bulk.value, current: snapshot.title };
     await storeFile(snapshot, signal);
-    await addLink(entityKey(snapshot), ownerKey);
+    await addLink(key, ownerKey);
     await ensureCover(snapshot, signal);
     if (report) finishFile();
   }
@@ -368,31 +376,50 @@ export const useDownloadsStore = defineStore('downloads', () => {
   }
 
   async function runCollection(snapshot: CollectionSnapshot, signal: AbortSignal, report: boolean) {
-    const listed = await listTracks(snapshot, signal);
-    const key = entityKey(listed.entity);
+    const key = entityKey(snapshot);
     const prev = collections.value.find((item) => item.key === key);
+    // Список уже записан и каждый ключ есть в индексе: файлы не трогаем и
+    // детали альбома заново не запрашиваем.
+    if (prev?.trackKeys?.length && prev.total > 0 && prev.trackKeys.length >= prev.total) {
+      const have = downloadedKeys();
+      if (prev.trackKeys.every((trackKey) => have.has(trackKey))) {
+        await Promise.all(linkExisting(prev.trackKeys, key));
+        return false;
+      }
+    }
+    const listed = await listTracks(snapshot, signal);
+    const listedKey = entityKey(listed.entity);
+    const stored = collections.value.find((item) => item.key === listedKey);
+    const trackKeys = listed.tracks.map((track) => entityKey(track));
     await rememberCollection({
-      key,
+      key: listedKey,
       snapshot: listed.entity,
       total: listed.tracks.length,
-      coverPath: prev?.coverPath ?? null,
-      coverMime: prev?.coverMime ?? null,
+      coverPath: stored?.coverPath ?? null,
+      coverMime: stored?.coverMime ?? null,
       searchQuery: collectionSearchQuery(listed.entity, []),
-      trackKeys: listed.tracks.map((track) => entityKey(track)),
+      trackKeys,
     });
-    if (report) addTotal(listed.tracks.length);
-    await ensureCover(listed.entity, signal);
+    const have = downloadedKeys();
+    const pending = listed.tracks.filter((track) => !have.has(entityKey(track)));
+    const linkWrites = linkExisting(
+      trackKeys.filter((trackKey) => have.has(trackKey)),
+      listedKey,
+    );
+    if (report) addTotal(pending.length);
     let failed = false;
-    for (const track of listed.tracks) {
+    for (const track of pending) {
       if (signal.aborted) aborted();
       try {
-        await saveTrack(track, key, signal, report);
+        await saveTrack(track, listedKey, signal, report);
       } catch (error) {
         if (isDownloadAbort(error) || signal.aborted) throw error;
         failed = true;
       }
     }
-    await refreshCollectionQuery(key);
+    if (!signal.aborted) await ensureCover(listed.entity, signal);
+    await Promise.all(linkWrites);
+    await refreshCollectionQuery(listedKey);
     return failed;
   }
 
@@ -411,11 +438,14 @@ export const useDownloadsStore = defineStore('downloads', () => {
   }
 
   async function downloadAllTracks(list: TrackSnapshot[]) {
+    const have = downloadedKeys();
+    const pending = list.filter((track) => !have.has(entityKey(track)));
+    if (!pending.length) return;
     const controller = beginBulk('tracks');
     try {
-      addTotal(list.length);
+      addTotal(pending.length);
       let failed = false;
-      for (const track of list) {
+      for (const track of pending) {
         if (controller.signal.aborted) return;
         try {
           await saveTrack(track, entityKey(track), controller.signal, true);
@@ -431,10 +461,12 @@ export const useDownloadsStore = defineStore('downloads', () => {
   }
 
   async function downloadAllCollections(kind: 'albums' | 'playlists', list: CollectionSnapshot[]) {
+    const pending = list.filter((item) => !isEntityDownloaded(item.type, item.source_type, item.source_id));
+    if (!pending.length) return;
     const controller = beginBulk(kind);
     try {
       let failed = false;
-      for (const item of list) {
+      for (const item of pending) {
         if (controller.signal.aborted) return;
         try {
           if (await runCollection(item, controller.signal, true)) failed = true;
