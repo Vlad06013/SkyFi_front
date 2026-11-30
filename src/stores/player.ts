@@ -8,6 +8,7 @@ import * as waveApi from '@/api/wave';
 import type { VideoHls, VideoStream } from '@/api/videos';
 import type { ClipAudioTrack } from '@/lib/hls-engine';
 import { fetchFavorites } from '@/api/favorites';
+import { warmCoverImages } from '@/lib/cover';
 import { fetchContextPage, resolveContext } from '@/lib/context-resolver';
 import {
   orderedContext,
@@ -1483,21 +1484,15 @@ export const usePlayerStore = defineStore('player', () => {
     return !desyncGracePassed.value;
   });
 
-  /** Экстраполированная позиция: целые секунды, тик раз в секунду.
-   *  Никакой миллисекундной математики от штампов — только целочисленный
-   *  счётчик от якоря. */
+  /** Позиция в целых секундах.
+   *  Активное устройство показывает только то, что сообщил элемент
+   *  (timeupdate → anchorFromAudio). Часы сами по себе не тикают: событие
+   *  playing залипает, пока клип ещё не отдал ни кадра, и полоса росла
+   *  в тишине без звука и без HLS. Пульт своего потока не имеет — его
+   *  зеркало по-прежнему идёт по часам между репортами. */
   const extrapolatedPosition = computed(() => {
     if (!state.value.is_playing) return anchor.value;
-    // Позиция идёт только когда звук реально идёт: пока качается ссылка или
-    // ждём первый кадр, ползунок стоит — иначе полоска растёт на обложке со
-    // спиннером. Пульт видео не грузит (потоки — только на активном,
-    // optimizations.md «Клипы только на активном») — его зеркало тикает
-    // по часам, как аудио-зеркало.
-    const loading =
-      !audioPlaying.value || engineLoading.value || streamWarming.value || playbackStalled.value;
-    if (isActiveDevice.value && loading) {
-      return anchor.value;
-    }
+    if (isActiveDevice.value) return anchor.value;
     // Кламп снизу: между применением якоря и ближайшим тиком тикера
     // nowTick ещё отстоит от anchorAt — floor давал бы −1 и позиция
     // на секунду прыгала назад.
@@ -1949,6 +1944,7 @@ export const usePlayerStore = defineStore('player', () => {
     clipAudioId.value = null;
     setClipStreams(streams);
     setClipHls(null);
+    warmCoverImages([video.cover_url, ...clipAlternatives.value.map((item) => item.cover_url)]);
   }
 
   /** Клипа нет (video: null) или резолв упал — остаёмся на аудио, индикатор в плеере. */

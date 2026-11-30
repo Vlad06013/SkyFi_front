@@ -145,12 +145,7 @@
           >
           <CoverMark v-else-if="current && !homeFrame" />
           <SourceBadge v-if="current" :source="current.source_type" />
-          <div v-if="audioLoading || clipBuffering" class="clip-spinner" aria-hidden="true">
-            <svg class="spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
-              <circle cx="12" cy="12" r="8" opacity=".25" />
-              <path d="M12 4a8 8 0 0 1 8 8" stroke-linecap="round" />
-            </svg>
-          </div>
+          <ClipSpinner v-if="audioLoading || ((clipMode || clipActive) && clipBuffering)" :percent="clipBuffering ? clipBufferPercent : null" />
         </div>
       </div>
       <div class="wave-name">

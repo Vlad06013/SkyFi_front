@@ -5,7 +5,7 @@ import * as playerApi from '@/api/player';
 import * as audioApi from '@/api/audio';
 import * as videosApi from '@/api/videos';
 import { useAudioPlayback } from '@/composables/useAudioPlayback';
-import { useVideoPlayback } from '@/composables/useVideoPlayback';
+import { getClipVideoElement, useVideoPlayback, clipBuffering, clipBufferPercent, clipFrameReady } from '@/composables/useVideoPlayback';
 import { useAuthStore } from '@/stores/auth';
 import { useDevicesStore } from '@/stores/devices';
 import { usePlayerStore } from '@/stores/player';
@@ -50,6 +50,7 @@ vi.mock('@/lib/hls-engine', () => ({
   hlsSetAudioTrack: vi.fn(),
   hlsSetQuality: vi.fn(),
   hlsStatus: vi.fn(() => ({})),
+  hlsResumeFrags: vi.fn(() => null),
   hlsSupported: vi.fn(async () => false),
   setHlsHooks: vi.fn(),
 }));
@@ -341,6 +342,9 @@ describe('useVideoPlayback: транспорт чистого видео', () =>
     await player.playSnapshot(brokenVideo, 'search');
     await vi.advanceTimersByTimeAsync(0);
     expect(useToastStore().toast?.title).toBe('Видео не найдено');
+    expect(clipBuffering.value).toBe(false);
+    getClipVideoElement()?.dispatchEvent(new Event('waiting'));
+    expect(clipBuffering.value).toBe(false);
   });
 
   it('клип переживает потерю и возврат роли активного: поток поднимается заново', async () => {
@@ -397,5 +401,108 @@ describe('useVideoPlayback: транспорт чистого видео', () =>
     player.state = { ...player.state, active_device_id: 'uuid-1' };
     await vi.advanceTimersByTimeAsync(0);
     expect(player.audioPlaying).toBe(true);
+  });
+
+  it('перемотка внутри буфера гасит спиннер, не дожидаясь конца ролика', async () => {
+    const scope = effectScope();
+    const player = usePlayerStore();
+    player.state = { ...player.state, active_device_id: 'uuid-1' };
+    scope.run(() => useVideoPlayback());
+
+    const seekClip: VideoSnapshot = { ...video, source_id: 'v-seek-buf' };
+    playSnapshotMock.mockResolvedValue({
+      state: { ...player.state, current_snapshot: { ...seekClip }, is_playing: true, active_device_id: 'uuid-1' },
+      queue: [],
+    } as never);
+    fetchVideoStreamsMock.mockResolvedValue({
+      streams: [{ quality: 720, url: 'https://cdn.test/v-seek-buf.mp4' }],
+      hls: null,
+      ttl_sec: 300,
+    } as never);
+
+    await player.playSnapshot(seekClip, 'search');
+    await vi.advanceTimersByTimeAsync(0);
+
+    const el = getClipVideoElement();
+    expect(el).not.toBeNull();
+    // Кадр этого ролика уже на экране — как после обычного просмотра.
+    clipFrameReady.value = true;
+    clipBuffering.value = false;
+    Object.defineProperty(el!, 'readyState', { configurable: true, get: () => 4 });
+
+    el!.dispatchEvent(new Event('waiting'));
+    expect(clipBuffering.value).toBe(true);
+
+    el!.dispatchEvent(new Event('seeked'));
+    expect(clipBuffering.value).toBe(false);
+  });
+
+  it('вне буфера спиннер показывает долю сегмента на этой позиции', async () => {
+    const { hlsResumeFrags } = await import('@/lib/hls-engine');
+    vi.mocked(hlsResumeFrags).mockReturnValue([{ start: 10, end: 15, loaded: 400, total: 1000 }]);
+
+    const scope = effectScope();
+    const player = usePlayerStore();
+    player.state = { ...player.state, active_device_id: 'uuid-1' };
+    scope.run(() => useVideoPlayback());
+
+    const stallClip: VideoSnapshot = { ...video, source_id: 'v-stall-pct' };
+    playSnapshotMock.mockResolvedValue({
+      state: { ...player.state, current_snapshot: { ...stallClip }, is_playing: true, active_device_id: 'uuid-1' },
+      queue: [],
+    } as never);
+    fetchVideoStreamsMock.mockResolvedValue({
+      streams: [{ quality: 720, url: 'https://cdn.test/v-stall-pct.mp4' }],
+      hls: null,
+      ttl_sec: 300,
+    } as never);
+
+    await player.playSnapshot(stallClip, 'search');
+    await vi.advanceTimersByTimeAsync(0);
+
+    const el = getClipVideoElement();
+    expect(el).not.toBeNull();
+    let time = 12;
+    Object.defineProperty(el!, 'currentTime', {
+      configurable: true,
+      get: () => time,
+      set: (value: number) => {
+        time = value;
+      },
+    });
+    Object.defineProperty(el!, 'readyState', { configurable: true, get: () => 1 });
+    Object.defineProperty(el!, 'buffered', {
+      configurable: true,
+      get: () => ({ length: 0, start: () => 0, end: () => 0 }),
+    });
+
+    clipBuffering.value = false;
+    await vi.advanceTimersByTimeAsync(0);
+
+    el!.dispatchEvent(new Event('waiting'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(clipBuffering.value).toBe(true);
+    expect(clipBufferPercent.value).toBe(40);
+    scope.stop();
+  });
+
+  it('выключенные клипы и пауза гасят спиннер на треке', async () => {
+    const scope = effectScope();
+    const player = usePlayerStore();
+    player.state = { ...player.state, is_playing: true, active_device_id: 'uuid-1' };
+    player.clipMode = true;
+    scope.run(() => useVideoPlayback());
+
+    clipBuffering.value = true;
+    player.clipMode = false;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(clipBuffering.value).toBe(false);
+
+    player.clipMode = true;
+    clipBuffering.value = true;
+    player.state = { ...player.state, is_playing: false };
+    await vi.advanceTimersByTimeAsync(0);
+    expect(clipBuffering.value).toBe(false);
+    scope.stop();
   });
 });

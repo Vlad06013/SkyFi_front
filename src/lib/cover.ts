@@ -92,3 +92,20 @@ export function artistsLine(artists: { name: string }[] | null | undefined): str
   // Бэк не шлёт artists у artist-снапшотов (проверено curl'ом, api.md §9).
   return (artists ?? []).map((a) => a.name).join(', ');
 }
+
+/** Уже поставленные в загрузку обложки: лента и повторный резолв не качают их второй раз. */
+const warmedCovers = new Set<string>();
+
+/** Обложки резолва (текущий ролик и any_videos) качаем сразу, тем же URL,
+ *  что потом ставит лента в <img>. Иначе кадры стартуют только когда ленту открыли. */
+export function warmCoverImages(urls: Array<string | null | undefined>): void {
+  if (typeof Image === 'undefined') return;
+  for (const raw of urls) {
+    const url = resolveUrl(raw);
+    if (!url || warmedCovers.has(url)) continue;
+    warmedCovers.add(url);
+    const img = new Image();
+    img.decoding = 'async';
+    img.src = url;
+  }
+}

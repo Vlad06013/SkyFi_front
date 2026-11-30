@@ -1,5 +1,5 @@
 import { defineComponent, nextTick, onBeforeUnmount, ref, watch } from 'vue';
-import { Html5Qrcode } from 'html5-qrcode';
+import type { Html5Qrcode } from 'html5-qrcode';
 import AppSheet from '@/components/AppSheet/AppSheet.vue';
 
 function extractCode(text: string): string {
@@ -52,6 +52,10 @@ export default defineComponent({
         return;
       }
 
+      // Библиотека тяжёлая (~сотни КБ). Роутер тянет настройки вместе со
+      // всем приложением, поэтому статический импорт качался и на логине,
+      // и в избранном — хотя сканер ещё не открыт.
+      const { Html5Qrcode } = await import('html5-qrcode');
       scanner = new Html5Qrcode(element.id);
       try {
         await scanner.start(

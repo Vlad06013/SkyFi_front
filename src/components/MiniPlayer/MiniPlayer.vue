@@ -31,12 +31,7 @@
             >
             <CoverMark v-else-if="!(index === 1 && miniFrame)" />
             <template v-if="pane.snapshot.type === 'video'">
-              <div v-if="index === 1 && clipBuffering" class="clip-spinner" aria-hidden="true">
-                <svg class="spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
-                  <circle cx="12" cy="12" r="8" opacity=".25" />
-                  <path d="M12 4a8 8 0 0 1 8 8" stroke-linecap="round" />
-                </svg>
-              </div>
+              <ClipSpinner v-if="index === 1 && clipBuffering" :percent="clipBufferPercent" />
               <span class="vid-badge" aria-hidden="true">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                   <rect x="3" y="6" width="18" height="12" rx="2" />
@@ -46,12 +41,7 @@
             </template>
             <template v-else>
               <SourceBadge :source="pane.snapshot.source_type" />
-              <div v-if="index === 1 && (audioLoading || clipBuffering)" class="clip-spinner" aria-hidden="true">
-                <svg class="spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
-                  <circle cx="12" cy="12" r="8" opacity=".25" />
-                  <path d="M12 4a8 8 0 0 1 8 8" stroke-linecap="round" />
-                </svg>
-              </div>
+              <ClipSpinner v-if="index === 1 && (audioLoading || (clipMode && clipBuffering))" :percent="clipBuffering ? clipBufferPercent : null" />
             </template>
           </div>
           <div class="track-meta">

@@ -1,8 +1,9 @@
 import { computed, defineComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { storeToRefs } from 'pinia';
 import { usePlayerStore } from '@/stores/player';
-import { clipBuffering, clipFrameReady, clipSurface, setMiniClipHost } from '@/composables/useVideoPlayback';
+import { clipBuffering, clipBufferPercent, clipFrameReady, clipSurface, setMiniClipHost } from '@/composables/useVideoPlayback';
 import ClipLikeMenu from '@/components/ClipLikeMenu/ClipLikeMenu.vue';
+import ClipSpinner from '@/components/ClipSpinner/ClipSpinner.vue';
 import CoverMark from '@/components/CoverMark/CoverMark.vue';
 import { useCoverFallback } from '@/composables/useCoverFallback';
 import { useResolvedClip } from '@/composables/useResolvedClip';
@@ -19,10 +20,10 @@ const settleDebounceMs = 90;
 
 export default defineComponent({
   name: 'MiniPlayer',
-  components: { ClipLikeMenu, CoverMark, SourceBadge },
+  components: { ClipLikeMenu, ClipSpinner, CoverMark, SourceBadge },
   setup() {
     const player = usePlayerStore();
-    const { current, previewNext, previewPrevious, progress, progressSmooth, clipActive, clipPlaybackVideo, audioLoading } =
+    const { current, previewNext, previewPrevious, progress, progressSmooth, clipActive, clipMode, clipPlaybackVideo, audioLoading } =
       storeToRefs(player);
     /** Превью клипа на треке: обложка видео-снапшота, пока нет кадра. */
     const clipCover = computed(() => resolveUrl(clipPlaybackVideo.value?.cover_url));
@@ -274,9 +275,11 @@ export default defineComponent({
       progress,
       progressSmooth,
       clipActive,
+      clipMode,
       clipCover,
       clipHostEl,
       clipBuffering,
+      clipBufferPercent,
       audioLoading,
       miniFrame: computed(() => clipFrameReady.value && clipSurface.value === 'mini'),
       onClipHost,

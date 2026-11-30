@@ -3,26 +3,137 @@ import { resolveUrl } from '@/lib/endpoints';
 /**
  * Прогрев «стартового набора» HLS для следующих треков (режим клипов):
  * манифест → init-сегмент → первые медиасегменты выбранной ступени и
- * аудиодорожки. Байты идут в дисковый кеш микросервиса (X-Cache: hit на
- * повторах) и в браузерный кеш (сегменты отдаются с max-age=3600) — скип
- * стартует почти мгновенно. Грузим строго последовательно (один запрос за
+ * аудиодорожки. Грузим строго последовательно (один запрос за
  * раз): лимит параллельных скачек микросервиса общий с живым
- * воспроизведением, отъедать его нельзя. Только по нетарифицируемой сети
- * (Wi-Fi): десятки мегабайт на LTE — не наша забота.
+ * воспроизведением, отъедать его нельзя. На мобильной сети греем ступень
+ * не выше 720 — ту же, с которой стартует воспроизведение.
+ *
+ * Байты держим в памяти и отдаём их hls.js напрямую (readWarmBody).
+ * Повторный запрос плейлиста у relay выпускает новые подписанные URL
+ * сегментов: дисковый кеш по старому адресу плееру не помогает, и старт
+ * снова ждёт холодный origin-pull 5–10 с. Свой текст плейлиста фиксирует
+ * те же адреса, по которым сегменты уже скачаны.
  */
 
-/** Сколько первых медиасегментов греем на каждую дорожку. */
-const WARM_SEGMENTS = 2;
+/** Сколько первых медиасегментов греем на каждую дорожку.
+ *  Это запас старта (~30 с), не «ещё пачка в сеть»: плеер читает именно
+ *  эти байты, а не качает их заново. */
+const WARM_SEGMENTS = 8;
+
+/** Потолок памяти прогрева: два следующих ролика по видео и аудио. */
+const WARM_BUDGET_BYTES = 80 * 1000 * 1000;
+
+interface WarmEntry {
+  keys: string[];
+  data: string | ArrayBuffer;
+  bytes: number;
+}
+
+const warmByKey = new Map<string, WarmEntry>();
+const warmOrder: WarmEntry[] = [];
+
+function aliasKeys(url: string): string[] {
+  const keys = [url];
+  try {
+    const parsed = new URL(url);
+    if (parsed.href !== url) keys.push(parsed.href);
+    // Сегмент relay — это /hls-seg?u=<googlevideo>. Подпись внутри u
+    // стабильна для одного текста плейлиста, внешний хост — нет.
+    const inner = parsed.searchParams.get('u');
+    if (inner) keys.push(`u:${inner}`);
+  } catch {
+    /* относительный адрес без базы храним как есть */
+  }
+  return keys;
+}
+
+function evictWarmBodies(): void {
+  let total = warmOrder.reduce((sum, entry) => sum + entry.bytes, 0);
+  while (total > WARM_BUDGET_BYTES && warmOrder.length > 1) {
+    const old = warmOrder.shift();
+    if (!old) break;
+    total -= old.bytes;
+    for (const key of old.keys) {
+      if (warmByKey.get(key) === old) warmByKey.delete(key);
+    }
+  }
+}
+
+/** Запомнить ответ прогрева. Плеер заберёт его без сети. */
+export function rememberWarmBody(url: string, data: string | ArrayBuffer): void {
+  const bytes = typeof data === 'string' ? data.length : data.byteLength;
+  const entry: WarmEntry = { keys: aliasKeys(url), data, bytes };
+  for (const key of entry.keys) warmByKey.set(key, entry);
+  warmOrder.push(entry);
+  evictWarmBodies();
+}
+
+/**
+ * Тело, скачанное прогревом. rangeEnd — как у hls.js, не включая последний
+ * байт (заголовок Range ставится до rangeEnd - 1). Нет записи → null,
+ * плеер идёт в сеть.
+ */
+export function readWarmBody(url: string, rangeStart?: number, rangeEnd?: number): string | ArrayBuffer | null {
+  const entry = lookupWarm(url);
+  if (!entry) return null;
+  if (typeof entry.data === 'string' || rangeStart == null) return entry.data;
+  const start = rangeStart;
+  const end = rangeEnd ?? entry.data.byteLength;
+  if (start <= 0 && end >= entry.data.byteLength) return entry.data;
+  if (start < 0 || end > entry.data.byteLength || start >= end) return null;
+  return entry.data.slice(start, end);
+}
+
+function lookupWarm(url: string): WarmEntry | undefined {
+  const direct = warmByKey.get(url);
+  if (direct) return direct;
+  try {
+    const parsed = new URL(url);
+    const byHref = warmByKey.get(parsed.href);
+    if (byHref) return byHref;
+    const inner = parsed.searchParams.get('u');
+    if (inner) return warmByKey.get(`u:${inner}`);
+  } catch {
+    /* не URL */
+  }
+  return undefined;
+}
+
+/** Сегмент или плейлист ответил ошибкой: больше не подсовывать его тело. */
+export function forgetWarmUrl(url: string): void {
+  const entry = lookupWarm(url);
+  if (!entry) return;
+  for (const key of entry.keys) {
+    if (warmByKey.get(key) === entry) warmByKey.delete(key);
+  }
+  const index = warmOrder.indexOf(entry);
+  if (index >= 0) warmOrder.splice(index, 1);
+}
+
+/** Тестам. */
+export function clearWarmBodies(): void {
+  warmByKey.clear();
+  warmOrder.length = 0;
+}
 
 export interface HlsVariant {
   height: number | null;
   bandwidth: number;
   uri: string;
+  /** GROUP-ID из AUDIO= у этой ступени. У YouTube у каждой ступени своя группа. */
+  audioGroup: string | null;
+}
+
+export interface HlsAudio {
+  uri: string;
+  groupId: string | null;
+  isDefault: boolean;
 }
 
 export interface HlsMaster {
   variants: HlsVariant[];
-  /** Дефолтная (или первая) аудиодорожка EXT-X-MEDIA; null — звук в видео. */
+  audios: HlsAudio[];
+  /** Первая DEFAULT-дорожка. У YouTube таких несколько — для старта см. audioForVariant. */
   audioUri: string | null;
 }
 
@@ -34,32 +145,57 @@ function attr(line: string, name: string): string | null {
 /** Мастер-манифест: видео-ступени (RESOLUTION/BANDWIDTH + URI строкой ниже) и аудиодорожки. */
 export function parseMasterPlaylist(text: string): HlsMaster {
   const variants: HlsVariant[] = [];
-  const audio: { uri: string; isDefault: boolean }[] = [];
+  const audios: HlsAudio[] = [];
   const lines = text.split('\n');
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index].trim();
     if (line.startsWith('#EXT-X-MEDIA:') && attr(line, 'TYPE') === 'AUDIO') {
       const uri = attr(line, 'URI');
-      if (uri) audio.push({ uri, isDefault: attr(line, 'DEFAULT') === 'YES' });
+      if (uri) {
+        audios.push({
+          uri,
+          groupId: attr(line, 'GROUP-ID'),
+          isDefault: attr(line, 'DEFAULT') === 'YES',
+        });
+      }
       continue;
     }
     if (!line.startsWith('#EXT-X-STREAM-INF:')) continue;
     const resolution = attr(line, 'RESOLUTION');
     const heightMatch = resolution ? /x(\d+)/.exec(resolution) : null;
     const bandwidth = Number(attr(line, 'BANDWIDTH') ?? 0);
+    const audioGroup = attr(line, 'AUDIO');
     // URI варианта — следующая непустая строка (комментарии пропускаем).
     for (let next = index + 1; next < lines.length; next += 1) {
       const uri = lines[next].trim();
       if (!uri) continue;
       if (!uri.startsWith('#')) {
-        variants.push({ height: heightMatch ? Number(heightMatch[1]) : null, bandwidth, uri });
+        variants.push({
+          height: heightMatch ? Number(heightMatch[1]) : null,
+          bandwidth,
+          uri,
+          audioGroup,
+        });
         index = next;
       }
       break;
     }
   }
-  const defaultAudio = audio.find((track) => track.isDefault) ?? audio[0];
-  return { variants, audioUri: defaultAudio?.uri ?? null };
+  const defaultAudio = audios.find((track) => track.isDefault) ?? audios[0];
+  return { variants, audios, audioUri: defaultAudio?.uri ?? null };
+}
+
+/** Дорожка, которую hls.js включит вместе с выбранной ступенью.
+ *  YouTube ставит DEFAULT=YES нескольким группам сразу. Первая из них —
+ *  низкий itag, а ступень ссылается на другую (AUDIO="234"). Прогрев первой
+ *  оставляет плеер ждать холодный плейлист нужной группы. */
+export function audioForVariant(master: HlsMaster, variant: HlsVariant | null): string | null {
+  const group = variant?.audioGroup;
+  if (group) {
+    const match = master.audios.find((audio) => audio.groupId === group);
+    if (match) return match.uri;
+  }
+  return master.audioUri;
 }
 
 export interface HlsMediaStart {
@@ -128,46 +264,76 @@ export function isUnmeteredConnection(): boolean {
   return connection.type !== 'cellular';
 }
 
-async function fetchText(url: string): Promise<string | null> {
+/** Один зависший сегмент не держит очередь следующего клипа. */
+const WARM_FETCH_MS = 20_000;
+
+function abortError(): DOMException {
+  return new DOMException('The operation was aborted.', 'AbortError');
+}
+
+/** Ответ прогрева. Таймаут — пропуск этого URL. Отмена родителя — стоп всего набора. */
+async function fetchWarm(url: string, parent: AbortSignal): Promise<Response | null> {
+  if (parent.aborted) throw abortError();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), WARM_FETCH_MS);
+  const onAbort = () => controller.abort();
+  parent.addEventListener('abort', onAbort, { once: true });
   try {
-    const response = await fetch(url);
+    const response = await fetch(url, { signal: controller.signal });
     if (!response.ok) return null;
-    return await response.text();
+    return response;
   } catch {
+    if (parent.aborted) throw abortError();
     return null;
+  } finally {
+    clearTimeout(timer);
+    parent.removeEventListener('abort', onAbort);
   }
 }
 
-/** Тело вычитываем целиком: недочитанный ответ в браузерный кеш не ложится. */
-async function fetchBytes(url: string): Promise<void> {
-  try {
-    const response = await fetch(url);
-    if (response.ok) await response.arrayBuffer();
-  } catch {
-    /* прогрев молчит */
-  }
+async function fetchText(url: string, parent: AbortSignal): Promise<string | null> {
+  const response = await fetchWarm(url, parent);
+  if (!response) return null;
+  const text = await response.text();
+  rememberWarmBody(url, text);
+  return text;
+}
+
+/** Тело вычитываем целиком и оставляем плееру: повторный URL сегмента другой. */
+async function fetchBytes(url: string, parent: AbortSignal): Promise<void> {
+  const response = await fetchWarm(url, parent);
+  if (!response) return;
+  rememberWarmBody(url, await response.arrayBuffer());
 }
 
 /**
  * Прогреть стартовый набор манифеста: ступень под pickHeight + аудиодорожка.
  * Ошибки глотаем: это фоновый прогрев, воспроизведение не ждёт его.
  */
-export async function warmHlsStart(manifestUrl: string, pickHeight: number): Promise<void> {
+export async function warmHlsStart(
+  manifestUrl: string,
+  pickHeight: number,
+  signal?: AbortSignal,
+): Promise<void> {
+  const parent = signal ?? new AbortController().signal;
   const masterUrl = resolveUrl(manifestUrl);
-  const masterText = await fetchText(masterUrl);
-  if (!masterText) return;
+  const masterText = await fetchText(masterUrl, parent);
+  if (!masterText || parent.aborted) return;
   const master = parseMasterPlaylist(masterText);
   const playlists: string[] = [];
   const variant = pickVariant(master.variants, pickHeight);
   if (variant) playlists.push(new URL(variant.uri, masterUrl).toString());
-  if (master.audioUri) playlists.push(new URL(master.audioUri, masterUrl).toString());
+  const audioUri = audioForVariant(master, variant);
+  if (audioUri) playlists.push(new URL(audioUri, masterUrl).toString());
   for (const playlistUrl of playlists) {
-    const mediaText = await fetchText(playlistUrl);
+    if (parent.aborted) return;
+    const mediaText = await fetchText(playlistUrl, parent);
     if (!mediaText) continue;
     const start = parseMediaPlaylistStart(mediaText, WARM_SEGMENTS);
     const uris = [start.initUri, ...start.segmentUris].filter((uri): uri is string => uri != null);
     for (const uri of uris) {
-      await fetchBytes(new URL(uri, playlistUrl).toString());
+      if (parent.aborted) return;
+      await fetchBytes(new URL(uri, playlistUrl).toString(), parent);
     }
   }
 }

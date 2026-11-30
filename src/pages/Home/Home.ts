@@ -7,6 +7,7 @@ import { useOnlineStore } from '@/stores/online';
 import { useLayoutStore } from '@/stores/layout';
 import { useFavoritesStore } from '@/stores/favorites';
 import ClipLikeMenu from '@/components/ClipLikeMenu/ClipLikeMenu.vue';
+import ClipSpinner from '@/components/ClipSpinner/ClipSpinner.vue';
 import ClipStrip from '@/components/ClipStrip/ClipStrip.vue';
 import ClipVideosIcon from '@/components/ClipVideosIcon/ClipVideosIcon.vue';
 import CoverMark from '@/components/CoverMark/CoverMark.vue';
@@ -15,7 +16,7 @@ import { useClipChoices } from '@/composables/useClipChoices';
 import { useRevealTimer } from '@/composables/useRevealTimer';
 import { useCoverFallback } from '@/composables/useCoverFallback';
 import { useResolvedClip } from '@/composables/useResolvedClip';
-import { clipBuffering, clipFrameReady, clipSurface, resyncClipAttachment, setHomeClipHost } from '@/composables/useVideoPlayback';
+import { clipBuffering, clipBufferPercent, clipFrameReady, clipSurface, resyncClipAttachment, setHomeClipHost } from '@/composables/useVideoPlayback';
 import { artistsLine, coverVar, sourceTitle, trackCover } from '@/lib/cover';
 import { resolveUrl } from '@/lib/endpoints';
 import SourceBadge from '@/components/SourceBadge/SourceBadge.vue';
@@ -23,7 +24,7 @@ import type { TrackSnapshot } from '@/types';
 
 export default defineComponent({
   name: 'HomePage',
-  components: { ClipLikeMenu, ClipStrip, ClipVideosIcon, CoverMark, CoverSlot, SourceBadge },
+  components: { ClipLikeMenu, ClipSpinner, ClipStrip, ClipVideosIcon, CoverMark, CoverSlot, SourceBadge },
   setup() {
     const player = usePlayerStore();
     const online = useOnlineStore();
@@ -301,6 +302,7 @@ export default defineComponent({
       pokeStrip,
       clipWatch,
       clipBuffering,
+      clipBufferPercent,
       homeFrame: computed(() => clipFrameReady.value && clipSurface.value === 'home'),
       showHomePoster: computed(() => clipActive.value && !player.expanded && !(clipFrameReady.value && clipSurface.value === 'home') && coverSrc.value !== ''),
       coverSrc,

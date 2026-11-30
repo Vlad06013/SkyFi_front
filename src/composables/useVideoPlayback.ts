@@ -1,16 +1,18 @@
-import { ref, watch } from 'vue';
+import { onScopeDispose, ref, watch } from 'vue';
 import { fetchVideoStreams, resolveVideo } from '@/api/videos';
 import type { VideoHls, VideoStream } from '@/api/videos';
 import { ApiError, isOfflineError } from '@/api/http';
 import { getCachedClipResolve, cacheClipResolve, invalidateClipResolve } from '@/lib/clip-resolve-cache';
 import { bufferAheadSeconds } from '@/lib/buffer-ranges';
+import { resumeBufferPercent, timeInBuffered } from '@/lib/buffer-progress';
 import { resolveUrl } from '@/lib/endpoints';
-import { hlsDetach, hlsLoad, hlsResume, hlsSetAudioTrack, hlsSetQuality, hlsStatus, hlsSupported, setHlsHooks } from '@/lib/hls-engine';
+import { hlsDetach, hlsLoad, hlsResume, hlsResumeFrags, hlsSetAudioTrack, hlsSetQuality, hlsStatus, hlsSupported, setHlsHooks } from '@/lib/hls-engine';
 import { registerNetActivity } from '@/lib/net-log';
 import { noteExternalTransport, runOwned, runOwnedAsync } from '@/lib/media-keys';
 import { afterMediaUnlock, isAutoplayBlocked, markAutoplayBlocked } from '@/lib/media-unlock';
 import { snapshotKey } from '@/lib/playback-engine';
 import { holdScreenAwake, releaseScreenAwake } from '@/lib/screen-wake';
+import { clipLog } from '@/lib/clip-log';
 import { cacheVideoStreams, getCachedStream, invalidateStream } from '@/lib/stream-url-cache';
 import { useOnlineStore } from '@/stores/online';
 import { useLayoutStore } from '@/stores/layout';
@@ -54,6 +56,8 @@ let streamRetryKey: string | null = null;
 let streamRetries = 0;
 /** Видео, для которых HLS уже сдался: доигрываем прогрессивом, манифест не переподнимаем. */
 let progressiveOnlyKey: string | null = null;
+/** get-url ответил «нет видео»: повторный waiting не включает спиннер снова. */
+let failedStreamKey: string | null = null;
 /** Видео, по которым подсказка «обновите cookies» уже показана — не спамим на каждый get-url. */
 const cookiesHintShown = new Set<string>();
 /** Летящий запрос потоков: следующий его отменяет — при быстром скипе уходит только последний. */
@@ -80,6 +84,10 @@ const homeClipHost = ref<HTMLElement | null>(null);
 let playbackPark: HTMLElement | null = null;
 /** Элемент клипа ждёт данные при включённом воспроизведении — спиннер поверх видео. */
 export const clipBuffering = ref(false);
+/** Процент сегментов, которые держат плейхед. null — не закачка (уже в буфере или плейлиста нет). */
+export const clipBufferPercent = ref<number | null>(null);
+let bufferPercentArmed = false;
+let bufferPercentTimer: ReturnType<typeof setInterval> | null = null;
 /**
  * Первый кадр уже показан. До этого видео скрыто: чёрный кадр MSE не должен
  * закрывать обложку. Обложка стоит, пока не придёт реальный кадр.
@@ -119,15 +127,67 @@ function armOpening() {
  * но обложка поиска остаётся вместо кадра на сохранённой позиции.
  * Пока currentTime не на цели — не показываем чужой кадр.
  */
+function bufferedRanges(el: HTMLVideoElement): Array<{ start: number; end: number }> {
+  const ranges: Array<{ start: number; end: number }> = [];
+  for (let index = 0; index < el.buffered.length; index += 1) {
+    ranges.push({ start: el.buffered.start(index), end: el.buffered.end(index) });
+  }
+  return ranges;
+}
+
+/** Плейхед уже в скачанном куске: HAVE_FUTURE_DATA или попадание в buffered. */
+function playheadHasData(el: HTMLVideoElement): boolean {
+  if (el.readyState >= 3) return true;
+  return timeInBuffered(el.currentTime, bufferedRanges(el));
+}
+
+/** Доля байт сегментов на текущей позиции. Пока спиннер горит, байты
+ *  приходят без timeupdate — опрашиваем stats сегментов. */
+function publishBufferPercent(): void {
+  const el = video;
+  if (!clipBuffering.value || !el) {
+    clipBufferPercent.value = null;
+    return;
+  }
+  clipBufferPercent.value = resumeBufferPercent(el.currentTime, bufferedRanges(el), hlsResumeFrags());
+}
+
+function streamGaveUp(): boolean {
+  const snap = usePlayerStore().clipPlaybackVideo;
+  return !!snap && failedStreamKey === snapshotKey(snap);
+}
+
+/** Кадр уже на экране, а перемотка попала в буфер. waiting при таком seek
+ *  зажигает спиннер, playing часто не повторяется — элемент и так играл —
+ *  и крутилка висела до конца ролика. */
+function settleBufferedSeek(el: HTMLVideoElement) {
+  if (!openingArmed() || !clipFrameReady.value || !playheadHasData(el)) return;
+  const store = usePlayerStore();
+  store.setPlaybackStalled(false, el.currentTime);
+  releaseBuffering();
+}
+
 /** Пока летит resolve, спиннер держим: события старого ролика его не снимают. */
 function releaseBuffering() {
-  if (usePlayerStore().clipStatus === 'resolving') return;
+  const store = usePlayerStore();
+  if (store.clipStatus === 'resolving') return;
+  // «Видео не найдено» и прочий отказ get-url: кадра не будет, крутить нечего.
+  if (store.clipStatus === 'unavailable' || streamGaveUp()) {
+    clipBuffering.value = false;
+    return;
+  }
+  // Пока клип должен играть и кадра нет — спиннер не снимаем. playing
+  // прошлого ролика и «источник уже есть» иначе оставляли обложку
+  // без крутилки и без нового запроса.
+  if (store.state.is_playing && store.clipPlaybackVideo && !clipFrameReady.value) return;
   clipBuffering.value = false;
 }
 
 function revealPausedFrame(el: HTMLVideoElement) {
   if (!openingArmed()) return;
   if (!usePlayerStore().clipActive) return;
+  // Играть должны, а элемент молчит: это не кадр на паузе, спиннер оставляем.
+  if (usePlayerStore().state.is_playing) return;
   if (!el.paused && !el.ended) return;
   if (resumeAt != null) return;
   if (resumeTarget != null && Math.abs(el.currentTime - resumeTarget) > 1) return;
@@ -234,6 +294,8 @@ function tryPlay(el: HTMLVideoElement) {
     if (!el.paused) return;
     void runOwnedAsync(() => el.play().catch((error: unknown) => {
       if (stale()) return;
+      const name = error instanceof DOMException ? error.name : 'error';
+      clipLog('play-failed', name);
       if (error instanceof DOMException && error.name === 'AbortError') return;
       if (error instanceof DOMException && error.name === 'NotAllowedError') markAutoplayBlocked();
       store.setStreamWarming(false);
@@ -378,7 +440,14 @@ function applyStream(resumePosition?: number) {
     appliedManifest = null;
   }
   const stream = activeStream(player.clipStreams, player.clipQuality);
-  if (!stream) return;
+  if (!stream) {
+    // Ни HLS, ни прогрессива. Отказ get-url сюда же приходит повторно —
+    // снова зажигать спиннер нельзя, клипа уже не будет.
+    if (player.state.is_playing && player.clipStatus !== 'unavailable' && !streamGaveUp()) {
+      clipBuffering.value = true;
+    }
+    return;
+  }
   // Ссылки с бэка относительные (api.md §1.7) — хост подставляем в момент
   // подстановки: кеш в IndexedDB хранит их как пришли.
   const streamUrl = resolveUrl(stream.url);
@@ -625,6 +694,29 @@ export function useVideoPlayback() {
   const player = usePlayerStore();
   const toast = useToastStore();
 
+  if (!bufferPercentArmed) {
+    bufferPercentArmed = true;
+    watch(clipBuffering, (on) => {
+      if (bufferPercentTimer != null) {
+        clearInterval(bufferPercentTimer);
+        bufferPercentTimer = null;
+      }
+      if (!on) {
+        clipBufferPercent.value = null;
+        return;
+      }
+      publishBufferPercent();
+      bufferPercentTimer = setInterval(publishBufferPercent, 100);
+    });
+    onScopeDispose(() => {
+      if (bufferPercentTimer != null) {
+        clearInterval(bufferPercentTimer);
+        bufferPercentTimer = null;
+      }
+      bufferPercentArmed = false;
+    });
+  }
+
   // Смена профиля раскладки пересаживает видео: на ТВ мини-хост запрещён (баг 27).
   const layout = useLayoutStore();
   watch(
@@ -674,13 +766,24 @@ export function useVideoPlayback() {
       return;
     }
     const key = snapshotKey(snapshot);
+    if (failedStreamKey && failedStreamKey !== key) failedStreamKey = null;
+    if (failedStreamKey === key) {
+      clipBuffering.value = false;
+      return;
+    }
     if (key === appliedKey || key === loadedKey) {
       const hasSource = player.clipStreams.length > 0 || player.clipHls != null;
       if (hasSource) {
-        // Повтор того же ролика: поток уже стоит, кадр только показываем заново.
+        // Повтор того же ролика. Если элемент так и молчит — это не «уже играет»:
+        // иначе play не шлёт ни play(), ни HLS, и на экране голая обложка.
         syncAttachment();
         if (!openingArmed()) armOpening();
         armFirstFrame(el);
+        if (player.state.is_playing && el.paused) {
+          if (!clipFrameReady.value) clipBuffering.value = true;
+          if (hlsAttached) hlsResume();
+          tryPlay(el);
+        }
         return;
       }
       // Потоки сброшены сменой трека. Ключ тот же, источника уже нет —
@@ -697,6 +800,13 @@ export function useVideoPlayback() {
       snapshotKey(player.clipVideo) === key &&
       (player.clipStreams.length > 0 || player.clipHls != null)
     ) {
+      const cached = getCachedStream(snapshot);
+      // resolve отдаёт только прогрессив. Если открыть его, первый байт
+      // снова холодный, а прогретые сегменты HLS плеер не спрашивает.
+      if (cached?.kind === 'video' && cached.hls && player.clipHls?.manifest_url !== cached.hls.manifest_url) {
+        player.setClipStreams(cached.streams);
+        player.setClipHls(cached.hls);
+      }
       loadedKey = key;
       appliedKey = key;
       beginOpening();
@@ -745,10 +855,17 @@ export function useVideoPlayback() {
     } catch (cause) {
       // Отменён следующим запросом — не ошибка, молча выходим.
       if (controller.signal.aborted) return;
-      if (loadedKey === key) {
-        loadedKey = null;
-        releaseBuffering();
+      if (loadedKey === key) loadedKey = null;
+      // 404 «видео не найдено»: кадра не будет. Иначе releaseBuffering
+      // оставляет спиннер (кадра нет, play включён), а waiting включает его снова.
+      if (cause instanceof ApiError && cause.status === 404) {
+        failedStreamKey = key;
+        if (player.current?.type === 'track') {
+          invalidateClipResolve(player.current);
+          player.setClipUnavailable();
+        }
       }
+      clipBuffering.value = false;
       // Офлайн-фейлы молчат (optimizations.md «Офлайн-гейт»): обрыв виден баннером.
       if (!isOfflineError(cause) && !(await maybeHintCookies(cause, key))) {
         toast.show(cause instanceof Error ? cause.message : 'Не удалось загрузить видео', '', true);
@@ -773,11 +890,24 @@ export function useVideoPlayback() {
       return;
     }
     player.setClipResolved(track, video, streams, alternatives);
+    const cached = getCachedStream(video);
+    clipLog('resolve', {
+      video: video.source_id,
+      hls: cached?.kind === 'video' && cached.hls ? cached.hls.manifest_url : '',
+      streams: streams.length,
+    });
+    // Прогрев уже принёс манифест. Стартуем с него, не с прогрессива из resolve:
+    // тот файл предзагрузка не качала, и клип ждал его первый байт.
+    if (cached?.kind === 'video' && cached.hls) {
+      player.setClipStreams(cached.streams);
+      player.setClipHls(cached.hls);
+      scheduleTtlRefresh(Math.max(1, Math.round((cached.expiresAt - Date.now()) / 1000)), video);
+      void loadVideo(video);
+      return;
+    }
     if (ttlSec != null) scheduleTtlRefresh(ttlSec, video);
     void loadVideo(video);
-    // В resolve нет hls (api.md §8): streams — для немедленного старта,
-    // полный ответ с манифестом добираем get-url сразу — движок подменит
-    // источник на HLS с той же позиции.
+    // В resolve нет hls (api.md §8): без тёплого get-url добираем манифест сетью.
     void refreshStreams(video);
   }
 
@@ -786,9 +916,8 @@ export function useVideoPlayback() {
     const key = snapshotKey(track);
     const gen = ++resolveGen;
     player.setClipResolving();
-    // Спиннер с самого клика: до ответа resolve клипа ещё нет, HLS-ожидание
-    // начнётся только после него.
-    clipBuffering.value = true;
+    // Спиннер только пока играем: на паузе и на обычном треке крутить нечего.
+    if (player.state.is_playing) clipBuffering.value = true;
     // Тёплый резолв из сессионного кеша (предзагрузка/повтор трека) — без сети.
     const cached = getCachedClipResolve(track);
     if (cached) {
@@ -856,20 +985,44 @@ export function useVideoPlayback() {
     { immediate: true },
   );
 
+  watch(clipFrameReady, (ready) => {
+    if (ready) clipBuffering.value = false;
+  });
+
+  // Клипы выключили — флаг буфера не должен остаться на обложке трека.
+  watch(
+    () => player.clipMode,
+    (on) => {
+      if (!on) clipBuffering.value = false;
+    },
+    { immediate: true },
+  );
+
   // is_playing с сервера: активное устройство подчиняется. Пульт элемент не
   // трогает: своего потока у него нет, паузу/плей видео делает активное.
   watch(
     () => player.state.is_playing,
     (shouldPlay) => {
+      if (!shouldPlay) clipBuffering.value = false;
+      else if (player.clipMode && player.clipStatus === 'resolving') clipBuffering.value = true;
       if (player.clipPlaybackVideo == null || !player.isActiveDevice) return;
+      if (streamGaveUp()) {
+        clipBuffering.value = false;
+        if (!shouldPlay) runOwned(() => ensureVideo().pause());
+        return;
+      }
       const el = ensureVideo();
-      // Мёртвая ссылка (протухший поток): play() не оживит — перезагружаем.
-      if (shouldPlay && el.error) {
+      if (shouldPlay && !clipFrameReady.value) clipBuffering.value = true;
+      // Источника нет (резолв кончился пустым, прошлый load сорвался) —
+      // play() по пустому элементу не создаёт ни одного запроса.
+      const noSource = !hlsAttached && el.currentSrc === '' && !el.getAttribute('src');
+      if (shouldPlay && (el.error || noSource)) {
         loadedKey = null;
         appliedKey = null;
         void loadVideo(player.clipPlaybackVideo);
         return;
       }
+      if (shouldPlay && hlsAttached && el.paused) hlsResume();
       if (shouldPlay) tryPlay(el);
       else runOwned(() => el.pause());
     },
@@ -990,6 +1143,7 @@ export function useVideoPlayback() {
     el.addEventListener('seeked', () => {
       revealPausedFrame(el);
       if (openingArmed() && el.videoWidth > 0) armFirstFrame(el);
+      settleBufferedSeek(el);
     });
     el.addEventListener('loadeddata', () => {
       if (catchBufferedStart(el)) tryPlay(el);
@@ -1004,30 +1158,35 @@ export function useVideoPlayback() {
       catchBufferedStart(el);
       tryPlay(el);
       revealPausedFrame(el);
+      settleBufferedSeek(el);
     });
     el.addEventListener('waiting', () => {
       // Сталл при включённом воспроизведении — показываем спиннер; на паузе
       // (в т.ч. перемотка на паузе) спиннер не нужен — там индикатор паузы.
+      // Клипа нет (резолв «не найдено») — тоже не крутим: waiting от пустого
+      // элемента иначе не гаснет, playing уже не придёт.
       const store = usePlayerStore();
-      if (store.state.is_playing) clipBuffering.value = true;
+      if (store.state.is_playing && store.clipActive && !streamGaveUp()) clipBuffering.value = true;
       holdProgressWhileBuffering(store, el);
       if (offlineClipBufferDead(el)) store.continueOfflineDownloads();
     });
     el.addEventListener('stalled', () => {
       const store = usePlayerStore();
+      if (store.state.is_playing && store.clipActive && !streamGaveUp()) clipBuffering.value = true;
       holdProgressWhileBuffering(store, el);
       if (offlineClipBufferDead(el)) store.continueOfflineDownloads();
     });
     el.addEventListener('playing', () => {
       const store = usePlayerStore();
-      if (!store.clipActive) return;
+      if (!store.clipActive || !openingArmed()) return;
       store.setPlaybackStalled(false, el.currentTime);
       store.setAudioPlaying(true);
-      // playing прошлого ролика приходит уже после смены снапшота — кадр не возвращаем.
-      if (!openingArmed()) return;
-      releaseBuffering();
       store.setStreamWarming(false);
+      clipLog('playing', el.currentTime.toFixed(2));
       armFirstFrame(el);
+      // Кадр этого ролика уже был: повторный playing после seek гасит спиннер.
+      // Пока кадра нет, releaseBuffering сам не снимает крутилку.
+      releaseBuffering();
     });
     el.addEventListener('play', () => {
       const store = usePlayerStore();
@@ -1055,6 +1214,8 @@ export function useVideoPlayback() {
       // Пока элемент не ушёл со старой секунды — не пинговать её как позицию нового ролика.
       if (resumeTarget != null && Math.abs(el.currentTime - resumeTarget) > 2.5) return;
       resumeTarget = null;
+      // Seek внутри буфера: waiting уже включил спиннер, а playing не пришёл.
+      if (clipBuffering.value) settleBufferedSeek(el);
       store.anchorFromAudio(el.currentTime);
     });
   }

@@ -1,6 +1,8 @@
 import type Hls from 'hls.js';
-import type { ErrorData, Level, MediaPlaylist } from 'hls.js';
-import { isUnmeteredConnection, startupHeight } from '@/lib/hls-warm';
+import type { ErrorData, Level, LoaderCallbacks, LoaderConfiguration, LoaderContext, MediaPlaylist, XhrLoader } from 'hls.js';
+import type { ResumeFrag } from '@/lib/buffer-progress';
+import { clipLog } from '@/lib/clip-log';
+import { forgetWarmUrl, isUnmeteredConnection, readWarmBody, startupHeight } from '@/lib/hls-warm';
 
 /**
  * HLS-движок (api.md §8.1): обёртка над hls.js — отложенный импорт
@@ -80,22 +82,81 @@ async function ensureHls(): Promise<Hls> {
   return hlsPromise;
 }
 
+/** Прогретый плейлист и сегменты отдаём из памяти. Иначе hls.js
+ *  перезапрашивает манифест, relay подписывает новые URL, и байты
+ *  предзагрузки остаются лежать никому.
+ *  onSuccess нельзя звать внутри load(): hls.js из колбэка сразу грузит
+ *  следующий плейлист. Синхронная цепочка на тёплом ролике обрывает сессию,
+ *  новых запросов нет, кадр не приходит. Отдаём на следующем тике, как XHR. */
+export function warmLoader(Base: typeof XhrLoader) {
+  return class WarmLoader extends Base {
+    private warmTimer: ReturnType<typeof setTimeout> | null = null;
+
+    override load(context: LoaderContext, config: LoaderConfiguration, callbacks: LoaderCallbacks<LoaderContext>): void {
+      const data = readWarmBody(context.url, context.rangeStart, context.rangeEnd);
+      if (data == null) {
+        if (context.type !== 'media-fragment') clipLog('hls-miss', context.url);
+        super.load(context, config, callbacks);
+        return;
+      }
+      const bytes = typeof data === 'string' ? data.length : data.byteLength;
+      clipLog('hls-warm', `${context.type} ${bytes}b ${context.url}`);
+      const stats = this.stats;
+      const now = performance.now();
+      stats.loading.start = now;
+      this.warmTimer = setTimeout(() => {
+        this.warmTimer = null;
+        if (stats.aborted) return;
+        stats.loading.first = now;
+        stats.loading.end = performance.now();
+        stats.loaded = stats.total = bytes;
+        callbacks.onSuccess({ url: context.url, data, code: 200 }, stats, context, null);
+      }, 0);
+    }
+
+    override abort(): void {
+      this.stats.aborted = true;
+      if (this.warmTimer != null) {
+        clearTimeout(this.warmTimer);
+        this.warmTimer = null;
+      }
+      super.abort();
+    }
+  };
+}
+
+/** 5xx по сегменту: забываем прогретые плейлист и манифест, иначе следующий
+ *  loadSource снова отдаст те же подписанные URL. */
+function dropFailedWarm(data: ErrorData): void {
+  const urls = [data.frag?.url, data.frag?.baseurl, data.url, data.response?.url, activeManifest];
+  for (const url of urls) {
+    if (url) forgetWarmUrl(url);
+  }
+}
+
 async function createHls(): Promise<Hls> {
-  const { default: HlsCtor } = await import('hls.js');
+  const { default: HlsCtor, XhrLoader } = await import('hls.js');
   const created = new HlsCtor({
+    // В юнит-моке лоадера нет — остаётся штатный.
+    ...(XhrLoader ? { loader: warmLoader(XhrLoader) } : {}),
     // Цель форвард-буфера — max(8 * maxBufferSize / битрейт, maxBufferLength),
-    // сверху maxMaxBufferLength. Дефолтные 60 МБ раздували цель до 600 с,
-    // потолок 60 с — это ~30% ролика: сегменты уже лежали ответом, а старт
-    // ждал, пока очередь дотрансмьюксится, и полоса прыгала сразу на треть.
-    // Хватает пары сегментов, остальное догоняется уже во время игры.
-    maxBufferSize: 8 * 1000 * 1000,
-    maxBufferLength: 8,
-    maxMaxBufferLength: 16,
+    // сверху maxMaxBufferLength. Старт не ждёт эту цель: элемент играет с
+    // первого сегмента, остальное докачивается вперёд. 8 с держали в буфере
+    // два видеосегмента и два аудио — плейхед съедал их быстрее, чем приходили
+    // следующие, и спиннер горел весь ролик. 30 с дают запас, пока сегменты
+    // едут с relay.
+    maxBufferSize: 30 * 1000 * 1000,
+    maxBufferLength: 30,
+    maxMaxBufferLength: 60,
     // Иначе при startLevel -1 hls.js качает первый сегмент НИЖНЕЙ ступени
     // только чтобы измерить полосу и в буфер его не кладёт. Эту ступень
     // предзагрузка не греет (греем выбранную), холодный origin-pull
     // занимает десятки секунд — картинка стоит, хотя свой уровень уже в кеше.
     testBandwidth: false,
+    // Иначе тело сегмента не видно, пока XHR не закончится: stats.loaded
+    // обновляет onprogress, но без progressive трансмаксер ждёт файл целиком,
+    // и в спиннере только 0, потом 100 (50 — видео уже целое, аудио ещё нет).
+    progressive: true,
     fragLoadPolicy: {
       default: {
         // Холодный высокобитрейтный сегмент relay тянет с YouTube 10–20+ с
@@ -114,19 +175,38 @@ async function createHls(): Promise<Hls> {
           maxRetryDelayMs: 0,
         },
         errorRetry: {
-          maxNumRetry: 6,
-          retryDelayMs: 1000,
-          maxRetryDelayMs: 8000,
+          // Счётчик общий на все ступени и аудио. Шести хватало на пару 502,
+          // дальше hls.js 502 уже не перезапрашивал, а перебирал ступени.
+          maxNumRetry: 20,
+          retryDelayMs: 300,
+          maxRetryDelayMs: 1500,
         },
       },
     },
   });
   created.on(HlsCtor.Events.ERROR, (_event, data: ErrorData) => {
-    // Нефатальные hls.js переживает сам (свои ретраи сегментов/плейлистов).
     if (data.fatal) {
       lastFatalError = String(data.details);
+      clipLog('hls-fatal', `${data.details} ${data.response?.code ?? ''} ${data.error?.message ?? ''}`);
+      dropFailedWarm(data);
       hooks.onError();
+      return;
     }
+    const details = String(data.details);
+    // aborted — прошлый ролик сняли скипом. buffer* — дыры, их hls.js закрывает сам.
+    if (details === 'aborted' || details.startsWith('buffer')) return;
+    if (details === 'fragLoadError' || details === 'fragLoadTimeout') {
+      const code = data.response?.code;
+      const url = data.frag?.url || data.url || '';
+      clipLog('hls-warn', `${details} ${code ?? ''} retry=${String(data.errorAction?.action ?? '')} ${url}`);
+      // 502 на прогретом плейлисте иначе повторяется по тем же подписям.
+      if (code == null || code === 0 || code >= 500) dropFailedWarm(data);
+      return;
+    }
+    clipLog('hls-warn', details);
+  });
+  created.on(HlsCtor.Events.FRAG_BUFFERED, (_event, data) => {
+    clipLog('hls-frag', `${data.frag.type} sn=${data.frag.sn}`);
   });
   created.on(HlsCtor.Events.MANIFEST_PARSED, () => {
     hooks.onHeights(created.levels.map((level) => level.height));
@@ -160,6 +240,7 @@ export async function hlsLoad(
     instance.attachMedia(el);
     attachedEl = el;
   }
+  clipLog('hls-load', manifestUrl);
   instance.loadSource(manifestUrl);
   // loadSource зовёт startLoad(-1), а hls.js подставляет lastCurrentTime
   // прошлого ролика на том же элементе. Явная позиция это перекрывает.
@@ -187,6 +268,77 @@ export function hlsDetach(): void {
 /** Фатальная сетевая ошибка останавливает загрузку hls.js — будим после ретрая get-url. */
 export function hlsResume(): void {
   if (hls && attachedEl) hls.startLoad();
+}
+
+type FragStat = {
+  start: number;
+  duration: number;
+  gap?: boolean;
+  bitrate?: number | null;
+  stats?: { loaded: number; total: number; loading?: { start: number; end: number } };
+};
+
+function fragSlice(frag: FragStat, bitrateHint: number): ResumeFrag | null {
+  if (frag.gap || !(frag.duration > 0)) return null;
+  const loaded = frag.stats?.loaded ?? 0;
+  // Chunked без Content-Length: total остаётся 0 до последнего байта, и доля
+  // весь запрос держится на нуле. Пока заголовка нет — оценка по битрейту,
+  // loaded с onprogress по ней и ползёт.
+  let total = frag.stats?.total ?? 0;
+  if (total <= 0) {
+    const bitrate = frag.bitrate || bitrateHint;
+    if (bitrate > 0) total = Math.round((bitrate * frag.duration) / 8);
+  }
+  const loading = frag.stats?.loading;
+  const live = !!loading && loading.start > 0 && !loading.end;
+  return {
+    start: frag.start,
+    end: frag.start + frag.duration,
+    loaded,
+    total,
+    live,
+  };
+}
+
+function controllerFrag(controller: unknown): FragStat | null {
+  if (!controller || typeof controller !== 'object') return null;
+  const frag = (controller as { fragCurrent?: FragStat | null }).fragCurrent;
+  return frag ?? null;
+}
+
+/** Сегменты выбранной ступени и её аудио, с уже принятыми байтами.
+ *  null — плейлиста ещё нет, процент буфера считать не из чего. */
+export function hlsResumeFrags(): ResumeFrag[] | null {
+  const instance = hls;
+  if (!instance || !attachedEl) return null;
+  const level = instance.loadLevelObj
+    ?? (instance.currentLevel >= 0 ? instance.levels[instance.currentLevel] : null);
+  const details = level?.details;
+  if (!details?.fragments.length) return null;
+  const videoBitrate = level?.bitrate ?? 0;
+  const slices: ResumeFrag[] = [];
+  const seen = new Set<string>();
+  const push = (frag: FragStat, bitrate: number, kind: string) => {
+    const slice = fragSlice(frag, bitrate);
+    if (!slice) return;
+    const key = `${kind}:${slice.start}:${slice.end}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    slices.push(slice);
+  };
+  for (const frag of details.fragments) push(frag, videoBitrate, 'video');
+  const audioIndex = instance.audioTrack;
+  const audioTrack = audioIndex >= 0 ? instance.audioTracks[audioIndex] : undefined;
+  const audioBitrate = audioTrack?.bitrate ?? 0;
+  if (audioTrack?.details) {
+    for (const frag of audioTrack.details.fragments) push(frag, audioBitrate, 'audio');
+  }
+  const controllers = instance as unknown as { streamController?: unknown; audioStreamController?: unknown };
+  const currentVideo = controllerFrag(controllers.streamController);
+  const currentAudio = controllerFrag(controllers.audioStreamController);
+  if (currentVideo) push(currentVideo, videoBitrate, 'video');
+  if (currentAudio) push(currentAudio, audioBitrate, 'audio');
+  return slices;
 }
 
 /** Снимок для диагностической пробы (health-журнал): играющая ступень и

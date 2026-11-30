@@ -836,16 +836,21 @@ describe('stores/player: realtime-синхронизация', () => {
         player.bindServerPlayback();
         const start = player.positionSeconds;
         vi.advanceTimersByTime(3000);
-        expect(player.positionSeconds).toBeGreaterThan(start + 2);
+        // Флаг playing без timeupdate — тишина: полоса стоит.
+        expect(player.positionSeconds).toBe(start);
+
+        player.anchorFromAudio(12);
+        expect(player.positionSeconds).toBe(12);
 
         player.setPlaybackStalled(true);
-        const frozen = player.positionSeconds;
         vi.advanceTimersByTime(4000);
-        expect(Math.abs(player.positionSeconds - frozen)).toBeLessThan(0.05);
+        expect(player.positionSeconds).toBe(12);
 
         player.setPlaybackStalled(false);
         vi.advanceTimersByTime(2000);
-        expect(player.positionSeconds).toBeGreaterThan(frozen + 1);
+        expect(player.positionSeconds).toBe(12);
+        player.anchorFromAudio(14);
+        expect(player.positionSeconds).toBe(14);
       } finally {
         vi.useRealTimers();
       }
@@ -1405,17 +1410,16 @@ describe('stores/player: позиционный репорт', () => {
         queue: [],
       } as never);
 
-      // Первый репорт (10 с): координация из ответа, position_seconds —
-      // локальная точная, а не застывший стартовый 0.
+      // Секунды приходят из элемента, не из часов. Первый репорт (10 с):
+      // координация из ответа, position_seconds — локальная точная,
+      // а не застывший стартовый 0.
+      player.anchorFromAudio(10);
       await vi.advanceTimersByTimeAsync(10_000);
       expect(seekToMock).toHaveBeenCalledTimes(1);
-      expect(player.state.position_seconds).toBeGreaterThan(8);
+      expect(player.state.position_seconds).toBe(10);
 
-      // Раньше position_seconds застывал на 0: стейт расходился с якорем,
-      // и пауза/слияние по владению прыгали прогрессом на старт песни.
-      await vi.advanceTimersByTimeAsync(30_000);
-      expect(player.positionSeconds).toBeGreaterThan(35);
-      expect(player.positionSeconds).toBeLessThan(45);
+      player.anchorFromAudio(40);
+      expect(player.positionSeconds).toBe(40);
     } finally {
       vi.useRealTimers();
     }
@@ -1447,12 +1451,12 @@ describe('stores/player: позиционный репорт', () => {
         queue: [],
       } as never);
 
+      player.anchorFromAudio(10);
       await vi.advanceTimersByTimeAsync(10_000);
       expect(seekToMock).toHaveBeenCalledTimes(1);
       const reported = seekToMock.mock.calls[0][0] as number;
-      // Локальный штамп состарился (репорт был ~5 с назад), экстраполированная
-      // позиция уехала вперёд от округлённого репорта.
-      await vi.advanceTimersByTimeAsync(5000);
+      // Элемент ушёл дальше уже отправленного репорта.
+      player.anchorFromAudio(reported + 6);
       const positionBefore = player.positionSeconds;
       expect(positionBefore).toBeGreaterThan(reported + 3);
 
@@ -1503,10 +1507,10 @@ describe('stores/player: позиционный репорт', () => {
       fetchPlayerStateMock.mockResolvedValue(undefined as never);
       seekToMock.mockResolvedValue({ state: null, queue: [] } as never);
 
-      // 30 секунд играем: локальная позиция ~30, серверный замер в ответе — 0.
-      await vi.advanceTimersByTimeAsync(30_000);
+      // Элемент на 30-й секунде, серверный замер в ответе — 0.
+      player.anchorFromAudio(30);
       const before = player.positionSeconds;
-      expect(before).toBeGreaterThanOrEqual(29);
+      expect(before).toBe(30);
 
       patchPlaybackOptionsMock.mockResolvedValue({
         state: {
@@ -1562,7 +1566,7 @@ describe('stores/player: позиционный репорт', () => {
       );
 
       const pending = player.playSnapshot(next, 'favorites');
-      await vi.advanceTimersByTimeAsync(8_000);
+      player.anchorFromAudio(8);
       const before = player.positionSeconds;
       expect(before).toBeGreaterThanOrEqual(7);
 
@@ -1634,7 +1638,7 @@ describe('stores/player: позиционный репорт', () => {
     }
   });
 
-  it('секундное тикание: позиция идёт +1 в секунду целыми секундами', async () => {
+  it('активное устройство стоит, пока элемент не сообщил новую секунду', async () => {
     vi.useFakeTimers();
     try {
       const player = usePlayerStore();
@@ -1657,9 +1661,11 @@ describe('stores/player: позиционный репорт', () => {
       player.bindServerPlayback();
 
       expect(player.positionSeconds).toBe(10);
-      await vi.advanceTimersByTimeAsync(1000);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(player.positionSeconds).toBe(10);
+      player.anchorFromAudio(11);
       expect(player.positionSeconds).toBe(11);
-      await vi.advanceTimersByTimeAsync(1000);
+      player.anchorFromAudio(12);
       expect(player.positionSeconds).toBe(12);
     } finally {
       vi.useRealTimers();
@@ -1793,10 +1799,9 @@ describe('stores/player: позиционный репорт', () => {
           }) as never,
       );
 
-      // Элемент играет 15 с: сырое state.position_seconds всё ещё 0 (репорт
-      // на 10 с вернул пустое эхо), а локальная позиция ушла вперёд. Пауза
-      // обязана взять локальную — раньше брала сырую и бросала прогресс в 0.
-      await vi.advanceTimersByTimeAsync(15_000);
+      // Элемент на 15-й секунде: сырое state.position_seconds всё ещё 0.
+      // Пауза обязана взять локальную — раньше брала сырую и бросала прогресс в 0.
+      player.anchorFromAudio(15);
       await player.togglePlay();
 
       const sent = pausePlaybackMock.mock.calls[0]?.[1] as number;

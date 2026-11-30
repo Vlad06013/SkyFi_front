@@ -27,7 +27,10 @@ vi.mock('hls.js', () => {
     loadSource() {}
     startLoad() {}
   }
-  return { default: FakeHls };
+  class XhrLoader {
+    load() {}
+  }
+  return { default: FakeHls, XhrLoader };
 });
 
 describe('lib/hls-engine: pickLevelIndex', () => {

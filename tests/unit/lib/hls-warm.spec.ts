@@ -1,5 +1,17 @@
-import { describe, expect, it } from 'vitest';
-import { isUnmeteredConnection, parseMasterPlaylist, parseMediaPlaylistStart, pickVariant, startupHeight } from '@/lib/hls-warm';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  audioForVariant,
+  clearWarmBodies,
+  forgetWarmUrl,
+  isUnmeteredConnection,
+  parseMasterPlaylist,
+  parseMediaPlaylistStart,
+  pickVariant,
+  readWarmBody,
+  rememberWarmBody,
+  startupHeight,
+  warmHlsStart,
+} from '@/lib/hls-warm';
 
 const MASTER = `#EXTM3U
 #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="group/1",NAME="Default",DEFAULT=YES,URI="/yt-resource/hls-seg?u=audio"
@@ -28,9 +40,9 @@ describe('lib/hls-warm: parseMasterPlaylist', () => {
   it('ступени с высотами и битрейтами, URI строкой ниже', () => {
     const master = parseMasterPlaylist(MASTER);
     expect(master.variants).toEqual([
-      { height: 360, bandwidth: 500000, uri: '/yt-resource/hls-seg?u=v360' },
-      { height: 720, bandwidth: 2500000, uri: '/yt-resource/hls-seg?u=v720' },
-      { height: 1080, bandwidth: 8000000, uri: '/yt-resource/hls-seg?u=v1080' },
+      { height: 360, bandwidth: 500000, uri: '/yt-resource/hls-seg?u=v360', audioGroup: 'group/1' },
+      { height: 720, bandwidth: 2500000, uri: '/yt-resource/hls-seg?u=v720', audioGroup: 'group/1' },
+      { height: 1080, bandwidth: 8000000, uri: '/yt-resource/hls-seg?u=v1080', audioGroup: null },
     ]);
   });
 
@@ -41,6 +53,19 @@ describe('lib/hls-warm: parseMasterPlaylist', () => {
   it('без EXT-X-MEDIA звука нет — null', () => {
     const master = parseMasterPlaylist('#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nv.m3u8\n');
     expect(master.audioUri).toBeNull();
+    expect(audioForVariant(master, master.variants[0])).toBeNull();
+  });
+
+  it('несколько DEFAULT=YES: берём группу, на которую ссылается ступень', () => {
+    const master = parseMasterPlaylist(`#EXTM3U
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="233",NAME="Default",DEFAULT=YES,URI="/a233"
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="234",NAME="Default",DEFAULT=YES,URI="/a234"
+#EXT-X-STREAM-INF:BANDWIDTH=8000000,RESOLUTION=1920x1080,AUDIO="234"
+/v1080
+`);
+    const variant = pickVariant(master.variants, 1080);
+    expect(master.audioUri).toBe('/a233');
+    expect(audioForVariant(master, variant)).toBe('/a234');
   });
 });
 
@@ -100,5 +125,83 @@ describe('lib/hls-warm: startupHeight', () => {
   it('на мобильной сети первый сегмент не выше 720', () => {
     expect(startupHeight(2160, false)).toBe(720);
     expect(startupHeight(480, false)).toBe(480);
+  });
+});
+
+describe('lib/hls-warm: память прогрева', () => {
+  it('сегмент читается по той же ссылке, по u= и по Range', () => {
+    clearWarmBodies();
+    const url = 'https://host/yt-resource/hls-seg?u=videoplayback%3Fid%3D1';
+    const bytes = new Uint8Array([1, 2, 3, 4]).buffer;
+    rememberWarmBody(url, bytes);
+    expect(readWarmBody(url)).toBe(bytes);
+    expect(readWarmBody('https://other/hls-seg?ch=2&u=videoplayback%3Fid%3D1')).toBe(bytes);
+    expect(new Uint8Array(readWarmBody(url, 1, 3) as ArrayBuffer)).toEqual(new Uint8Array([2, 3]));
+    expect(readWarmBody('https://host/hls-seg?u=other')).toBeNull();
+    clearWarmBodies();
+  });
+
+  it('ошибка сегмента выкидывает его тело, повтор идёт в сеть', () => {
+    clearWarmBodies();
+    const url = 'https://host/yt-resource/hls-seg?u=videoplayback%3Fid%3D9';
+    rememberWarmBody(url, new Uint8Array([1]).buffer);
+    forgetWarmUrl('https://other/hls-seg?u=videoplayback%3Fid%3D9');
+    expect(readWarmBody(url)).toBeNull();
+  });
+});
+
+const DUAL_DEFAULT_MASTER = `#EXTM3U
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="233",NAME="Default",DEFAULT=YES,URI="/a233"
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="234",NAME="Default",DEFAULT=YES,URI="/a234"
+#EXT-X-STREAM-INF:BANDWIDTH=8000000,RESOLUTION=1920x1080,AUDIO="234"
+/v1080
+`;
+
+describe('lib/hls-warm: warmHlsStart', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    clearWarmBodies();
+  });
+
+  it('греет аудиогруппу ступени, а не первую DEFAULT=YES', async () => {
+    const urls: string[] = [];
+    vi.stubGlobal('fetch', async (input: string) => {
+      const url = String(input);
+      urls.push(url);
+      if (url.endsWith('/master.m3u8')) return new Response(DUAL_DEFAULT_MASTER);
+      if (url.endsWith('/v1080') || url.endsWith('/a234')) {
+        return new Response('#EXTM3U\n#EXT-X-MAP:URI="/init"\n#EXTINF:4,\n/seg\n');
+      }
+      return new Response(new Uint8Array([1]));
+    });
+
+    await warmHlsStart('https://cdn.example/master.m3u8', 1080);
+
+    expect(urls.some((url) => url.endsWith('/a234'))).toBe(true);
+    expect(urls.some((url) => url.endsWith('/a233'))).toBe(false);
+  });
+
+  it('отмена родителя останавливает набор и не качает хвост', async () => {
+    const urls: string[] = [];
+    vi.stubGlobal('fetch', (_input: string, init?: { signal?: AbortSignal }) => {
+      urls.push(String(_input));
+      return new Promise((_resolve, reject) => {
+        const signal = init?.signal;
+        if (signal?.aborted) {
+          reject(new DOMException('The operation was aborted.', 'AbortError'));
+          return;
+        }
+        signal?.addEventListener('abort', () => {
+          reject(new DOMException('The operation was aborted.', 'AbortError'));
+        });
+      });
+    });
+
+    const controller = new AbortController();
+    const pending = warmHlsStart('https://cdn.example/master.m3u8', 1080, controller.signal);
+    controller.abort();
+
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    expect(urls).toEqual(['https://cdn.example/master.m3u8']);
   });
 });

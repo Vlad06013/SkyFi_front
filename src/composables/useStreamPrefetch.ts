@@ -3,6 +3,7 @@ import { fetchAudioUrl } from '@/api/audio';
 import { fetchVideoStreams, resolveVideo } from '@/api/videos';
 import { cacheClipResolve, getCachedClipResolve } from '@/lib/clip-resolve-cache';
 import { isUnmeteredConnection, startupHeight, warmHlsStart } from '@/lib/hls-warm';
+import { warmCoverImages } from '@/lib/cover';
 import { snapshotKey } from '@/lib/playback-engine';
 import { cacheAudioUrl, cacheVideoStreams, getCachedStream } from '@/lib/stream-url-cache';
 import { useAuthStore } from '@/stores/auth';
@@ -20,7 +21,8 @@ import type { AnySnapshot, TrackSnapshot, VideoSnapshot } from '@/types';
  * (результат — в сессионный кеш резолва, движок стартует с него без сети),
  * греем get-url их видео и «стартовый набор» HLS (init + первые сегменты
  * ступени, с которой реально стартуем, и аудиодорожки, lib/hls-warm.ts).
- * На LTE это не выше 720: 4K там не греем и с него не стартуем.
+ * Ближний клип — раньше дальнего. На LTE это не выше 720: 4K там не греем
+ * и с него не стартуем.
  * Назад резолв и байты не греем: «назад» чаще рестартит текущий трек, а
  * повторный резолв уже игравшего дешёвый. Только активное устройство,
  * только онлайн, на паузе молчим. Ошибки глотаем: предзагрузка не тостит
@@ -34,6 +36,16 @@ const BACK_COUNT = 2;
 const inflight = new Set<string>();
 /** Прогретые стартовые наборы (манифест+качество): повтор на скипе не нужен. */
 const warmedHls = new Set<string>();
+/** Уже качающиеся наборы: не стартуем второй раз, пока первый не кончился. */
+const warmingHls = new Set<string>();
+/** Ближний клип греем раньше дальнего. Новый список обрывает текущий набор:
+ *  зависший сегмент прошлого ролика иначе держит очередь, и следующий
+ *  клип за минуту не получает ни одного байта. */
+let clipWarmGen = 0;
+let clipWarmQueue: Promise<void> = Promise.resolve();
+let warmAbort: AbortController | null = null;
+/** Ключи списка, который уже качается. Повтор того же списка не сбрасывает его. */
+let warmingKeys = '';
 
 export function useStreamPrefetch() {
   const player = usePlayerStore();
@@ -43,7 +55,7 @@ export function useStreamPrefetch() {
   async function ensureAudio(snapshot: AnySnapshot): Promise<void> {
     if (snapshot.type === 'track' && useDownloadsStore().isDownloaded(snapshot)) return;
     if (getCachedStream(snapshot)?.kind === 'audio') return;
-    const key = snapshotKey(snapshot);
+    const key = `audio:${snapshotKey(snapshot)}`;
     if (inflight.has(key)) return;
     inflight.add(key);
     try {
@@ -56,13 +68,15 @@ export function useStreamPrefetch() {
     }
   }
 
-  async function ensureVideo(snapshot: VideoSnapshot): Promise<void> {
+  async function ensureVideo(snapshot: VideoSnapshot, signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted) return;
     if (getCachedStream(snapshot)?.kind === 'video') return;
-    const key = snapshotKey(snapshot);
+    const key = `video:${snapshotKey(snapshot)}`;
     if (inflight.has(key)) return;
     inflight.add(key);
     try {
-      const payload = await fetchVideoStreams(snapshot);
+      const payload = await fetchVideoStreams(snapshot, signal);
+      if (signal?.aborted) return;
       cacheVideoStreams(snapshot, payload.streams, payload.hls, payload.ttl_sec);
     } catch {
       /* предзагрузка молчит */
@@ -72,29 +86,34 @@ export function useStreamPrefetch() {
   }
 
   /** Клип-режим: следующие треки играют видео — матчим «трек → видео» заранее. */
-  async function ensureClip(track: TrackSnapshot): Promise<void> {
+  async function ensureClip(track: TrackSnapshot, signal: AbortSignal): Promise<void> {
+    if (signal.aborted) return;
     const cached = getCachedClipResolve(track);
     if (cached) {
+      warmCoverImages([cached.video?.cover_url, ...cached.anyVideos.map((item) => item.cover_url)]);
       if (cached.video) {
-        await ensureVideo(cached.video);
-        await warmClipStart(track);
+        await ensureVideo(cached.video, signal);
+        await warmClipStart(track, signal);
       }
       return;
     }
-    const key = snapshotKey(track);
+    const key = `clip:${snapshotKey(track)}`;
     if (inflight.has(key)) return;
     inflight.add(key);
     try {
-      const payload = await resolveVideo(track);
+      const payload = await resolveVideo(track, signal);
+      if (signal.aborted) return;
       cacheClipResolve(
         track,
         payload.video,
         payload.streams,
         Array.isArray(payload.any_videos) ? payload.any_videos : [],
       );
+      const alternatives = Array.isArray(payload.any_videos) ? payload.any_videos : [];
+      warmCoverImages([payload.video?.cover_url, ...alternatives.map((item) => item.cover_url)]);
       if (payload.video) {
-        await ensureVideo(payload.video);
-        await warmClipStart(track);
+        await ensureVideo(payload.video, signal);
+        await warmClipStart(track, signal);
       }
     } catch {
       /* предзагрузка молчит */
@@ -109,31 +128,64 @@ export function useStreamPrefetch() {
    * и аудиодорожки. На LTE это не выше 720 — иначе «предзагруженный» трек
    * стартует с холодного 4K, которого в кеше нет.
    */
-  async function warmClipStart(track: TrackSnapshot): Promise<void> {
+  async function warmClipStart(track: TrackSnapshot, signal: AbortSignal): Promise<void> {
+    if (signal.aborted) return;
     const resolved = getCachedClipResolve(track);
     if (!resolved?.video) return;
     const cached = getCachedStream(resolved.video);
     if (cached?.kind !== 'video' || !cached.hls) return;
     const height = startupHeight(player.clipQuality, isUnmeteredConnection());
     const key = `${cached.hls.manifest_url}|${height}`;
-    if (warmedHls.has(key)) return;
-    warmedHls.add(key);
-    await warmHlsStart(cached.hls.manifest_url, height);
+    if (warmedHls.has(key) || warmingHls.has(key)) return;
+    warmingHls.add(key);
+    try {
+      await warmHlsStart(cached.hls.manifest_url, height, signal);
+      if (!signal.aborted) warmedHls.add(key);
+    } finally {
+      warmingHls.delete(key);
+    }
+  }
+
+  /** Сначала ближайший следующий клип, потом тот, что за ним.
+   *  Параллельный прогрев двух роликов делил слоты relay с живым
+   *  видео, и к скипу не был готов ни один. Смена списка обрывает
+   *  уже летящий набор: иначе он докачивается впустую, а новый ждёт. */
+  function enqueueClipWarm(tracks: TrackSnapshot[]) {
+    const keys = tracks.map((track) => snapshotKey(track)).join('|');
+    if (keys === warmingKeys) return;
+    warmingKeys = keys;
+    warmAbort?.abort();
+    const controller = new AbortController();
+    warmAbort = controller;
+    const generation = ++clipWarmGen;
+    clipWarmQueue = clipWarmQueue
+      .then(async () => {
+        try {
+          for (const track of tracks) {
+            if (generation !== clipWarmGen || controller.signal.aborted) return;
+            await ensureClip(track, controller.signal);
+          }
+        } finally {
+          if (generation === clipWarmGen) warmingKeys = '';
+        }
+      })
+      .catch(() => undefined);
   }
 
   function warm(): void {
     if (!auth.isAuthed || !player.isActiveDevice || !player.state.is_playing || online.isOnline === false) return;
     const { ahead, back } = player.adjacentSnapshots(AHEAD_COUNT, BACK_COUNT);
     const clipMode = player.clipMode;
+    const clipTracks: TrackSnapshot[] = [];
     ahead.forEach((snapshot) => {
       if (snapshot.type === 'video') {
         void ensureVideo(snapshot);
         return;
       }
       void ensureAudio(snapshot);
-      // Резолв тяжелее get-url: только вперёд и только в клип-режиме.
-      if (clipMode && snapshot.type === 'track') void ensureClip(snapshot);
+      if (clipMode && snapshot.type === 'track') clipTracks.push(snapshot);
     });
+    if (clipTracks.length) enqueueClipWarm(clipTracks);
     for (const snapshot of back) {
       if (snapshot.type === 'video') void ensureVideo(snapshot);
       else void ensureAudio(snapshot);

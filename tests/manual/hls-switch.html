@@ -1,0 +1,135 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>hls switch repro</title>
+<body>
+<pre id="out">starting</pre>
+<script type="module">
+import Hls from '/hls.mjs';
+
+const sync = new URLSearchParams(location.search).get('sync') === '1';
+const streams = [
+  'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8',
+  'https://storage.googleapis.com/shaka-demo-assets/angel-one-hls/hls.m3u8',
+];
+const cache = new Map();
+const net = [];
+const log = [];
+const note = (event, detail) => {
+  const line = `${Math.round(performance.now())} ${event} ${detail ?? ''}`;
+  log.push(line);
+  document.getElementById('out').textContent = log.join('\n');
+};
+
+function attr(line, name) {
+  const match = new RegExp(`${name}="([^"]*)"`).exec(line) || new RegExp(`${name}=([^,]+)`).exec(line);
+  return match ? match[1] : null;
+}
+
+/** Мастер → нижняя видеоступень и дефолтное аудио, init и два сегмента. */
+async function warmStart(masterUrl) {
+  const master = await (await fetch(masterUrl)).text();
+  cache.set(masterUrl, master);
+  const lines = master.split('\n').map((line) => line.trim());
+  let audio = null;
+  let best = null;
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index];
+    if (line.startsWith('#EXT-X-MEDIA:') && attr(line, 'TYPE') === 'AUDIO' && attr(line, 'DEFAULT') === 'YES') {
+      audio = new URL(attr(line, 'URI'), masterUrl).href;
+    }
+    if (!line.startsWith('#EXT-X-STREAM-INF:')) continue;
+    const bandwidth = Number(attr(line, 'BANDWIDTH') || 0);
+    const uri = lines.slice(index + 1).find((item) => item && !item.startsWith('#'));
+    if (uri && (!best || bandwidth < best.bandwidth)) best = { bandwidth, uri: new URL(uri, masterUrl).href };
+  }
+  for (const playlistUrl of [best?.uri, audio]) {
+    if (!playlistUrl) continue;
+    const text = await (await fetch(playlistUrl)).text();
+    cache.set(playlistUrl, text);
+    const media = text.split('\n').map((line) => line.trim());
+    const uris = [];
+    for (const line of media) {
+      if (line.startsWith('#EXT-X-MAP:')) uris.push(attr(line, 'URI'));
+      else if (line && !line.startsWith('#')) uris.push(line);
+      if (uris.filter(Boolean).length >= 3) break;
+    }
+    for (const uri of uris) {
+      if (!uri) continue;
+      const absolute = new URL(uri, playlistUrl).href;
+      cache.set(absolute, await (await fetch(absolute)).arrayBuffer());
+    }
+  }
+}
+
+class WarmLoader extends Hls.DefaultConfig.loader {
+  load(context, config, callbacks) {
+    const data = cache.get(context.url);
+    if (data == null) {
+      net.push(context.url);
+      note('net', context.url.slice(0, 90));
+      return super.load(context, config, callbacks);
+    }
+    note('warm', `${context.url.slice(0, 80)} ${typeof data === 'string' ? data.length : data.byteLength}`);
+    const stats = this.stats;
+    const now = performance.now();
+    stats.loading.start = now;
+    const deliver = () => {
+      if (stats.aborted) return;
+      stats.loading.first = now;
+      stats.loading.end = performance.now();
+      stats.loaded = stats.total = typeof data === 'string' ? data.length : data.byteLength;
+      callbacks.onSuccess({ url: context.url, data, code: 200 }, stats, context, null);
+    };
+    // setTimeout, не прямой вызов: синхронный onSuccess обрывает hls.js на скипе.
+    if (sync) deliver();
+    else setTimeout(deliver, 0);
+  }
+}
+
+const video = document.createElement('video');
+video.muted = true;
+video.playsInline = true;
+document.body.appendChild(video);
+
+const hls = new Hls({
+  loader: WarmLoader,
+  testBandwidth: false,
+  maxBufferLength: 8,
+  startLevel: 0,
+});
+hls.on(Hls.Events.ERROR, (_e, data) => {
+  note('error', `${data.fatal ? 'fatal' : 'warn'} ${data.details} ${data.error?.message || ''}`);
+});
+hls.on(Hls.Events.FRAG_BUFFERED, (_e, data) => {
+  note('frag', `sn=${data.frag.sn} ${data.frag.type}`);
+});
+hls.on(Hls.Events.MANIFEST_PARSED, (_e, data) => {
+  note('manifest', `levels=${data.levels.length}`);
+});
+video.addEventListener('playing', () => note('playing', `t=${video.currentTime.toFixed(2)}`));
+
+async function play(url) {
+  note('switch', url);
+  hls.loadSource(url);
+  hls.startLoad(0);
+  try {
+    await video.play();
+    note('play()', 'ok');
+  } catch (error) {
+    note('play()', error.name);
+  }
+}
+
+note('mode', sync ? 'sync' : 'async');
+await warmStart(streams[1]);
+note('warmed', `${cache.size} bodies`);
+hls.attachMedia(video);
+await play(streams[0]);
+await new Promise((resolve) => setTimeout(resolve, 4000));
+note('after-first', `t=${video.currentTime.toFixed(2)} buf=${video.buffered.length ? video.buffered.end(0).toFixed(1) : 0}`);
+const netBefore = net.length;
+await play(streams[1]);
+await new Promise((resolve) => setTimeout(resolve, 6000));
+note('after-second', `t=${video.currentTime.toFixed(2)} buf=${video.buffered.length ? video.buffered.end(0).toFixed(1) : 0} newNet=${net.length - netBefore}`);
+document.title = 'done';
+</script>

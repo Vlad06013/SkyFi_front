@@ -294,6 +294,19 @@
   background: rgba(0, 0, 0, .45);
   box-sizing: content-box;
 }
+.clip-spinner-badge {
+  display: grid;
+  place-items: center;
+}
+.clip-spinner-badge > .spin,
+.clip-spinner-badge > .clip-buffer-pct { grid-area: 1 / 1; }
+.clip-buffer-pct {
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  color: #fff;
+}
 .clip-video::-webkit-media-controls,
 .clip-video::-webkit-media-controls-enclosure,
 .clip-video::-webkit-media-controls-panel {

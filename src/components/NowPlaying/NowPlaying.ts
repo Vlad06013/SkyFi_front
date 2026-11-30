@@ -2,6 +2,7 @@ import { computed, defineComponent, nextTick, onBeforeUnmount, onMounted, ref, w
 import { scheduleHideScrub, scrubSeconds, scrubStyle, showScrub } from '@/lib/scrub-preview';
 import { storeToRefs } from 'pinia';
 import ClipLikeMenu from '@/components/ClipLikeMenu/ClipLikeMenu.vue';
+import ClipSpinner from '@/components/ClipSpinner/ClipSpinner.vue';
 import ClipStrip from '@/components/ClipStrip/ClipStrip.vue';
 import ClipVideosIcon from '@/components/ClipVideosIcon/ClipVideosIcon.vue';
 import CoverMark from '@/components/CoverMark/CoverMark.vue';
@@ -13,7 +14,7 @@ import SourceBadge from '@/components/SourceBadge/SourceBadge.vue';
 import { getAudioElement } from '@/composables/useAudioPlayback';
 import { useLyrics } from '@/composables/useLyrics';
 import { useMediaMenu } from '@/composables/useMediaMenu';
-import { clipBuffering, clipFrameReady, clipSurface, getClipVideoElement, setClipHost } from '@/composables/useVideoPlayback';
+import { clipBuffering, clipBufferPercent, clipFrameReady, clipSurface, getClipVideoElement, setClipHost } from '@/composables/useVideoPlayback';
 import { useClipChoices } from '@/composables/useClipChoices';
 import { useRevealTimer } from '@/composables/useRevealTimer';
 import { useCoverFallback } from '@/composables/useCoverFallback';
@@ -59,7 +60,7 @@ type Layer = 'now' | 'queue' | 'lyrics';
 
 export default defineComponent({
   name: 'NowPlaying',
-  components: { ClipLikeMenu, ClipStrip, ClipVideosIcon, CoverMark, MediaOverlays, SeekBar, SnapshotRow, SourceBadge },
+  components: { ClipLikeMenu, ClipSpinner, ClipStrip, ClipVideosIcon, CoverMark, MediaOverlays, SeekBar, SnapshotRow, SourceBadge },
   setup() {
     const player = usePlayerStore();
     const {
@@ -682,6 +683,7 @@ export default defineComponent({
       clipQualities,
       clipHostEl,
       clipBuffering,
+      clipBufferPercent,
       audioLoading,
       expandedFrame: computed(() => clipFrameReady.value && clipSurface.value === 'expanded'),
       bufferedRanges,
