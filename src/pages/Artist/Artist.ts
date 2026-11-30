@@ -3,6 +3,7 @@ import { useRouter } from 'vue-router';
 import { storeToRefs } from 'pinia';
 import AppBar from '@/components/AppBar/AppBar.vue';
 import MediaOverlays from '@/components/MediaOverlays/MediaOverlays.vue';
+import CoverSlot from '@/components/CoverSlot/CoverSlot.vue';
 import SnapshotRow from '@/components/SnapshotRow/SnapshotRow.vue';
 import SourceBadge from '@/components/SourceBadge/SourceBadge.vue';
 import { useMediaMenu } from '@/composables/useMediaMenu';
@@ -18,7 +19,7 @@ type ArtistTab = 'tracks' | 'albums';
 
 export default defineComponent({
   name: 'ArtistPage',
-  components: { AppBar, MediaOverlays, SnapshotRow, SourceBadge },
+  components: { AppBar, CoverSlot, MediaOverlays, SnapshotRow, SourceBadge },
   setup() {
     const router = useRouter();
     const player = usePlayerStore();

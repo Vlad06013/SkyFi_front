@@ -689,24 +689,18 @@
   z-index: 1;
   display: grid;
   place-items: center;
-  padding: 8%;
-  box-sizing: border-box;
+  background: #000;
   pointer-events: none;
 }
-.cover-fallback > span {
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  text-align: center;
-  color: #fff;
-  font-family: var(--font-display);
-  font-weight: 800;
-  font-size: 18cqmin;
-  line-height: 1.05;
-  letter-spacing: -0.03em;
-  word-break: break-word;
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+.cover-fallback svg {
+  width: 46%;
+  height: 46%;
+  color: var(--color-accent);
+  display: block;
+}
+.src,
+.vid-badge {
+  z-index: 3;
 }
 .src {
   position: absolute; left: 4px; bottom: 4px;

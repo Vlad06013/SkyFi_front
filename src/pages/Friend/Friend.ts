@@ -6,6 +6,7 @@ import { isOfflineError } from '@/api/http';
 import AppBar from '@/components/AppBar/AppBar.vue';
 import AppConfirm from '@/components/AppConfirm/AppConfirm.vue';
 import MediaOverlays from '@/components/MediaOverlays/MediaOverlays.vue';
+import CoverSlot from '@/components/CoverSlot/CoverSlot.vue';
 import SnapshotRow from '@/components/SnapshotRow/SnapshotRow.vue';
 import SourceBadge from '@/components/SourceBadge/SourceBadge.vue';
 import { useMediaMenu } from '@/composables/useMediaMenu';
@@ -43,7 +44,7 @@ function byPosition(items: QueueItem[]): QueueItem[] {
 
 export default defineComponent({
   name: 'FriendPage',
-  components: { AppBar, AppConfirm, MediaOverlays, SnapshotRow, SourceBadge },
+  components: { AppBar, AppConfirm, CoverSlot, MediaOverlays, SnapshotRow, SourceBadge },
   setup() {
     const route = useRoute();
     const router = useRouter();

@@ -188,7 +188,7 @@
               @click="openResult(video, { playbackSource: playSourceSearch, contextItems: videoResults, contextRef })"
             >
               <span class="vid-face" :style="{ background: coverVar(video.source_type) }">
-                <img v-if="resolveUrl(video.cover_url)" :src="resolveUrl(video.cover_url)" alt="">
+                <CoverSlot :src="resolveUrl(video.cover_url)" />
                 <SourceBadge :source="video.source_type" />
                 <span v-if="videoDuration(video)" class="vid-time">{{ videoDuration(video) }}</span>
               </span>

@@ -13,7 +13,7 @@
     </div>
     <template v-else-if="artist">
       <div class="hero-cover round" :style="{ background: coverVar(artist.source_type) }">
-        <img v-if="artist.cover_url" :src="resolveUrl(artist.cover_url)" alt="">
+        <CoverSlot :src="resolveUrl(artist.cover_url)" />
         <SourceBadge :source="artist.source_type" />
       </div>
       <div class="hero-name">{{ artist.title }}</div>

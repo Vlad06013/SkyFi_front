@@ -3,6 +3,7 @@ import { storeToRefs } from 'pinia';
 import { usePlayerStore } from '@/stores/player';
 import { clipBuffering, clipFrameReady, clipSurface, setMiniClipHost } from '@/composables/useVideoPlayback';
 import ClipLikeMenu from '@/components/ClipLikeMenu/ClipLikeMenu.vue';
+import CoverMark from '@/components/CoverMark/CoverMark.vue';
 import { useCoverFallback } from '@/composables/useCoverFallback';
 import { useResolvedClip } from '@/composables/useResolvedClip';
 import { trackPointer } from '@/lib/pointer-drag';
@@ -18,7 +19,7 @@ const settleDebounceMs = 90;
 
 export default defineComponent({
   name: 'MiniPlayer',
-  components: { ClipLikeMenu, SourceBadge },
+  components: { ClipLikeMenu, CoverMark, SourceBadge },
   setup() {
     const player = usePlayerStore();
     const { current, previewNext, previewPrevious, progress, progressSmooth, clipActive, clipPlaybackVideo, audioLoading } =

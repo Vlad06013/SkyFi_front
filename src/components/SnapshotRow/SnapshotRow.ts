@@ -1,4 +1,5 @@
 import { computed, defineComponent, type PropType } from 'vue';
+import CoverSlot from '@/components/CoverSlot/CoverSlot.vue';
 import SourceBadge from '@/components/SourceBadge/SourceBadge.vue';
 import { coverVar } from '@/lib/cover';
 import { formatTime } from '@/lib/time';
@@ -17,7 +18,7 @@ export type SnapshotEntityType = 'track' | 'album' | 'playlist' | 'artist' | 'vi
  */
 export default defineComponent({
   name: 'SnapshotRow',
-  components: { SourceBadge },
+  components: { CoverSlot, SourceBadge },
   props: {
     kind: { type: String as PropType<SnapshotRowKind>, default: 'track' },
     title: { type: String, required: true },

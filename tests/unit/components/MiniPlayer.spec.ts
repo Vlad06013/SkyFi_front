@@ -55,7 +55,8 @@ describe('components/MiniPlayer — обложка', () => {
 
     const playing = wrapper.findAll('.mp-pane')[1];
     expect(playing?.find('img').exists()).toBe(false);
-    expect(playing?.get('.cover-fallback').text()).toBe('Кукушка');
+    expect(playing?.find('.cover-fallback svg').exists()).toBe(true);
+    expect(playing?.get('.cover-fallback').text()).toBe('');
   });
 
   it('есть обложка — картинка, без подписи на подложке', async () => {
@@ -94,7 +95,8 @@ describe('components/MiniPlayer — обложка', () => {
     await nextTick();
 
     expect(playing?.find('img').exists()).toBe(false);
-    expect(playing?.get('.cover-fallback').text()).toBe('Кукушка');
+    expect(playing?.find('.cover-fallback svg').exists()).toBe(true);
+    expect(playing?.get('.cover-fallback').text()).toBe('');
   });
 });
 

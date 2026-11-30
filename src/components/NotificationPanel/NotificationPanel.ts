@@ -2,6 +2,8 @@ import { defineComponent, onMounted, onBeforeUnmount, watch } from 'vue';
 import { pushBackOverlay } from '@/lib/hardware-back';
 import { storeToRefs } from 'pinia';
 import { useRoute, useRouter } from 'vue-router';
+import CoverSlot from '@/components/CoverSlot/CoverSlot.vue';
+import { snapshotCover } from '@/lib/cover';
 import { friendInitial, friendTone } from '@/lib/friends';
 import { openSnapshot } from '@/lib/open-snapshot';
 import { useFriendsStore } from '@/stores/friends';
@@ -19,6 +21,7 @@ const typeLabels: Record<AnySnapshot['type'], string> = {
 
 export default defineComponent({
   name: 'NotificationPanel',
+  components: { CoverSlot },
   setup() {
     const notifications = useNotificationsStore();
     const friends = useFriendsStore();
@@ -77,6 +80,7 @@ export default defineComponent({
       openShare,
       accept: friends.accept,
       decline: friends.decline,
+      snapshotCover,
       friendInitial,
       friendTone,
       typeLabel: (snapshot: AnySnapshot) => typeLabels[snapshot.type] ?? snapshot.type,

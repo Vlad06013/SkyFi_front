@@ -13,7 +13,7 @@
     </div>
     <template v-else-if="album">
       <div class="hero-cover" :style="{ background: coverVar(album.source_type) }">
-        <img v-if="snapshotCover(album)" :src="snapshotCover(album)" alt="">
+        <CoverSlot :src="snapshotCover(album)" />
         <SourceBadge :source="album.source_type" />
       </div>
       <div class="hero-name">{{ album.title }}</div>

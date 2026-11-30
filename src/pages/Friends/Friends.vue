@@ -58,7 +58,7 @@
           class="now-prev"
           aria-hidden="true"
         >
-          <img :src="resolveUrl(entry.user.current_snapshot.cover_url)" alt="">
+          <CoverSlot :src="resolveUrl(entry.user.current_snapshot.cover_url)" />
           <span class="vid-badge">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
               <rect x="3" y="6" width="18" height="12" rx="2" />

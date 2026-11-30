@@ -2,7 +2,7 @@
   <AppSheet :open="Boolean(sheet)" :title="title" @close="close">
     <div v-if="sheet !== 'devices'" class="now-card" style="margin-bottom:8px">
       <div class="thumb" :style="{ background: coverVar(entity.source) }">
-        <img v-if="coverImage" :src="coverImage" alt="">
+        <CoverSlot :src="coverImage" />
         <SourceBadge :source="entity.source" />
       </div>
       <div class="track-meta">

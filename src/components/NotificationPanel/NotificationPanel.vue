@@ -32,7 +32,9 @@
       @click="openShare(share)"
       @keydown.enter="openShare(share)"
     >
-      <div class="thumb" style="background:var(--gradient-cover-1)" />
+      <div class="thumb">
+        <CoverSlot :src="snapshotCover(share.snapshot)" />
+      </div>
       <div class="n-body">
         <div class="n-title">{{ share.snapshot.title }}</div>
         <div class="n-sub">{{ share.senderName }} поделился · {{ typeLabel(share.snapshot) }}</div>

@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router';
 import { storeToRefs } from 'pinia';
 import AppBar from '@/components/AppBar/AppBar.vue';
 import MediaOverlays from '@/components/MediaOverlays/MediaOverlays.vue';
+import CoverSlot from '@/components/CoverSlot/CoverSlot.vue';
 import SnapshotRow from '@/components/SnapshotRow/SnapshotRow.vue';
 import SourceBadge from '@/components/SourceBadge/SourceBadge.vue';
 import { useMediaMenu } from '@/composables/useMediaMenu';
@@ -75,7 +76,7 @@ function emptySection<T>(): SearchSection<WithFavorite<T>> {
 
 export default defineComponent({
   name: 'SearchV2Page',
-  components: { AppBar, MediaOverlays, SnapshotRow, SourceBadge },
+  components: { AppBar, CoverSlot, MediaOverlays, SnapshotRow, SourceBadge },
   setup() {
     const query = ref('');
     const history = ref<string[]>([]);

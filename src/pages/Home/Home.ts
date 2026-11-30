@@ -7,6 +7,8 @@ import { useOnlineStore } from '@/stores/online';
 import { useLayoutStore } from '@/stores/layout';
 import { useFavoritesStore } from '@/stores/favorites';
 import ClipLikeMenu from '@/components/ClipLikeMenu/ClipLikeMenu.vue';
+import CoverMark from '@/components/CoverMark/CoverMark.vue';
+import CoverSlot from '@/components/CoverSlot/CoverSlot.vue';
 import { useCoverFallback } from '@/composables/useCoverFallback';
 import { useResolvedClip } from '@/composables/useResolvedClip';
 import { clipBuffering, clipFrameReady, clipSurface, resyncClipAttachment, setHomeClipHost } from '@/composables/useVideoPlayback';
@@ -17,7 +19,7 @@ import type { TrackSnapshot } from '@/types';
 
 export default defineComponent({
   name: 'HomePage',
-  components: { ClipLikeMenu, SourceBadge },
+  components: { ClipLikeMenu, CoverMark, CoverSlot, SourceBadge },
   setup() {
     const player = usePlayerStore();
     const online = useOnlineStore();

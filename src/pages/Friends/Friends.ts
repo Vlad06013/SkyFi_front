@@ -3,6 +3,7 @@ import { usePageRefresh } from '@/composables/usePageRefresh';
 import { storeToRefs } from 'pinia';
 import { useRouter } from 'vue-router';
 import AppBar from '@/components/AppBar/AppBar.vue';
+import CoverSlot from '@/components/CoverSlot/CoverSlot.vue';
 import { searchUsers } from '@/api/friends';
 import { friendInitial, friendTone } from '@/lib/friends';
 import { resolveUrl } from '@/lib/endpoints';
@@ -29,7 +30,7 @@ function baseKind(item: UserSearchItem): FoundKind | 'pending' {
 
 export default defineComponent({
   name: 'FriendsPage',
-  components: { AppBar },
+  components: { AppBar, CoverSlot },
   setup() {
     const router = useRouter();
     const query = ref('');

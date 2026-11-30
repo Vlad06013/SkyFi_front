@@ -56,7 +56,7 @@
       <div v-if="!clipActive && current" class="tv-disc" :class="{ 'is-on': playing }" aria-hidden="true">
         <span class="tv-face" :style="{ background: coverVar(current.source_type) }">
           <img v-if="coverShown(discCover)" :src="discCover" alt="" @error="markCoverBroken(discCover)">
-          <span v-else class="cover-fallback"><span>{{ title }}</span></span>
+          <CoverMark v-else />
           <SourceBadge :source="current.source_type" />
         </span>
       </div>
@@ -74,7 +74,7 @@
           @click="playFavorite(track)"
         >
           <span class="art" :style="{ background: coverVar(track.source_type) }">
-            <img v-if="trackCover(track)" :src="trackCover(track)" alt="">
+            <CoverSlot :src="trackCover(track)" />
           </span>
           <span class="poster-title">{{ track.title }}</span>
           <span class="poster-sub">{{ artistsLine(track.artists) }}</span>
@@ -122,7 +122,7 @@
             alt=""
             @error="markCoverBroken(coverSrc)"
           >
-          <span v-else-if="current && !homeFrame" class="cover-fallback"><span>{{ title }}</span></span>
+          <CoverMark v-else-if="current && !homeFrame" />
           <SourceBadge v-if="current" :source="current.source_type" />
           <div v-if="audioLoading || clipBuffering" class="clip-spinner" aria-hidden="true">
             <svg class="spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">

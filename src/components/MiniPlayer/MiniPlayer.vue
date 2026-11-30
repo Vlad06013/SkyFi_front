@@ -29,9 +29,7 @@
               alt=""
               @error="markCoverBroken(pane.cover)"
             >
-            <span v-else-if="!(index === 1 && miniFrame)" class="cover-fallback">
-              <span>{{ pane.snapshot.title }}</span>
-            </span>
+            <CoverMark v-else-if="!(index === 1 && miniFrame)" />
             <template v-if="pane.snapshot.type === 'video'">
               <div v-if="index === 1 && clipBuffering" class="clip-spinner" aria-hidden="true">
                 <svg class="spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">

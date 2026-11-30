@@ -2,6 +2,7 @@ import { computed, defineComponent } from 'vue';
 import { isOfflineError } from '@/api/http';
 import AppBar from '@/components/AppBar/AppBar.vue';
 import MediaOverlays from '@/components/MediaOverlays/MediaOverlays.vue';
+import CoverSlot from '@/components/CoverSlot/CoverSlot.vue';
 import SnapshotRow from '@/components/SnapshotRow/SnapshotRow.vue';
 import SourceBadge from '@/components/SourceBadge/SourceBadge.vue';
 import { useMediaMenu } from '@/composables/useMediaMenu';
@@ -16,7 +17,7 @@ import type { PlaylistSnapshot } from '@/types';
 
 export default defineComponent({
   name: 'PlaylistPage',
-  components: { AppBar, MediaOverlays, SnapshotRow, SourceBadge },
+  components: { AppBar, CoverSlot, MediaOverlays, SnapshotRow, SourceBadge },
   setup() {
     const player = usePlayerStore();
     const favorites = useFavoritesStore();

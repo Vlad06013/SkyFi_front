@@ -18,7 +18,7 @@
     ><i /><i /><i /></button>
 
     <div v-if="kind === 'video'" class="vid-thumb" :style="{ background: coverVar(source) }">
-      <img v-if="cover" :src="cover" alt="">
+      <CoverSlot :src="cover" />
       <SourceBadge :source="source" />
       <span class="vid-badge" aria-hidden="true">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -28,11 +28,11 @@
       </span>
     </div>
     <div v-else-if="kind === 'media'" class="cover" :class="{ round }" :style="{ background: coverVar(source) }">
-      <img v-if="cover" :src="cover" alt="">
+      <CoverSlot :src="cover" />
       <SourceBadge :source="source" />
     </div>
     <div v-else class="thumb" :style="{ background: coverVar(source) }">
-      <img v-if="cover" :src="cover" alt="">
+      <CoverSlot :src="cover" />
       <SourceBadge :source="source" />
     </div>
 

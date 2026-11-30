@@ -182,7 +182,7 @@
                 alt=""
                 @error="markCoverBroken(queueRowCover(current))"
               >
-              <span v-else class="cover-fallback"><span>{{ title }}</span></span>
+              <CoverMark v-else />
               <SourceBadge :source="current.source_type" />
             </div>
             <div class="track-meta">
@@ -269,7 +269,7 @@
             alt=""
             @error="markCoverBroken(stageCover)"
           >
-          <span v-else class="cover-fallback"><span>{{ title }}</span></span>
+          <CoverMark v-else />
           <SourceBadge :source="current.source_type" />
           <div v-if="audioLoading || clipBuffering" class="clip-spinner" aria-hidden="true">
             <svg class="spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">

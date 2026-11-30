@@ -2,6 +2,7 @@ import { computed, defineComponent, nextTick, onBeforeUnmount, onMounted, ref, w
 import { scheduleHideScrub, scrubSeconds, scrubStyle, showScrub } from '@/lib/scrub-preview';
 import { storeToRefs } from 'pinia';
 import ClipLikeMenu from '@/components/ClipLikeMenu/ClipLikeMenu.vue';
+import CoverMark from '@/components/CoverMark/CoverMark.vue';
 import MediaOverlays from '@/components/MediaOverlays/MediaOverlays.vue';
 import SeekBar from '@/components/SeekBar/SeekBar.vue';
 import type { BufferedRange } from '@/components/SeekBar/SeekBar';
@@ -52,7 +53,7 @@ type Layer = 'now' | 'queue' | 'lyrics';
 
 export default defineComponent({
   name: 'NowPlaying',
-  components: { ClipLikeMenu, MediaOverlays, SeekBar, SnapshotRow, SourceBadge },
+  components: { ClipLikeMenu, CoverMark, MediaOverlays, SeekBar, SnapshotRow, SourceBadge },
   setup() {
     const player = usePlayerStore();
     const {

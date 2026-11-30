@@ -1,5 +1,6 @@
 import { computed, defineComponent, ref, watch, type PropType } from 'vue';
 import AppSheet from '@/components/AppSheet/AppSheet.vue';
+import CoverSlot from '@/components/CoverSlot/CoverSlot.vue';
 import SnapshotRow from '@/components/SnapshotRow/SnapshotRow.vue';
 import SourceBadge from '@/components/SourceBadge/SourceBadge.vue';
 import { addToFriendQueue, shareWithFriend } from '@/api/friends';
@@ -18,7 +19,7 @@ import type { PlayerDevice } from '@/types';
 
 export default defineComponent({
   name: 'MediaActionSheet',
-  components: { AppSheet, SnapshotRow, SourceBadge },
+  components: { AppSheet, CoverSlot, SnapshotRow, SourceBadge },
   props: {
     sheet: { type: String as PropType<MediaSheet>, default: null },
     entity: { type: Object as PropType<MenuEntity>, required: true },

@@ -28,11 +28,7 @@
       <div :class="snapshot ? (watching ? 'now-card is-vid' : 'now-card') : 'q-stand'">
         <template v-if="snapshot && watching">
           <div class="preview">
-            <img
-              v-if="snapshot.type === 'video'"
-              :src="resolveUrl(snapshot.cover_url)"
-              alt="кадр клипа"
-            >
+            <CoverSlot :src="snapshot.type === 'video' ? resolveUrl(snapshot.cover_url) : ''" />
             <span class="vid-badge" aria-label="клип">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                 <rect x="3" y="6" width="18" height="12" rx="2" />
@@ -59,7 +55,7 @@
         </template>
         <template v-else-if="snapshot">
           <div class="thumb" :style="{ background: coverVar(snapshot.source_type) }">
-            <img v-if="snapshot.type === 'track'" :src="trackCover(snapshot)" alt="">
+            <CoverSlot :src="snapshot.type === 'track' ? trackCover(snapshot) : resolveUrl(snapshot.cover_url)" />
             <SourceBadge :source="snapshot.source_type" />
           </div>
           <div class="track-meta">
