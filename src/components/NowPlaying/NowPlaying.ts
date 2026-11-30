@@ -1,6 +1,7 @@
 import { computed, defineComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { scheduleHideScrub, scrubSeconds, scrubStyle, showScrub } from '@/lib/scrub-preview';
 import { storeToRefs } from 'pinia';
+import ClipLikeMenu from '@/components/ClipLikeMenu/ClipLikeMenu.vue';
 import MediaOverlays from '@/components/MediaOverlays/MediaOverlays.vue';
 import SeekBar from '@/components/SeekBar/SeekBar.vue';
 import type { BufferedRange } from '@/components/SeekBar/SeekBar';
@@ -10,7 +11,7 @@ import { getAudioElement } from '@/composables/useAudioPlayback';
 import { useLyrics } from '@/composables/useLyrics';
 import { useMediaMenu } from '@/composables/useMediaMenu';
 import { clipBuffering, clipFrameReady, clipSurface, getClipVideoElement, setClipHost } from '@/composables/useVideoPlayback';
-import { useSnapshotLike } from '@/composables/useSnapshotLike';
+import { useResolvedClip } from '@/composables/useResolvedClip';
 import { aheadRanges } from '@/lib/buffer-ranges';
 import { coverVar, artistsLine, trackCover } from '@/lib/cover';
 import { isLocalPlaybackUrl } from '@/lib/download-files';
@@ -50,7 +51,7 @@ type Layer = 'now' | 'queue' | 'lyrics';
 
 export default defineComponent({
   name: 'NowPlaying',
-  components: { MediaOverlays, SeekBar, SnapshotRow, SourceBadge },
+  components: { ClipLikeMenu, MediaOverlays, SeekBar, SnapshotRow, SourceBadge },
   setup() {
     const player = usePlayerStore();
     const {
@@ -88,7 +89,8 @@ export default defineComponent({
       if (snap.type === 'track') return trackCover(snap, 600);
       return resolveUrl(snap.cover_url);
     });
-    const { liked, toggleLike } = useSnapshotLike(() => player.current);
+    const { pair, trackLine, videoLine, trackLiked, videoLiked, liked, likeMenu, onHeart, closeLikeMenu, likeSide } =
+      useResolvedClip();
     const repeatLabel = computed(() => {
       if (state.value.repeat_mode === 'one') return 'повтор одного';
       if (state.value.repeat_mode === 'all') return 'повтор всех';
@@ -619,6 +621,15 @@ export default defineComponent({
       progress,
       durationSeconds,
       positionSeconds,
+      pair,
+      trackLine,
+      videoLine,
+      trackLiked,
+      videoLiked,
+      likeMenu,
+      onHeart,
+      closeLikeMenu,
+      likeSide,
       liked,
       state,
       clipMode,
@@ -678,7 +689,6 @@ export default defineComponent({
       sortRowStyle,
       formatTime,
       togglePlay,
-      toggleLike,
       toggleShuffle,
       toggleRepeat,
       skipNext,

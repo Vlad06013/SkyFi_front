@@ -191,6 +191,20 @@
   font-size: clamp(11px, 1.7dvh, 13px);
 }
 
+.now-playing .p-clip-line {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: clamp(13px, 2dvh, 16px);
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.now-playing .p-artist.p-clip-line {
+  margin-top: 2px;
+  color: var(--color-text-primary);
+}
+
 .now-playing .p-times {
   font-size: 11px;
   font-size: clamp(10px, 1.4dvh, 11px);
@@ -276,7 +290,8 @@
 }
 
 .now-playing.is-clip .now-top,
-.now-playing.is-clip .p-title {
+.now-playing.is-clip .p-title,
+.now-playing.is-clip .p-artist.p-clip-line {
   color: #fff;
 }
 

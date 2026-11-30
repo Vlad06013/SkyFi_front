@@ -2,7 +2,8 @@ import { computed, defineComponent, nextTick, onBeforeUnmount, onMounted, ref, w
 import { storeToRefs } from 'pinia';
 import { usePlayerStore } from '@/stores/player';
 import { clipBuffering, clipFrameReady, clipSurface, setMiniClipHost } from '@/composables/useVideoPlayback';
-import { useSnapshotLike } from '@/composables/useSnapshotLike';
+import ClipLikeMenu from '@/components/ClipLikeMenu/ClipLikeMenu.vue';
+import { useResolvedClip } from '@/composables/useResolvedClip';
 import { trackPointer } from '@/lib/pointer-drag';
 import { artistsLine, coverVar, trackCover } from '@/lib/cover';
 import { resolveUrl } from '@/lib/endpoints';
@@ -16,7 +17,7 @@ const settleDebounceMs = 90;
 
 export default defineComponent({
   name: 'MiniPlayer',
-  components: { SourceBadge },
+  components: { ClipLikeMenu, SourceBadge },
   setup() {
     const player = usePlayerStore();
     const { current, previewNext, previewPrevious, progress, progressSmooth, clipActive, clipPlaybackVideo, audioLoading } =
@@ -26,7 +27,8 @@ export default defineComponent({
     /** Фактическое воспроизведение (не мнение сервера) — для иконки плеера. */
     const playing = computed(() => player.isPlaying);
     const { togglePlay, openExpanded, skipRestartAfter } = player;
-    const { liked, toggleLike } = useSnapshotLike(() => player.current);
+    const { pair, trackLine, videoLine, trackLiked, videoLiked, liked, likeMenu, onHeart, closeLikeMenu, likeSide } =
+      useResolvedClip();
 
     /** Хост клипа в центральной панели: сворачивание переносит видео сюда. */
     const clipHostEl = ref<HTMLElement | null>(null);
@@ -44,14 +46,17 @@ export default defineComponent({
     const panes = computed(() => {
       const now = current.value;
       if (!now) return [];
-      const toPane = (snapshot: AnySnapshot) => ({
+      const toPane = (snapshot: AnySnapshot, currentPane = false) => ({
         snapshot,
-        title: snapshot.title,
-        artist: `${artistsLine(snapshot.artists)}${snapshot.type === 'video' ? ' · клип' : ''}`,
+        title: currentPane && pair.value ? trackLine.value : snapshot.title,
+        artist:
+          currentPane && pair.value
+            ? videoLine.value
+            : `${artistsLine(snapshot.artists)}${snapshot.type === 'video' ? ' · клип' : ''}`,
       });
       return [
         toPane(previewPrevious.value ?? now),
-        toPane(now),
+        toPane(now, true),
         toPane(previewNext.value ?? now),
       ];
     });
@@ -211,8 +216,8 @@ export default defineComponent({
 
     let widthObserver: ResizeObserver | null = null;
 
-    function onLike(index: number) {
-      if (index === 1) toggleLike();
+    function onLike(index: number, event: MouseEvent) {
+      if (index === 1) onHeart(event);
     }
 
     function onTogglePlay(index: number) {
@@ -251,6 +256,11 @@ export default defineComponent({
     return {
       current,
       liked,
+      trackLiked,
+      videoLiked,
+      likeMenu,
+      closeLikeMenu,
+      likeSide,
       playing,
       panes,
       progress,

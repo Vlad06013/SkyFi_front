@@ -216,6 +216,38 @@
   line-height: 0.95;
 }
 
+.tv-hero h2.tv-pair {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 28px;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+}
+
+.tv-hero h2.tv-pair span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wave-pill.is-pair {
+  min-height: clamp(48px, 8dvh, 64px);
+}
+
+.wave-pill-text.is-pair {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  white-space: normal;
+}
+
+.wave-pill-line {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .tv-meta {
   margin-top: 12px;
   font-size: 18px;

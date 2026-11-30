@@ -69,7 +69,7 @@
             :class="{ liked: index === 1 && liked }"
             role="button"
             aria-label="лайк"
-            @click.stop="onLike(index)"
+            @click.stop="onLike(index, $event)"
           >
             <svg viewBox="0 0 24 24" fill="currentColor">
               <path d="M12 20s-7-4.3-9-9c-1.2-2.8.6-6 3.8-6C9 5 12 8 12 8s3-3 5.2-3C20.4 5 22.2 8.2 21 11c-2 4.7-9 9-9 9z" />
@@ -93,6 +93,15 @@
         </div>
       </div>
     </div>
+    <ClipLikeMenu
+      :open="likeMenu !== null"
+      :top="likeMenu?.top ?? 0"
+      :right="likeMenu?.right ?? 0"
+      :track-liked="trackLiked"
+      :video-liked="videoLiked"
+      @close="closeLikeMenu"
+      @pick="likeSide"
+    />
   </div>
 </template>
 

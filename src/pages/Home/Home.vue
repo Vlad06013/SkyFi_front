@@ -11,8 +11,12 @@
       <div v-if="clipActive" class="tv-clip-shade" />
       <div class="tv-hero-copy" :inert="clipWatch || undefined">
         <div class="tv-kicker">{{ clipActive ? 'Клип' : (current ? 'Сейчас играет' : 'Волна') }}</div>
-        <h2>{{ title || 'Ничего не играет' }}</h2>
-        <div v-if="heroMeta" class="tv-meta">{{ heroMeta }}</div>
+        <h2 v-if="pair" class="tv-pair">
+          <span>{{ trackLine }}</span>
+          <span>{{ videoLine }}</span>
+        </h2>
+        <h2 v-else>{{ title || 'Ничего не играет' }}</h2>
+        <div v-if="heroMeta && !pair" class="tv-meta">{{ heroMeta }}</div>
         <div class="tv-actions">
           <button class="tv-play" type="button" @click="onListen">
             <svg v-if="playing && current" viewBox="0 0 24 24" fill="currentColor"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" /></svg>
@@ -35,7 +39,7 @@
             :class="{ liked }"
             type="button"
             aria-label="в избранном"
-            @click="toggleLike"
+            @click="onHeart"
           >
             <svg viewBox="0 0 24 24" fill="currentColor">
               <path d="M12 20s-7-4.3-9-9c-1.2-2.8.6-6 3.8-6C9 5 12 8 12 8s3-3 5.2-3C20.4 5 22.2 8.2 21 11c-2 4.7-9 9-9 9z" />
@@ -113,10 +117,14 @@
           </div>
         </div>
       </div>
-      <div class="wave-pill" role="button" tabindex="0" aria-label="развернуть плеер" @click="openExpanded">
+      <div class="wave-pill" :class="{ 'is-pair': pair }" role="button" tabindex="0" aria-label="развернуть плеер" @click="openExpanded">
         <span class="wave-pill-fill" :class="{ 'is-smooth': progressSmooth }" :style="{ width: progress + '%' }" />
-        <span class="wave-pill-text">{{ artist }} — {{ title }}</span>
-        <button class="icon-btn" :class="{ liked }" type="button" aria-label="в избранном" @click.stop="toggleLike">
+        <span v-if="pair" class="wave-pill-text is-pair">
+          <span class="wave-pill-line">{{ trackLine }}</span>
+          <span class="wave-pill-line">{{ videoLine }}</span>
+        </span>
+        <span v-else class="wave-pill-text">{{ artist }} — {{ title }}</span>
+        <button class="icon-btn" :class="{ liked }" type="button" aria-label="в избранном" @click.stop="onHeart">
           <svg viewBox="0 0 24 24" fill="currentColor">
             <path d="M12 20s-7-4.3-9-9c-1.2-2.8.6-6 3.8-6C9 5 12 8 12 8s3-3 5.2-3C20.4 5 22.2 8.2 21 11c-2 4.7-9 9-9 9z" />
           </svg>
@@ -140,6 +148,15 @@
       </div>
     </div>
   </div>
+  <ClipLikeMenu
+    :open="likeMenu !== null"
+    :top="likeMenu?.top ?? 0"
+    :right="likeMenu?.right ?? 0"
+    :track-liked="trackLiked"
+    :video-liked="videoLiked"
+    @close="closeLikeMenu"
+    @pick="likeSide"
+  />
 </template>
 
 <script src="./Home.ts" lang="ts"></script>

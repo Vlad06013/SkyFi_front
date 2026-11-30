@@ -6,7 +6,8 @@ import { useNotificationsStore } from '@/stores/notifications';
 import { useOnlineStore } from '@/stores/online';
 import { useLayoutStore } from '@/stores/layout';
 import { useFavoritesStore } from '@/stores/favorites';
-import { useSnapshotLike } from '@/composables/useSnapshotLike';
+import ClipLikeMenu from '@/components/ClipLikeMenu/ClipLikeMenu.vue';
+import { useResolvedClip } from '@/composables/useResolvedClip';
 import { clipBuffering, clipFrameReady, clipSurface, resyncClipAttachment, setHomeClipHost } from '@/composables/useVideoPlayback';
 import { artistsLine, coverVar, sourceTitle, trackCover } from '@/lib/cover';
 import { resolveUrl } from '@/lib/endpoints';
@@ -15,7 +16,7 @@ import type { TrackSnapshot } from '@/types';
 
 export default defineComponent({
   name: 'HomePage',
-  components: { SourceBadge },
+  components: { ClipLikeMenu, SourceBadge },
   setup() {
     const player = usePlayerStore();
     const online = useOnlineStore();
@@ -25,7 +26,8 @@ export default defineComponent({
     /** Фактическое воспроизведение (не мнение сервера) — для иконки и пламени. */
     const playing = computed(() => player.isPlaying);
     const { togglePlay, openExpanded, skipNext, skipPrevious } = player;
-    const { liked, toggleLike } = useSnapshotLike(() => player.current);
+    const { pair, trackLine, videoLine, trackLiked, videoLiked, liked, likeMenu, onHeart, closeLikeMenu, likeSide } =
+      useResolvedClip();
 
     // Волна — отдельный режим с серверной ротацией (api.md §14). Кнопка
     // входа висит, пока плеер не в волне; любое включение трека вне волны
@@ -261,6 +263,15 @@ export default defineComponent({
       current,
       title,
       artist,
+      pair,
+      trackLine,
+      videoLine,
+      trackLiked,
+      videoLiked,
+      likeMenu,
+      onHeart,
+      closeLikeMenu,
+      likeSide,
       liked,
       playing,
       progress,
@@ -290,7 +301,6 @@ export default defineComponent({
       showJoinWave,
       joinWave,
       togglePlay,
-      toggleLike,
       openExpanded,
       skipNext,
       skipPrevious,
