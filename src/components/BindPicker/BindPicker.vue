@@ -2,22 +2,25 @@
   <AppSheet :open="mode != null" :title="title" @close="onSheetClose">
     <template v-if="mode === 'bind-track'">
       <div class="field" :class="{ 'is-focus': focused }">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
-          <circle cx="11" cy="11" r="7" />
-          <path d="M16.5 16.5 21 21" />
-        </svg>
+        <button class="bind-go" type="button" aria-label="найти" @click="runSearch">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+            <circle cx="11" cy="11" r="7" />
+            <path d="M16.5 16.5 21 21" />
+          </svg>
+        </button>
         <input
           v-model="query"
           placeholder="поиск по моему"
           @focus="focused = true"
           @blur="focused = false"
+          @keydown.enter.prevent="runSearch"
         >
         <button
           v-if="query"
           class="field-clear"
           type="button"
           aria-label="очистить поиск"
-          @click="query = ''"
+          @click="clearQuery"
         >
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
             <path d="M6.5 6.5 17.5 17.5M17.5 6.5 6.5 17.5" />
@@ -25,7 +28,7 @@
         </button>
       </div>
       <div v-if="!visibleTracks.length" class="empty">
-        <div class="et">{{ query.trim() ? 'Ничего не нашлось' : 'В избранном нет треков' }}</div>
+        <div class="et">{{ appliedQuery.trim() ? 'Ничего не нашлось' : 'В избранном нет треков' }}</div>
       </div>
       <div v-else class="bind-list">
         <SnapshotRow
@@ -60,23 +63,26 @@
         </button>
       </div>
       <div class="field" :class="{ 'is-focus': focused }">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
-          <circle cx="11" cy="11" r="7" />
-          <path d="M16.5 16.5 21 21" />
-        </svg>
+        <button class="bind-go" type="button" aria-label="найти" :disabled="loading" @click="runSearch">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+            <circle cx="11" cy="11" r="7" />
+            <path d="M16.5 16.5 21 21" />
+          </svg>
+        </button>
         <input
           v-model="query"
           placeholder="ролик или ссылка"
           maxlength="500"
           @focus="focused = true"
           @blur="focused = false"
+          @keydown.enter.prevent="runSearch"
         >
         <button
           v-if="query"
           class="field-clear"
           type="button"
           aria-label="очистить поиск"
-          @click="query = ''"
+          @click="clearQuery"
         >
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
             <path d="M6.5 6.5 17.5 17.5M17.5 6.5 6.5 17.5" />
@@ -96,7 +102,7 @@
       <div v-else-if="searched && !videos.length" class="empty">
         <div class="et">Ничего не нашлось</div>
       </div>
-      <div v-else-if="!query.trim()" class="empty">
+      <div v-else-if="!searched" class="empty">
         <div class="et">Ищите ролики на YouTube или в Дзене</div>
       </div>
       <div v-else class="bind-list">

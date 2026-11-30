@@ -2,6 +2,28 @@
   margin-bottom: 4px;
 }
 
+.bind-go {
+  display: flex;
+  flex-shrink: 0;
+  margin-left: -6px;
+  padding: 4px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+}
+
+.bind-go:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+
+.field .bind-go svg {
+  width: 18px;
+  height: 18px;
+  color: var(--color-accent);
+}
+
 .bind-sources {
   margin-bottom: 10px;
 }

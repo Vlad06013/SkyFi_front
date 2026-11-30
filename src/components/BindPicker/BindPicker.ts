@@ -16,7 +16,6 @@ import type { TrackSnapshot, VideoSnapshot } from '@/types';
 
 const PAGE = 30;
 const SEARCH_MIN = 2;
-const SEARCH_DEBOUNCE_MS = 1000;
 
 const resources = [
   { id: 'youtube' as const, label: 'YouTube' },
@@ -52,6 +51,8 @@ export default defineComponent({
     const toast = useToastStore();
 
     const query = ref('');
+    /** Фильтр «Моё» применяется только по кнопке, не по мере ввода. */
+    const appliedQuery = ref('');
     const focused = ref(false);
     const shown = ref(PAGE);
     const resource = ref<(typeof resources)[number]['id']>('youtube');
@@ -66,12 +67,11 @@ export default defineComponent({
     const sending = ref(false);
 
     let generation = 0;
-    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
     let searchAbort: AbortController | null = null;
 
     const title = computed(() => (props.mode === 'bind-track' ? 'Моё' : props.mode === 'bind-video' ? 'Привязать видео' : ''));
 
-    const needle = computed(() => fold(query.value));
+    const needle = computed(() => fold(appliedQuery.value));
     const filteredTracks = computed(() => {
       const q = needle.value;
       const tracks = favorites.tracks;
@@ -93,9 +93,11 @@ export default defineComponent({
       );
     });
 
+    function seedQuery() {
+      return sideLabel(props.entity.artist, props.entity.title);
+    }
+
     function resetSearch() {
-      if (debounceTimer) clearTimeout(debounceTimer);
-      debounceTimer = null;
       searchAbort?.abort();
       searchAbort = null;
       generation += 1;
@@ -110,8 +112,9 @@ export default defineComponent({
 
     watch(
       () => props.mode,
-      () => {
-        query.value = '';
+      (mode) => {
+        query.value = mode ? seedQuery() : '';
+        appliedQuery.value = '';
         focused.value = false;
         shown.value = PAGE;
         resource.value = 'youtube';
@@ -120,12 +123,6 @@ export default defineComponent({
         resetSearch();
       },
     );
-
-    watch(query, () => {
-      shown.value = PAGE;
-      if (props.mode !== 'bind-video') return;
-      scheduleSearch();
-    });
 
     function abortSearch() {
       searchAbort?.abort();
@@ -177,32 +174,32 @@ export default defineComponent({
       }
     }
 
-    function scheduleSearch() {
-      if (debounceTimer) clearTimeout(debounceTimer);
-      debounceTimer = null;
-      abortSearch();
-      generation += 1;
-      const q = query.value.trim();
-      if (q.length < SEARCH_MIN) {
-        videos.value = [];
-        loading.value = false;
-        loadingMore.value = false;
-        error.value = null;
-        searched.value = false;
-        hasMore.value = false;
+    function runSearch() {
+      if (props.mode === 'bind-track') {
+        appliedQuery.value = query.value;
+        shown.value = PAGE;
         return;
       }
-      debounceTimer = setTimeout(() => void search(1), SEARCH_DEBOUNCE_MS);
+      if (props.mode !== 'bind-video') return;
+      const q = query.value.trim();
+      if (q.length < SEARCH_MIN) {
+        resetSearch();
+        return;
+      }
+      void search(1);
+    }
+
+    function clearQuery() {
+      query.value = '';
+      appliedQuery.value = '';
+      shown.value = PAGE;
+      resetSearch();
     }
 
     function selectResource(id: (typeof resources)[number]['id']) {
       if (resource.value === id) return;
       resource.value = id;
-      if (props.mode === 'bind-video' && query.value.trim().length >= SEARCH_MIN) {
-        if (debounceTimer) clearTimeout(debounceTimer);
-        debounceTimer = null;
-        void search(1);
-      }
+      resetSearch();
     }
 
     function loadMore() {
@@ -264,7 +261,6 @@ export default defineComponent({
     }
 
     onBeforeUnmount(() => {
-      if (debounceTimer) clearTimeout(debounceTimer);
       searchAbort?.abort();
     });
 
@@ -274,6 +270,7 @@ export default defineComponent({
       resources,
       title,
       query,
+      appliedQuery,
       focused,
       shown,
       resource,
@@ -291,6 +288,8 @@ export default defineComponent({
       artistsLine,
       trackCover,
       resolveUrl,
+      runSearch,
+      clearQuery,
       selectResource,
       loadMore,
       retry,
