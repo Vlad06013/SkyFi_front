@@ -623,6 +623,32 @@ describe('stores/player: активация устройства', () => {
     expect(playSnapshotMock).toHaveBeenCalledTimes(1);
   });
 
+  it('playSnapshot: пульт подменяет зеркало ответом, включая позицию 0', async () => {
+    const player = playerWith('uuid-2', [other]);
+    player.state = { ...player.state, is_playing: true, position_seconds: 40 };
+    fetchPlayerStateMock.mockResolvedValue({
+      state: { ...player.state },
+      queue: [],
+    } as never);
+    const next: TrackSnapshot = { ...track, source_id: 't9', title: 'с пульта' };
+    playSnapshotMock.mockResolvedValue({
+      state: {
+        ...player.state,
+        current_snapshot: next,
+        is_playing: true,
+        position_seconds: 0,
+        play_source: 'single',
+        version: player.state.version + 1,
+      },
+      queue: [],
+    } as never);
+
+    await player.playSnapshot(next, 'single');
+
+    expect(player.state.position_seconds).toBe(0);
+    expect(player.state.current_snapshot).toMatchObject({ source_id: 't9' });
+  });
+
   it('togglePlay (resume): активного нет — активация + resume', async () => {
     const player = playerWith(null);
     fetchPlayerStateMock.mockResolvedValue({
@@ -1496,6 +1522,66 @@ describe('stores/player: позиционный репорт', () => {
       expect(player.positionSeconds).toBeGreaterThanOrEqual(before - 1);
       expect(player.state.shuffle_enabled).toBe(true);
       expect(player.state.shuffle_seed).toBe('seed-2');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('поздний ответ своего /play не отматывает уже играющий трек на начало', async () => {
+    vi.useFakeTimers();
+    try {
+      const player = usePlayerStore();
+      player.applyServerState(
+        {
+          state: {
+            ...player.state,
+            current_snapshot: track,
+            is_playing: true,
+            position_seconds: 0,
+            position_updated_at: new Date().toISOString(),
+            active_device_id: 'uuid-1',
+            devices: [me],
+          },
+          queue: [],
+        } as never,
+        { force: true },
+      );
+      player.setAudioPlaying(true);
+      player.bindServerPlayback();
+      seekToMock.mockResolvedValue({ state: null, queue: [] } as never);
+
+      const next: TrackSnapshot = { ...track, source_id: 't2', title: 'другой' };
+      let resolvePlay: (value: unknown) => void = () => undefined;
+      playSnapshotMock.mockReturnValue(
+        new Promise((resolve) => {
+          resolvePlay = resolve;
+        }) as never,
+      );
+
+      const pending = player.playSnapshot(next, 'favorites');
+      await vi.advanceTimersByTimeAsync(8_000);
+      const before = player.positionSeconds;
+      expect(before).toBeGreaterThanOrEqual(7);
+
+      resolvePlay({
+        state: {
+          ...player.state,
+          current_snapshot: next,
+          is_playing: true,
+          position_seconds: 0,
+          play_source: 'favorites',
+          context_ref: 'fav',
+          version: player.state.version + 1,
+        },
+        queue: [],
+      });
+      await pending;
+
+      expect(player.positionSeconds).toBeGreaterThanOrEqual(before - 1);
+      expect(player.state.position_seconds).toBeGreaterThanOrEqual(before - 1);
+      expect(player.state.context_ref).toBe('fav');
+      expect(player.state.play_source).toBe('favorites');
+      expect(player.state.current_snapshot).toMatchObject({ source_id: 't2' });
     } finally {
       vi.useRealTimers();
     }

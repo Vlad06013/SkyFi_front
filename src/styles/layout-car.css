@@ -1,6 +1,6 @@
 /*
  * Автомагнитола: ландшафт, короткий экран, палец. Колонка на всю ширину,
- * строки и меню выше телефонных. Ширина окна тут ни при чём — профиль
+ * строки выше телефонных, нижнее меню компактное. Ширина окна тут ни при чём — профиль
  * выбирается в настройках (html[data-layout=car]).
  */
 
@@ -13,14 +13,15 @@ html[data-layout='car'] {
   --thumb-size: 72px;
   --hero-size: 280px;
   --hero-round: 200px;
-  --wave-cover-size: min(46dvh, 360px);
+  --wave-cover-size: min(30dvh, 240px);
   --title-size: 18px;
   --meta-size: 15px;
-  --tab-label: 13px;
-  --tab-icon: 32px;
+  --tab-label: 11px;
+  --tab-icon: 22px;
   --appbar-logo: 26px;
   --hero-name-size: 32px;
-  --wave-fab: 88px;
+  /* Фиксированные 88px на коротком ландшафте залезали на меню. */
+  --wave-fab: clamp(44px, 12dvh, 80px);
   --auth-max: 520px;
 }
 
@@ -33,9 +34,13 @@ html[data-layout='car'] .tab-label {
   display: block;
 }
 
+html[data-layout='car'] .sky-dock {
+  padding-top: 4px;
+}
+
 html[data-layout='car'] .tabbar {
-  padding: 12px 10px 14px;
-  border-radius: 20px;
+  padding: 4px 8px 5px;
+  border-radius: 16px;
 }
 
 html[data-layout='car'] .tab {
@@ -45,7 +50,37 @@ html[data-layout='car'] .tab {
 html[data-layout='car'] .tab svg {
   width: var(--tab-icon);
   height: var(--tab-icon);
-  margin-bottom: 6px;
+  margin-bottom: 2px;
+}
+
+/* Диск отдаёт высоту, кнопка масштабируется токеном. Сцену не клипаем:
+   огненная аура больше обложки и, как на телефоне, заходит под appbar. */
+html[data-layout='car'] .wave-stage:not(.is-video) {
+  justify-content: safe center;
+}
+
+html[data-layout='car'] .wave-stage:not(.is-video) > .wave-disc {
+  flex: 0 1 auto;
+  width: min(var(--wave-cover), 100%);
+  height: auto;
+  aspect-ratio: 1;
+  max-height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+html[data-layout='car'] .wave-controls {
+  flex-shrink: 0;
+}
+
+html[data-layout='car'] .wave-controls .fab {
+  width: var(--wave-fab);
+  height: var(--wave-fab);
+}
+
+html[data-layout='car'] .wave-controls .fab svg {
+  width: 38%;
+  height: 38%;
 }
 
 html[data-layout='car'] .track-row,
@@ -87,7 +122,7 @@ html[data-layout='car'] .mini-player .fab.small svg {
 }
 
 html[data-layout='car'] .wave-disc.is-idle {
-  --wave-cover: 220px;
+  --wave-cover: min(20dvh, 150px);
 }
 
 html[data-layout='car'] .now-playing-inner {
