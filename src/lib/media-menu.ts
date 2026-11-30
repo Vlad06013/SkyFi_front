@@ -15,7 +15,8 @@ export type MenuAtomId =
   | 'lyrics'
   | 'devices'
   | 'bind-track'
-  | 'bind-video';
+  | 'bind-video'
+  | 'extract-audio';
 
 export type MenuContext =
   | 'my-tracks'
@@ -70,6 +71,12 @@ export type MenuItemState = {
 
 type MatrixEntry = MenuAtomId | { id: MenuAtomId; when: (entity: MenuEntity) => boolean };
 
+/** Звук вытаскивается только из видео Дзена и YouTube (api.md §15). */
+const extractAudio: MatrixEntry = {
+  id: 'extract-audio',
+  when: (entity) => entity.source === 'dzen' || entity.source === 'youtube',
+};
+
 /** Матрица «контекст → набор атомов» — источник истины по пунктам меню. */
 const menuMatrix: Record<MenuContext, MatrixEntry[]> = {
   'my-tracks': ['queue', 'friend-queue', 'like', 'playlist', 'download', 'share', 'bind-video'],
@@ -82,17 +89,17 @@ const menuMatrix: Record<MenuContext, MatrixEntry[]> = {
     { id: 'delete', when: (entity) => entity.source === 'skyfi' },
   ],
   'my-playlist-track': ['queue', 'friend-queue', 'like', 'download', 'share', 'bind-video', 'delete-playlist'],
-  'my-playlist-video': ['queue', 'friend-queue', 'like', 'share', 'bind-track', 'delete-playlist'],
+  'my-playlist-video': ['queue', 'friend-queue', 'like', 'share', 'bind-track', extractAudio, 'delete-playlist'],
   'my-albums': ['listen', 'like', 'download', 'share'],
   'my-album-track': ['queue', 'friend-queue', 'like', 'download', 'playlist', 'share', 'bind-video'],
   'my-artists': ['listen', 'like', 'share'],
-  'my-videos': ['queue', 'friend-queue', 'like', 'playlist', 'share', 'bind-track'],
+  'my-videos': ['queue', 'friend-queue', 'like', 'playlist', 'share', 'bind-track', extractAudio],
   'my-uploads': ['queue', 'friend-queue', 'like', 'download', 'playlist', 'share', 'bind-video', 'edit', 'delete'],
   'my-downloaded': ['queue', 'friend-queue', 'like', 'download', 'playlist', 'share', 'bind-video'],
   'friend-queue-track': ['like', 'download', 'playlist', 'share', 'bind-video'],
-  'friend-queue-video': ['like', 'playlist', 'share', 'bind-track'],
+  'friend-queue-video': ['like', 'playlist', 'share', 'bind-track', extractAudio],
   'now-track': ['queue', 'friend-queue', 'like', 'download', 'playlist', 'share', 'bind-video', 'lyrics', 'devices'],
-  'now-video': ['queue', 'friend-queue', 'like', 'playlist', 'share', 'bind-track', 'lyrics', 'devices'],
+  'now-video': ['queue', 'friend-queue', 'like', 'playlist', 'share', 'bind-track', extractAudio, 'lyrics', 'devices'],
 };
 
 const menuIcons: Record<MenuAtomId, string> = {
@@ -117,6 +124,7 @@ const menuIcons: Record<MenuAtomId, string> = {
     '<path d="M10 13a5 5 0 0 0 7.54.54l2-2a5 5 0 0 0-7.07-7.07l-1.15 1.14" /><path d="M14 11a5 5 0 0 0-7.54-.54l-2 2a5 5 0 0 0 7.07 7.07l1.15-1.14" />',
   'bind-video':
     '<path d="M10 13a5 5 0 0 0 7.54.54l2-2a5 5 0 0 0-7.07-7.07l-1.15 1.14" /><path d="M14 11a5 5 0 0 0-7.54-.54l-2 2a5 5 0 0 0 7.07 7.07l1.15-1.14" />',
+  'extract-audio': '<path d="M9 18V6l8-2v12" /><circle cx="6.2" cy="18" r="2.4" fill="currentColor" stroke="none" /><circle cx="14.2" cy="16" r="2.4" fill="currentColor" stroke="none" />',
 };
 
 function toMenuItem(id: MenuAtomId, state: MenuItemState): MenuItem {
@@ -149,6 +157,7 @@ function toMenuItem(id: MenuAtomId, state: MenuItemState): MenuItem {
     devices: 'Устройства',
     'bind-track': 'Привязать к треку',
     'bind-video': 'Привязать видео',
+    'extract-audio': 'Извлечь аудио',
   };
   const danger = id === 'delete' || id === 'delete-playlist';
   return { id, label: labels[id], icon: menuIcons[id], danger };

@@ -72,6 +72,20 @@ describe('lib/media-menu — офлайн-гейт', () => {
     );
   });
 
+  it('извлечь аудио есть у видео Дзена и YouTube и выключено офлайн', () => {
+    const online = { liked: false, downloaded: false };
+    const youtube = { ...entity, source: 'youtube' as const };
+    const dzen = { ...entity, source: 'dzen' as const };
+    expect(buildMenuItems('my-videos', youtube, online, false).find((item) => item.id === 'extract-audio')?.label).toBe(
+      'Извлечь аудио',
+    );
+    expect(buildMenuItems('now-video', dzen, online, false).some((item) => item.id === 'extract-audio')).toBe(true);
+    expect(buildMenuItems('my-videos', entity, online, false).some((item) => item.id === 'extract-audio')).toBe(false);
+    expect(buildMenuItems('my-videos', youtube, online, true).find((item) => item.id === 'extract-audio')?.disabled).toBe(
+      true,
+    );
+  });
+
   it('офлайн: не-лайкнутое сердечко, «скачать» и «В очередь» нескачанного выключены', () => {
     const items = buildMenuItems('my-tracks', entity, { liked: false, downloaded: false }, true);
     const like = items.find((item) => item.id === 'like');

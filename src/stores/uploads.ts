@@ -25,6 +25,16 @@ export const useUploadsStore = defineStore('uploads', () => {
     persist();
   }
 
+  /** Готовый трек из «извлечь аудио»: встаёт в загрузки, повтор того же ролика не дублирует. */
+  function noteExtracted(snapshot: TrackSnapshot) {
+    if (items.value.some((item) => item.source_type === snapshot.source_type && item.source_id === snapshot.source_id)) {
+      return;
+    }
+    items.value = [snapshot, ...items.value];
+    loaded.value = true;
+    persist();
+  }
+
   /** Файл + мета; итоговый снапшот с сервера встаёт в начало списка. */
   async function add(
     file: File,
@@ -104,5 +114,5 @@ export const useUploadsStore = defineStore('uploads', () => {
     { immediate: true },
   );
 
-  return { items, loaded, fetchAll, add, update, remove };
+  return { items, loaded, fetchAll, add, update, remove, noteExtracted };
 });

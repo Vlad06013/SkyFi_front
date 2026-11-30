@@ -340,6 +340,26 @@ export interface UploadPatch {
 `artist_names[]`, `album_title`. Поток файла:
 `GET /uploads/{id}/stream` (постоянная ссылка, качается и для офлайна).
 
+**Вытащить звук** (§15): `POST /uploads/extract` — тело
+видео-снапшот (`dzen` | `youtube`). `GET /uploads/extract/{id}`
+и сокет `upload.extract.updated` несут одну форму.
+
+```ts
+export type VideoAudioExtractStatus = 'queued' | 'running' | 'completed' | 'failed';
+
+/** data POST/GET /uploads/extract и пейлоад upload.extract.updated. */
+export interface VideoAudioExtract {
+  id: number;
+  status: VideoAudioExtractStatus;
+  /** 0–100: до 70 скачивание, 70–95 нарезка, 100 готово. */
+  progress: number;
+  message: string | null;
+  video: { source_type: 'dzen' | 'youtube'; source_id: string };
+  /** Трек-загрузка, когда status = completed. Иначе null. */
+  snapshot: TrackSnapshot | null;
+}
+```
+
 ## Потоки
 
 ```ts

@@ -13,6 +13,7 @@ import { useLyrics } from '@/composables/useLyrics';
 import { useMediaMenu } from '@/composables/useMediaMenu';
 import { clipBuffering, clipFrameReady, clipSurface, getClipVideoElement, setClipHost } from '@/composables/useVideoPlayback';
 import { useCoverFallback } from '@/composables/useCoverFallback';
+import { extractJobs, extractStatusLabel, extractVideoKey } from '@/realtime/handlers/extract';
 import { useResolvedClip } from '@/composables/useResolvedClip';
 import { aheadRanges } from '@/lib/buffer-ranges';
 import { coverVar, artistsLine, trackCover } from '@/lib/cover';
@@ -94,6 +95,16 @@ export default defineComponent({
     const { pair, trackLine, videoLine, trackLiked, videoLiked, liked, likeMenu, onHeart, closeLikeMenu, likeSide } =
       useResolvedClip();
     const { markCoverBroken, coverShown } = useCoverFallback();
+    const extractJob = computed(() => {
+      const snap = current.value;
+      if (!snap || snap.type !== 'video') return null;
+      return extractJobs.get(extractVideoKey(snap)) ?? null;
+    });
+    const extractArc = computed(() => {
+      const ratio = (extractJob.value?.progress ?? 0) / 100;
+      const filled = Math.max(0, Math.min(94, Math.round(ratio * 94)));
+      return `${filled} 94`;
+    });
     const stageCover = computed(() => {
       const snap = current.value;
       if (!snap) return '';
@@ -631,6 +642,9 @@ export default defineComponent({
       durationSeconds,
       positionSeconds,
       pair,
+      extractJob,
+      extractArc,
+      extractStatusLabel,
       trackLine,
       videoLine,
       trackLiked,

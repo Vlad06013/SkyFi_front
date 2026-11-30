@@ -622,6 +622,43 @@ artist_names: [..]}` → upload; `GET /` — список; `PATCH /{id}`
 строки выкидывает; в снапшоте всегда `lyrics: [{text, time_ms:
 null}]` (как у источников), пустой текст → `lyrics: null`.
 
+**Вытащить звук из видео** (`POST /extract`, 10/мин). Пункт
+меню на видео-снапшоте Дзена или YouTube. Тело — сам
+видео-снапшот (как `POST /videos/get-url`). Ответ не ждёт
+скачивание: джоба качает ролик, режет звук в mp3 и создаёт
+обычную загрузку (`source_type: "upload"`). Пока джоба идёт,
+`snapshot` в ответе `null`. Когда `status=completed`,
+`snapshot` — готовый трек: его можно играть, он лежит в
+`GET /uploads` и находится поиском `resource=upload`.
+
+Повторный `POST` по тому же ролику не качает заново: отдаёт
+текущую запись. `failed` и удалённый файл — клик запускает
+попытку снова. Другой источник (не `dzen`/`youtube`) — 422
+«Звук можно вытащить из видео Дзена и YouTube.».
+
+Прогресс смотреть двумя способами, форма одна:
+
+- сокет `upload.extract.updated` на `App.Models.User.{id}`
+  (пейлоад без обёртки `errors/data`);
+- `GET /extract/{id}` — тот же объект в `data`.
+
+`progress` 0–100: примерно до 70 — скачивание, 70–95 — нарезка
+в mp3, 100 — готово. `message` — текст ошибки при `failed`,
+иначе `null`. `video` — пара ролика, с которого тащили.
+
+```json
+{
+  "id": 1,
+  "status": "running",
+  "progress": 40,
+  "message": null,
+  "video": {"source_type": "youtube", "source_id": "dQw4w9WgXcQ"},
+  "snapshot": null
+}
+```
+
+`status`: `queued` | `running` | `completed` | `failed`.
+
 ## 16. Импорт из Яндекса (`/import/yandex-music`)
 
 Без подключённого Яндекса summary/start — 422 «Яндекс Музыка
@@ -672,6 +709,7 @@ handshake `POST /broadcasting/auth` — путь на корне origin, вне
 | `playback.state.updated` | User.{id}, friends.{id} | `{state, queue, origin_device_id, command_id}` | любая команда плеера, регистрация устройства, стоп при потере активного устройства (presence, см. §4); `state`/`queue` — тот же JSON, что `GET /player` |
 | `playback.queue.updated` | User.{id}, friends.{id} | `{item: {title, artists}\|null, origin_device_id, command_id}` | add (item заполнен — тост «добавлено»), remove/reorder (null) |
 | `playback.wave.updated` | User.{id} | `{origin_device_id, command_id}` | окно волны выросло (холодный старт, догрузка): клиент делает `GET /wave` и заменяет локальную копию, воспроизведение не трогает. Эхо-поля информационные: глушение эха на этот ивент не распространяется — при догрузке из джобы play оба null, и инициатор play тоже обновляет копию |
+| `upload.extract.updated` | User.{id} | `{id, status, progress, message, video, snapshot}` | прогресс «вытащить звук» (§15): та же форма, что `data` у `POST /uploads/extract` и `GET /uploads/extract/{id}`. `snapshot` — трек-загрузка, когда `status=completed`, иначе `null` |
 | `friend.queue.item.added` | User.{id} очередника | `{added_by: {id, name}, item: {source_id, title, artists}}` | друг добавил в мою очередь |
 | `playback.device.connected` | User.{id} | `{device, origin_device_id}` | регистрация устройства; переход устройства в онлайн по сокету (presence) |
 | `playback.device.changed` | User.{id} | `{device_uuid, origin_device_id}` | смена активного устройства |

@@ -15,6 +15,7 @@ import {
   handlePlaybackStateUpdated,
   handleWaveUpdated,
 } from '@/realtime/handlers/playback';
+import { applyExtractUpdate } from '@/realtime/handlers/extract';
 import {
   handleFriendQueueItemAdded,
   handleFriendshipRequestAccepted,
@@ -35,6 +36,7 @@ import type {
   ShareSentPayload,
   WaveUpdatedPayload,
 } from '@/types/realtime';
+import type { VideoAudioExtract } from '@/types';
 
 export type RealtimeStatus = 'idle' | 'connecting' | 'connected' | 'reconnecting' | 'offline';
 
@@ -79,6 +81,7 @@ function subscribeOwnChannel(userId: number) {
   // Эхо не глушим (api.md §17): догрузка от play-хука приходит с null-полями,
   // и инициатор play тоже заменяет свою копию окна.
   router.listen<WaveUpdatedPayload>(channel, '.playback.wave.updated', {}, handleWaveUpdated);
+  router.listen<VideoAudioExtract>(channel, '.upload.extract.updated', {}, (job) => applyExtractUpdate(job));
 }
 
 /**

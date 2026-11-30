@@ -1,5 +1,5 @@
 import { http } from '@/api/http';
-import type { TrackSnapshot, UploadPatch } from '@/types';
+import type { TrackSnapshot, UploadPatch, VideoAudioExtract, VideoSnapshot } from '@/types';
 
 /** Список своих загрузок (api.md §15). */
 export function fetchUploads() {
@@ -37,4 +37,9 @@ export function updateUpload(id: string, patch: UploadPatch) {
 
 export function deleteUpload(id: string) {
   return http.delete<{ message: string }>(`uploads/${id}`);
+}
+
+/** Вытащить звук из видео Дзена или YouTube (api.md §15). Ответ не ждёт файл. */
+export function extractVideoAudio(video: VideoSnapshot) {
+  return http.post<VideoAudioExtract>('uploads/extract', video);
 }

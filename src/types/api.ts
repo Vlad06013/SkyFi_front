@@ -214,6 +214,20 @@ export interface UploadPatch {
   visibility?: Visibility;
 }
 
+export type VideoAudioExtractStatus = 'queued' | 'running' | 'completed' | 'failed';
+
+/** data POST/GET /uploads/extract и пейлоад upload.extract.updated. */
+export interface VideoAudioExtract {
+  id: number;
+  status: VideoAudioExtractStatus;
+  /** 0–100: до 70 скачивание, 70–95 нарезка, 100 готово. */
+  progress: number;
+  message: string | null;
+  video: { source_type: 'dzen' | 'youtube'; source_id: string };
+  /** Трек-загрузка, когда status = completed. Иначе null. */
+  snapshot: TrackSnapshot | null;
+}
+
 /* QR-вход (api.md §3, формы проверены curl'ом). */
 
 export interface QrStartPayload {

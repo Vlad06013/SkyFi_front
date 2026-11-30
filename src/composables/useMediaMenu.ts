@@ -11,6 +11,8 @@ import {
   type MenuItem,
 } from '@/lib/media-menu';
 import { isOfflineError } from '@/api/http';
+import { extractVideoAudio } from '@/api/uploads';
+import { applyExtractUpdate } from '@/realtime/handlers/extract';
 import { usePlayerStore } from '@/stores/player';
 import { useFavoritesStore } from '@/stores/favorites';
 import { useOnlineStore } from '@/stores/online';
@@ -173,6 +175,17 @@ export function useMediaMenu(hooks: {
     }
     if (action === 'bind-track' || action === 'bind-video') {
       sheet.value = action;
+      return;
+    }
+    if (action === 'extract-audio') {
+      const snapshot = target.snapshot;
+      if (!snapshot || snapshot.type !== 'video') return;
+      void extractVideoAudio(snapshot)
+        .then((job) => applyExtractUpdate(job))
+        .catch((error: unknown) => {
+          if (isOfflineError(error)) return;
+          toast.show(error instanceof Error ? error.message : 'Не удалось извлечь звук', '', true);
+        });
       return;
     }
     if (action === 'listen') {

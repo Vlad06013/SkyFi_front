@@ -201,6 +201,63 @@
   font-size: clamp(11px, 1.7dvh, 13px);
 }
 
+.extract-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.extract-spin {
+  position: relative;
+  flex: 0 0 36px;
+  width: 36px;
+  height: 36px;
+  color: var(--color-accent);
+}
+
+.extract-spin svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.extract-spin span {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--color-accent);
+  font-size: 9px;
+  font-weight: 700;
+  font-feature-settings: "tnum" 1;
+  line-height: 1;
+}
+
+.extract-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  color: var(--color-text-primary);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.extract-status {
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.now-playing.is-clip .extract-copy {
+  color: #fff;
+}
+
+.now-playing.is-clip .extract-status {
+  color: rgba(255, 255, 255, 0.78);
+}
+
 .now-playing .p-clip-line {
   overflow: hidden;
   text-overflow: ellipsis;

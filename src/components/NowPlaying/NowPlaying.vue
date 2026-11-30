@@ -291,6 +291,29 @@
           {{ artist }}<template v-if="album && layer !== 'lyrics'"> · {{ album }}</template>
         </div>
       </template>
+      <div v-if="extractJob" class="extract-line">
+        <span class="extract-spin" aria-hidden="true">
+          <svg viewBox="0 0 36 36">
+            <circle cx="18" cy="18" r="15" fill="none" stroke="currentColor" stroke-width="3" opacity=".28" />
+            <circle
+              cx="18"
+              cy="18"
+              r="15"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="3"
+              stroke-linecap="round"
+              transform="rotate(-90 18 18)"
+              :stroke-dasharray="extractArc"
+            />
+          </svg>
+          <span>{{ extractJob.progress }}%</span>
+        </span>
+        <span class="extract-copy">
+          <span>извлечение аудио</span>
+          <span class="extract-status">{{ extractStatusLabel(extractJob.status) }}</span>
+        </span>
+      </div>
 
       <SeekBar
         class="seek"
