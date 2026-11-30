@@ -443,6 +443,10 @@ export default defineComponent({
         toast.show('Файл', 'выберите аудиофайл', true);
         return;
       }
+      if (!draft.cover) {
+        toast.show('Обложка', 'вставьте ссылку на обложку', true);
+        return;
+      }
       try {
         uploadPct.value = 0;
         const lyrics = draft.lyrics.trim();
@@ -452,6 +456,7 @@ export default defineComponent({
             title: draft.title,
             artistNames: splitArtists(draft.artists),
             albumTitle: draft.album.trim(),
+            coverUrl: draft.cover,
             ...(lyrics ? { lyrics } : {}),
           },
           (ratio) => {
@@ -470,6 +475,10 @@ export default defineComponent({
     async function saveUpload(draft: UploadDraft) {
       const current = editingUpload.value;
       if (!current) return;
+      if (!draft.cover) {
+        toast.show('Обложка', 'вставьте ссылку на обложку', true);
+        return;
+      }
       try {
         const lyrics = draft.lyrics.trim();
         await uploadsStore.update(current.source_id, {
@@ -477,6 +486,7 @@ export default defineComponent({
           artist_names: splitArtists(draft.artists),
           album_title: draft.album.trim(),
           visibility: draft.visibility,
+          cover_url: draft.cover,
           ...(lyrics ? { lyrics } : {}),
         });
         editingUpload.value = null;

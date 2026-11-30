@@ -6,6 +6,7 @@ import { useToastStore } from '@/stores/toast';
 import type {
   FriendQueueItemAddedPayload,
   FriendshipEventPayload,
+  FriendshipRemovedPayload,
   ShareSentPayload,
 } from '@/types/realtime';
 
@@ -23,6 +24,12 @@ export function handleFriendshipRequestAccepted(payload: FriendshipEventPayload)
   useFriendsStore().applyRequestAccepted(payload.friendship);
   useToastStore().show(payload.friendship.receiver.name, 'принял заявку');
   notifySocial(payload.friendship.receiver.name, 'принял заявку', { to: 'friends' });
+}
+
+/** friendship.removed (api.md §17): связь снята. Списки обновляем, тост и шторка не нужны. */
+export function handleFriendshipRemoved(payload: FriendshipRemovedPayload) {
+  if (typeof payload?.user_id !== 'number') return;
+  useFriendsStore().applyRemoved(payload.user_id);
 }
 
 /** friend.queue.item.added (api.md §17): друг добавил в мою очередь. */

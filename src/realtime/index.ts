@@ -18,6 +18,7 @@ import {
 import { applyExtractUpdate } from '@/realtime/handlers/extract';
 import {
   handleFriendQueueItemAdded,
+  handleFriendshipRemoved,
   handleFriendshipRequestAccepted,
   handleFriendshipRequestSent,
   handleShareSent,
@@ -28,6 +29,7 @@ import { useOnlineStore } from '@/stores/online';
 import type {
   FriendQueueItemAddedPayload,
   FriendshipEventPayload,
+  FriendshipRemovedPayload,
   PlaybackDeviceChangedPayload,
   PlaybackDeviceConnectedPayload,
   PlaybackDeviceDisconnectedPayload,
@@ -73,6 +75,7 @@ function subscribeOwnChannel(userId: number) {
   );
   router.listen<FriendshipEventPayload>(channel, '.friendship.request.sent', {}, handleFriendshipRequestSent);
   router.listen<FriendshipEventPayload>(channel, '.friendship.request.accepted', {}, handleFriendshipRequestAccepted);
+  router.listen<FriendshipRemovedPayload>(channel, '.friendship.removed', {}, handleFriendshipRemoved);
   router.listen<FriendQueueItemAddedPayload>(channel, '.friend.queue.item.added', {}, handleFriendQueueItemAdded);
   router.listen<ShareSentPayload>(channel, '.share.sent', {}, handleShareSent);
   // Плеер: стейт (version-gate в сторе), очередь (тост + рефетч), окно волны (рефетч целиком).

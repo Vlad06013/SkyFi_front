@@ -46,18 +46,18 @@ export default defineComponent({
     let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 
     /**
-     * Вид строки выдачи. Выдача — снапшот на момент поиска. Сокеты есть
-     * только на sent/accepted (api.md §17): отмена и отклонение списки
-     * сами не двигают, их привозит обзор. Живой стор важнее снимка.
-     * Если обзор свежее выдачи и человека нет ни в одной секции — связи
-     * больше нет, старый PENDING не оставляем «заявка отправлена».
-     * Пока выдача новее обзора (или обзор ещё не грузили), PENDING
-     * показываем как исходящую: «Добавить» на живую заявку даёт 422.
+     * Вид строки выдачи. Выдача — снапшот на момент поиска. Живой стор
+     * важнее снимка: секции и сокет friendship.removed. Если обзор свежее
+     * выдачи и человека нет ни в одной секции — связи больше нет, старый
+     * PENDING не оставляем «заявка отправлена». Пока выдача новее обзора
+     * (или обзор ещё не грузили), PENDING показываем как исходящую:
+     * «Добавить» на живую заявку даёт 422.
      */
     function statusKind(item: UserSearchItem): FoundKind {
       if (friendsStore.friends.some((entry) => entry.user.id === item.user_id)) return 'friends';
       if (friendsStore.incoming.some((entry) => entry.user.id === item.user_id)) return 'incoming';
       if (friendsStore.outgoing.some((entry) => entry.user.id === item.user_id)) return 'outgoing';
+      if (friendsStore.removedUserIds.includes(item.user_id)) return 'none';
       if (friendsStore.loaded && foundTick.value < friendsStore.overviewTick) return 'none';
       const kind = baseKind(item);
       if (kind !== 'pending') return kind;

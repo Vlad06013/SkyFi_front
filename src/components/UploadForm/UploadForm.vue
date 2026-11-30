@@ -1,13 +1,27 @@
 <template>
   <form class="up-form" @submit.prevent="submit">
+    <div class="pic-plus" aria-hidden="true">
+      <div class="pic" :style="coverStyle" />
+    </div>
+    <label>Обложка</label>
+    <div class="field" :class="{ 'is-focus': coverFocus }">
+      <input
+        v-model="coverUrl"
+        placeholder="ссылка на картинку"
+        inputmode="url"
+        @focus="coverFocus = true"
+        @blur="coverFocus = false"
+      >
+    </div>
     <input
+      v-if="requireFile"
       ref="fileInput"
       type="file"
       accept="audio/*,.mp3,.flac,.wav,.m4a"
       hidden
       @change="onFilePicked"
     >
-    <div class="drop" role="button" tabindex="0" @click="pickFile">
+    <div v-if="requireFile" class="drop" role="button" tabindex="0" @click="pickFile">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
         <path d="M12 15.5V5" />
         <path d="M8.2 8.8 12 5l3.8 3.8" />

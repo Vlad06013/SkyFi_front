@@ -28,6 +28,7 @@ import { trackPointer } from '@/lib/pointer-drag';
 import { formatTime } from '@/lib/time';
 import { usePlayerStore } from '@/stores/player';
 import { useLayoutStore } from '@/stores/layout';
+import { useToastStore } from '@/stores/toast';
 
 /** Пульт в простое: эти клавиши только поднимают кнопки, не жмут спрятанную. */
 export function isPlayerWakeKey(event: { key: string; keyCode?: number }): boolean {
@@ -169,6 +170,16 @@ export default defineComponent({
     } = useLyrics(
       () => (current.value?.type === 'track' ? current.value : null),
       () => layer.value === 'lyrics',
+    );
+    const toast = useToastStore();
+    watch(
+      () => [layer.value, lyricLoading.value, lyricLines.value, lyricError.value] as const,
+      ([currentLayer, loading, lines, error]) => {
+        if (currentLayer !== 'lyrics' || loading || error) return;
+        if (lines && lines.length > 0) return;
+        layer.value = 'now';
+        toast.show('Текст', 'не найден');
+      },
     );
     const activeLyricLine = computed(() => {
       if (!lyricSynced.value || !lyricLines.value) return -1;

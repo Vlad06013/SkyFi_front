@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import {
   handleFriendQueueItemAdded,
+  handleFriendshipRemoved,
   handleFriendshipRequestAccepted,
   handleFriendshipRequestSent,
   handleShareSent,
@@ -65,6 +66,43 @@ describe('realtime/handlers/social', () => {
     expect(store.outgoing).toHaveLength(0);
     expect(store.friends.map((e) => e.user.id)).toEqual([7]);
     expect(toast.toast?.who).toBe('принял заявку');
+  });
+
+  it('friendship.removed: убирает из друзей и заявок без тоста', () => {
+    const store = useFriendsStore();
+    const toast = useToastStore();
+    store.loaded = true;
+    store.friends = [
+      { user: { id: 4, name: 'Аня', avatar_url: null, current_snapshot: null }, live: null, watching: false },
+    ];
+    store.outgoing = [
+      { user: { id: 5, name: 'Катя', avatar_url: null, current_snapshot: null }, live: null, watching: false },
+    ];
+
+    handleFriendshipRemoved({ user_id: 4, status: 'ACCEPTED' });
+    handleFriendshipRemoved({ user_id: 5, status: 'PENDING' });
+
+    expect(store.friends).toHaveLength(0);
+    expect(store.outgoing).toHaveLength(0);
+    expect(store.removedUserIds).toEqual([4, 5]);
+    expect(toast.toast).toBeNull();
+  });
+
+  it('friendship.removed до загрузки списков ничего не трогает', () => {
+    const store = useFriendsStore();
+    store.loaded = false;
+    store.friends = [
+      {
+        user: { id: 4, name: 'Аня', avatar_url: null, current_snapshot: null },
+        live: null,
+        watching: false,
+      },
+    ];
+
+    handleFriendshipRemoved({ user_id: 4, status: 'ACCEPTED' });
+
+    expect(store.friends).toHaveLength(1);
+    expect(store.removedUserIds).toHaveLength(0);
   });
 
   it('friend.queue.item.added: тост + рефетч очереди', async () => {

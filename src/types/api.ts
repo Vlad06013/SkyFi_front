@@ -205,13 +205,15 @@ export type UploadsPayload = TrackSnapshot[];
 /** data ответа POST /uploads — созданная загрузка (форма — TrackSnapshot). */
 export type UploadPayload = TrackSnapshot;
 
-/** Патч метаданных PATCH /uploads/{id}: все поля опциональны. */
+/** Патч метаданных PATCH /uploads/{id}: все поля опциональны.
+ * cover_url: null снимает обложку, отсутствие поля её не трогает. */
 export interface UploadPatch {
   title?: string;
   artist_names?: string[];
   album_title?: string;
   lyrics?: string | null;
   visibility?: Visibility;
+  cover_url?: string | null;
 }
 
 export type VideoAudioExtractStatus = 'queued' | 'running' | 'completed' | 'failed';

@@ -38,7 +38,7 @@ export const useUploadsStore = defineStore('uploads', () => {
   /** Файл + мета; итоговый снапшот с сервера встаёт в начало списка. */
   async function add(
     file: File,
-    meta: { title: string; artistNames: string[]; albumTitle?: string; lyrics?: string },
+    meta: { title: string; artistNames: string[]; albumTitle?: string; lyrics?: string; coverUrl: string },
     onProgress?: (ratio: number) => void,
   ) {
     const snapshot = await uploadTrack(file, meta, onProgress);
@@ -58,10 +58,11 @@ export const useUploadsStore = defineStore('uploads', () => {
           ? { ...snapshot.album, title: patch.album_title }
           : snapshot.album,
       visibility: patch.visibility ?? snapshot.visibility,
+      cover_url: patch.cover_url !== undefined ? patch.cover_url : snapshot.cover_url,
     };
   }
 
-  /** Оптимистичная правка меты; при ошибке — перечитать список с сервера. */
+  /** Оптимистичная правка меты; ошибка возвращает прежний список. */
   async function update(id: string, patch: UploadPatch) {
     const previous = items.value;
     items.value = items.value.map((item) => (item.source_id === id ? applyPatch(item, patch) : item));

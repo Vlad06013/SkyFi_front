@@ -52,6 +52,8 @@ export const useFriendsStore = defineStore('friends', () => {
   const loaded = ref(false);
   /** Растёт на каждый успешный обзор. Поиск друзей сравнивает с ним свежесть. */
   const overviewTick = ref(0);
+  /** Кого снял сокет friendship.removed. Поиск не должен оставлять старый PENDING. */
+  const removedUserIds = ref<number[]>([]);
 
   function asList(items: FriendshipPayload[] | null | undefined): FriendshipPayload[] {
     return Array.isArray(items) ? items : [];
@@ -64,6 +66,7 @@ export const useFriendsStore = defineStore('friends', () => {
     outgoing.value = asList(payload?.outgoing).map((item) => toEntry(item, id));
     loaded.value = true;
     overviewTick.value += 1;
+    removedUserIds.value = [];
   }
 
   /** Первичная загрузка; неудача не поднимается — флажок не ставим, можно повторить. */
@@ -82,6 +85,7 @@ export const useFriendsStore = defineStore('friends', () => {
       const friendship = await acceptFriendRequest(userId);
       incoming.value = incoming.value.filter((entry) => entry.user.id !== userId);
       friends.value = [toEntry(friendship, auth.user?.id), ...friends.value];
+      forgetRemoved(userId);
     } catch (cause) {
       toastError(cause, 'Не удалось принять заявку');
     }
@@ -92,6 +96,7 @@ export const useFriendsStore = defineStore('friends', () => {
     try {
       await removeFriendApi(userId);
       incoming.value = incoming.value.filter((entry) => entry.user.id !== userId);
+      noteRemoved(userId);
     } catch (cause) {
       toastError(cause, 'Не удалось отклонить заявку');
     }
@@ -102,6 +107,7 @@ export const useFriendsStore = defineStore('friends', () => {
     try {
       await removeFriendApi(userId);
       friends.value = friends.value.filter((entry) => entry.user.id !== userId);
+      noteRemoved(userId);
       return true;
     } catch (cause) {
       toastError(cause, 'Не удалось удалить друга');
@@ -114,6 +120,7 @@ export const useFriendsStore = defineStore('friends', () => {
     try {
       await removeFriendApi(userId);
       outgoing.value = outgoing.value.filter((entry) => entry.user.id !== userId);
+      noteRemoved(userId);
     } catch (cause) {
       toastError(cause, 'Не удалось отменить заявку');
     }
@@ -124,6 +131,7 @@ export const useFriendsStore = defineStore('friends', () => {
     try {
       const friendship = await sendFriendRequest(userId);
       outgoing.value = [toEntry(friendship, auth.user?.id), ...outgoing.value];
+      forgetRemoved(userId);
       return true;
     } catch (cause) {
       toastError(cause, 'Не удалось отправить заявку');
@@ -148,12 +156,34 @@ export const useFriendsStore = defineStore('friends', () => {
     if (!friends.value.some((item) => item.user.id === entry.user.id)) {
       friends.value = [entry, ...friends.value];
     }
+    forgetRemoved(entry.user.id);
+  }
+
+  /** Сокет friendship.removed: собеседник уходит из друзей и из заявок. Тост не нужен. */
+  function applyRemoved(userId: number) {
+    if (!loaded.value || !Number.isFinite(userId)) return;
+    friends.value = friends.value.filter((item) => item.user.id !== userId);
+    incoming.value = incoming.value.filter((item) => item.user.id !== userId);
+    outgoing.value = outgoing.value.filter((item) => item.user.id !== userId);
+    noteRemoved(userId);
+  }
+
+  function noteRemoved(userId: number) {
+    if (!removedUserIds.value.includes(userId)) {
+      removedUserIds.value = [...removedUserIds.value, userId];
+    }
+  }
+
+  function forgetRemoved(userId: number) {
+    if (!removedUserIds.value.includes(userId)) return;
+    removedUserIds.value = removedUserIds.value.filter((id) => id !== userId);
   }
 
   function clearAll() {
     friends.value = [];
     incoming.value = [];
     outgoing.value = [];
+    removedUserIds.value = [];
     loaded.value = false;
   }
 
@@ -180,7 +210,9 @@ export const useFriendsStore = defineStore('friends', () => {
     removeFriend,
     cancelOutgoing,
     sendRequest,
+    removedUserIds,
     applyRequestSent,
     applyRequestAccepted,
+    applyRemoved,
   };
 });

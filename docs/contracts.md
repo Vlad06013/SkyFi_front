@@ -35,8 +35,10 @@ export interface TrackSnapshot extends SnapshotBase {
   } | null;
   /** Собственная обложка трека (у Яндекса — track cover_uri,
    * совпадает с обложкой альбома). null — фолбэк на
-   * album.cover_url. У upload всегда null. Ссылки на ресурсы
-   * бэка — относительные пути (см. resolveUrl ниже). */
+   * album.cover_url. У upload — ссылка, если её прислали
+   * вместе с треком (`cover_url` в POST/PATCH), иначе null.
+   * Ссылки на ресурсы бэка — относительные пути
+   * (см. resolveUrl ниже). */
   cover_url: string | null;
   /** Постоянная ссылка, только у источников со стабильными URL
    * (upload). У Яндекса null — запросить /audio/get-url.
@@ -326,18 +328,25 @@ export type UploadsPayload = TrackSnapshot[];
 /** data ответа POST /uploads — созданная загрузка (форма — TrackSnapshot). */
 export type UploadPayload = TrackSnapshot;
 
-/** Патч метаданных PATCH /uploads/{id}: все поля опциональны. */
+/** Патч метаданных PATCH /uploads/{id}: все поля опциональны.
+ * cover_url: null снимает обложку, отсутствие поля её не трогает. */
 export interface UploadPatch {
   title?: string;
   artist_names?: string[];
   album_title?: string;
   lyrics?: string | null;
   visibility?: Visibility;
+  cover_url?: string | null;
 }
 ```
 
 `POST /uploads` — multipart: `audio` (файл), `title`,
-`artist_names[]`, `album_title`. Поток файла:
+`artist_names[]`, `album_title`, необязательный `cover_url`
+(http(s) или относительный путь, до 2048 символов). Ссылка
+ложится в `cover_url` снапшота как есть; свой абсолютный URL
+обрезается до пути. Файла обложки нет. `PATCH /uploads/{id}`
+принимает ту же `cover_url` (JSON): без поля обложка прежняя,
+`null` снимает. Поток файла:
 `GET /uploads/{id}/stream` (постоянная ссылка, качается и для офлайна).
 
 **Вытащить звук** (§15): `POST /uploads/extract` — тело
@@ -421,8 +430,11 @@ export interface SearchPagePayload {
 export interface SearchSourcePagePayload {
   query: string;
   page: number;
+  /** Источник выдачи. Если q — ссылка, это источник ссылки:
+   * он может отличаться от resource в запросе (api.md §9.1). */
   resource: SnapshotSource;
-  /** Только у yandex_music и только без фильтра section. */
+  /** Обычный поиск: только yandex_music и без фильтра section.
+   * Поиск по ссылке: разрешённая сущность, в том числе видео. */
   best: WithFavorite<AnySnapshot> | null;
   sections: Partial<{
     tracks: SearchSection<WithFavorite<TrackSnapshot>>;

@@ -211,6 +211,19 @@ describe('pages/Friends', () => {
     expect(katya.text()).not.toContain('заявка отправлена');
   });
 
+  it('связь сняли по сокету: строка поиска становится «Добавить» без тоста', async () => {
+    const wrapper = await typeAndSearch('а');
+    expect(rowByName(wrapper, 'Катя').text()).toContain('заявка отправлена');
+
+    useFriendsStore().applyRemoved(2);
+    await flushPromises();
+
+    const katya = rowByName(wrapper, 'Катя');
+    expect(katya.text()).not.toContain('заявка отправлена');
+    expect(katya.find('.btn').text()).toBe('Добавить');
+    expect(rowByName(wrapper, 'Аня').text()).toContain('Друзья');
+  });
+
   it('заявку сняли без сокета: свежий обзор без человека убирает «заявка отправлена»', async () => {
     const wrapper = await typeAndSearch('а');
     expect(rowByName(wrapper, 'Катя').text()).toContain('заявка отправлена');

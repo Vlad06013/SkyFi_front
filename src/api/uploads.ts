@@ -6,15 +6,16 @@ export function fetchUploads() {
   return http.get<TrackSnapshot[]>('uploads');
 }
 
-/** multipart: файл + мета; artist_names уходит массивом. */
+/** multipart: файл + мета; artist_names уходит массивом, обложка — ссылкой cover_url. */
 export function uploadTrack(
   file: File,
-  meta: { title: string; artistNames: string[]; albumTitle?: string; lyrics?: string },
+  meta: { title: string; artistNames: string[]; albumTitle?: string; lyrics?: string; coverUrl: string },
   onProgress?: (ratio: number) => void,
 ) {
   const form = new FormData();
   form.append('audio', file);
   form.append('title', meta.title);
+  form.append('cover_url', meta.coverUrl);
   for (const name of meta.artistNames) {
     form.append('artist_names[]', name);
   }
@@ -30,7 +31,7 @@ export function uploadTrack(
   });
 }
 
-/** Мета загрузки: title, artist_names, album_title, lyrics, visibility. */
+/** Мета загрузки, включая cover_url. Без поля обложка прежняя, null снимает. */
 export function updateUpload(id: string, patch: UploadPatch) {
   return http.patch<TrackSnapshot>(`uploads/${id}`, patch);
 }

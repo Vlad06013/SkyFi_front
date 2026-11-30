@@ -47,7 +47,12 @@ describe('api/uploads', () => {
     const file = new File(['x'], 'song.mp3', { type: 'audio/mpeg' });
     postMock.mockResolvedValue(snapshot);
     await expect(
-      uploadTrack(file, { title: 'Полковнику', artistNames: ['Би-2'], albumTitle: 'Мяу кисс ми' }),
+      uploadTrack(file, {
+        title: 'Полковнику',
+        artistNames: ['Би-2'],
+        albumTitle: 'Мяу кисс ми',
+        coverUrl: 'https://example.com/c.webp',
+      }),
     ).resolves.toEqual(snapshot);
 
     const [url, body] = postMock.mock.calls[0] ?? [];
@@ -58,12 +63,19 @@ describe('api/uploads', () => {
     expect(form.get('title')).toBe('Полковнику');
     expect(form.getAll('artist_names[]')).toEqual(['Би-2']);
     expect(form.get('album_title')).toBe('Мяу кисс ми');
+    expect(form.get('cover_url')).toBe('https://example.com/c.webp');
+    expect(form.get('cover')).toBeNull();
   });
 
   it('POST /uploads — lyrics уходит, только если его заполнили', async () => {
     const file = new File(['x'], 'song.mp3', { type: 'audio/mpeg' });
     postMock.mockResolvedValue(snapshot);
-    await uploadTrack(file, { title: 'Полковнику', artistNames: [], lyrics: 'строка' });
+    await uploadTrack(file, {
+      title: 'Полковнику',
+      artistNames: [],
+      lyrics: 'строка',
+      coverUrl: 'https://example.com/c.png',
+    });
     const form = postMock.mock.calls[0]?.[1] as FormData;
     expect(form.get('lyrics')).toBe('строка');
   });
@@ -71,18 +83,28 @@ describe('api/uploads', () => {
   it('POST /uploads — без album_title поле не шлём', async () => {
     const file = new File(['x'], 'song.mp3', { type: 'audio/mpeg' });
     postMock.mockResolvedValue(snapshot);
-    await uploadTrack(file, { title: 'Полковнику', artistNames: [] });
+    await uploadTrack(file, {
+      title: 'Полковнику',
+      artistNames: [],
+      coverUrl: '/storage/tracks/covers/c.webp',
+    });
     const form = postMock.mock.calls[0]?.[1] as FormData;
     expect(form.get('album_title')).toBeNull();
   });
 
-  it('PATCH /uploads/{id} — мета', async () => {
+  it('PATCH /uploads/{id} — мета и ссылка на обложку', async () => {
     patchMock.mockResolvedValue(snapshot);
-    await updateUpload('up-1', { title: 'Новое имя', visibility: 'friends' });
+    await updateUpload('up-1', {
+      title: 'Новое имя',
+      visibility: 'friends',
+      cover_url: 'https://example.com/c.webp',
+    });
     expect(patchMock).toHaveBeenCalledWith('uploads/up-1', {
       title: 'Новое имя',
       visibility: 'friends',
+      cover_url: 'https://example.com/c.webp',
     });
+    expect(postMock).not.toHaveBeenCalled();
   });
 
   it('DELETE /uploads/{id}', async () => {

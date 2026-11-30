@@ -253,9 +253,6 @@
               :class="{ now: lyricSynced && index === activeLyricLine }"
             >{{ line.text }}</div>
           </template>
-          <template v-else>
-            <div>текст не найден</div>
-          </template>
         </div>
 
         <div

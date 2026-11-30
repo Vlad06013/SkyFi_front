@@ -1,7 +1,10 @@
 import { computed, defineComponent, ref, type PropType } from 'vue';
 import { useToastStore } from '@/stores/toast';
 import { visibilityOptions } from '@/components/PlaylistForm/PlaylistForm';
+import { resolveUrl } from '@/lib/endpoints';
 import type { Visibility } from '@/types';
+
+const COVER_LIMIT = 2048;
 
 export interface UploadDraft {
   title: string;
@@ -12,6 +15,20 @@ export interface UploadDraft {
   visibility: Visibility;
   /** null — файл не меняется (режим редактирования меты). */
   file: File | null;
+  /** Ссылка на обложку. Пустая строка форма не выпускает. */
+  cover: string;
+}
+
+/** http(s) или относительный путь своего ресурса. data: и javascript: не берём. */
+export function coverUrlOk(value: string) {
+  if (!value || value.length > COVER_LIMIT) return false;
+  if (value.startsWith('/') && !value.startsWith('//')) return true;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'http:' || url.protocol === 'https:';
+  } catch {
+    return false;
+  }
 }
 
 export default defineComponent({
@@ -22,6 +39,8 @@ export default defineComponent({
     initialAlbum: { type: String, default: '' },
     initialLyrics: { type: String, default: '' },
     initialVisibility: { type: String as PropType<Visibility>, default: 'public' },
+    /** Уже стоящая ссылка на обложку (правка). */
+    initialCover: { type: String, default: '' },
     /** 0–100, пока файл уходит на сервер. null — загрузки нет. */
     progress: { type: Number as PropType<number | null>, default: null },
     submitLabel: { type: String, default: 'Загрузить' },
@@ -43,8 +62,16 @@ export default defineComponent({
     const lyricsFocus = ref(false);
     const fileInput = ref<HTMLInputElement | null>(null);
     const pickedFile = ref<File | null>(null);
+    const coverUrl = ref(props.initialCover);
+    const coverFocus = ref(false);
 
     const fileName = computed(() => pickedFile.value?.name ?? '');
+    const coverStyle = computed(() => {
+      const raw = coverUrl.value.trim();
+      if (!coverUrlOk(raw)) return undefined;
+      const url = resolveUrl(raw);
+      return url ? { background: `var(--color-surface-2) center/cover url("${url}")` } : undefined;
+    });
 
     const visibilityLabel = computed(
       () => visibilityOptions.find((option) => option.value === visibility.value)?.label ?? '',
@@ -81,6 +108,15 @@ export default defineComponent({
         toast.show('Файл', 'выберите аудиофайл');
         return;
       }
+      const cover = coverUrl.value.trim();
+      if (!cover) {
+        toast.show('Обложка', 'вставьте ссылку на обложку');
+        return;
+      }
+      if (!coverUrlOk(cover)) {
+        toast.show('Обложка', 'нужна ссылка http(s) или путь');
+        return;
+      }
       // Поля не чистим: при ошибке загрузки их не придётся набирать заново.
       // Успех закрывает шит, форма монтируется пустой в следующий раз.
       emit('upload', {
@@ -90,6 +126,7 @@ export default defineComponent({
         lyrics: lyrics.value,
         visibility: visibility.value,
         file: pickedFile.value,
+        cover,
       } satisfies UploadDraft);
     }
 
@@ -109,6 +146,9 @@ export default defineComponent({
       fileInput,
       pickedFile,
       fileName,
+      coverUrl,
+      coverFocus,
+      coverStyle,
       pickVisibility,
       pickFile,
       onFilePicked,

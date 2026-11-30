@@ -57,3 +57,10 @@ export interface ShareSentPayload {
 export interface FriendshipEventPayload {
   friendship: FriendshipPayload;
 }
+
+/** friendship.removed (api.md §17). user_id — собеседник, которого убрать;
+ * status — какой была связь (ACCEPTED — друг, PENDING — заявка). */
+export interface FriendshipRemovedPayload {
+  user_id: number;
+  status: string;
+}

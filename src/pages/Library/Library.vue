@@ -254,6 +254,7 @@
         :initial-artists="editingUpload ? artistsLine(editingUpload.artists) : ''"
         :initial-album="editingUpload?.album?.title ?? ''"
         :initial-visibility="editingUpload?.visibility ?? 'public'"
+        :initial-cover="editingUpload?.cover_url ?? ''"
         :require-file="!editingUpload"
         :progress="editingUpload ? null : uploadPct"
         :submit-label="editingUpload ? 'Сохранить' : 'Загрузить'"
