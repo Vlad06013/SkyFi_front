@@ -725,13 +725,19 @@ export function useVideoPlayback() {
   }
 
   /** Применить результат резолва (сетевой или из кеша): клип закрепляется за треком. */
-  function applyClipResolve(track: TrackSnapshot, video: VideoSnapshot | null, streams: VideoStream[], ttlSec?: number) {
+  function applyClipResolve(
+    track: TrackSnapshot,
+    video: VideoSnapshot | null,
+    streams: VideoStream[],
+    ttlSec?: number,
+    alternatives: VideoSnapshot[] = [],
+  ) {
     if (!video) {
       player.setClipUnavailable();
       clipBuffering.value = false;
       return;
     }
-    player.setClipResolved(track, video, streams);
+    player.setClipResolved(track, video, streams, alternatives);
     if (ttlSec != null) scheduleTtlRefresh(ttlSec, video);
     void loadVideo(video);
     // В resolve нет hls (api.md §8): streams — для немедленного старта,
@@ -757,7 +763,7 @@ export function useVideoPlayback() {
         clipBuffering.value = false;
         return;
       }
-      applyClipResolve(track, cached.video, cached.streams);
+      applyClipResolve(track, cached.video, cached.streams, undefined, cached.anyVideos);
       return;
     }
     resolveAbort?.abort();
@@ -767,13 +773,14 @@ export function useVideoPlayback() {
       const payload = await resolveVideo(track, controller.signal);
       if (controller.signal.aborted) return;
       // Связь «трек → видео» — факт о треке: кешируем, даже если трек уже сменился.
-      cacheClipResolve(track, payload.video, payload.streams);
+      const alternatives = Array.isArray(payload.any_videos) ? payload.any_videos : [];
+      cacheClipResolve(track, payload.video, payload.streams, alternatives);
       // Пока резолвили, трек мог смениться или режим выключили — старое не применяем.
       if (!player.clipMode || !player.current || snapshotKey(player.current) !== key) {
         if (gen === resolveGen) clipBuffering.value = false;
         return;
       }
-      applyClipResolve(track, payload.video, payload.streams, payload.ttl_sec);
+      applyClipResolve(track, payload.video, payload.streams, payload.ttl_sec, alternatives);
     } catch (cause) {
       if (controller.signal.aborted) return;
       if (gen === resolveGen) clipBuffering.value = false;

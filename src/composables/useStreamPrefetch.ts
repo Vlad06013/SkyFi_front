@@ -85,7 +85,12 @@ export function useStreamPrefetch() {
     inflight.add(key);
     try {
       const payload = await resolveVideo(track);
-      cacheClipResolve(track, payload.video, payload.streams);
+      cacheClipResolve(
+        track,
+        payload.video,
+        payload.streams,
+        Array.isArray(payload.any_videos) ? payload.any_videos : [],
+      );
       if (payload.video) {
         await ensureVideo(payload.video);
         await warmClipStart(track);

@@ -54,7 +54,7 @@ describe('lib/clip-resolve-cache', () => {
 
   it('промах (клипа нет) кешируется и живёт ограниченно', () => {
     cacheClipResolve(track, null, []);
-    expect(getCachedClipResolve(track)).toEqual({ video: null, streams: [] });
+    expect(getCachedClipResolve(track)).toEqual({ video: null, streams: [], anyVideos: [] });
 
     vi.advanceTimersByTime(16 * 60_000);
     expect(getCachedClipResolve(track)).toBeUndefined();

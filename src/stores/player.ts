@@ -107,6 +107,8 @@ export const usePlayerStore = defineStore('player', () => {
    * очередь/волна/пульт продолжают работать с треком.
    */
   const clipVideo = ref<VideoSnapshot | null>(null);
+  /** Другие ролики того же резолва (`any_videos`), без текущего. */
+  const clipAlternatives = ref<VideoSnapshot[]>([]);
   /** Ключ трека (snapshotKey), для которого резолвили клип — смена трека инвалидирует. */
   const clipTrackKey = ref<string | null>(null);
   const clipStatus = ref<'idle' | 'resolving' | 'ready' | 'unavailable'>('idle');
@@ -1933,9 +1935,16 @@ export const usePlayerStore = defineStore('player', () => {
   /** Резолв приехал: клип закрепляется за треком. hls в resolve нет (api.md §8) —
    *  стартуем на прогрессиве, манифест добирает движок ближайшим get-url.
    *  Качество между клипами не сбрасываем: выбор пользователя персистится. */
-  function setClipResolved(track: TrackSnapshot, video: VideoSnapshot, streams: VideoStream[]) {
+  function setClipResolved(
+    track: TrackSnapshot,
+    video: VideoSnapshot,
+    streams: VideoStream[],
+    alternatives: VideoSnapshot[] = [],
+  ) {
     clipTrackKey.value = snapshotKey(track);
     clipVideo.value = video;
+    const currentKey = snapshotKey(video);
+    clipAlternatives.value = alternatives.filter((item) => snapshotKey(item) !== currentKey);
     clipStatus.value = 'ready';
     clipAudioId.value = null;
     setClipStreams(streams);
@@ -1945,6 +1954,7 @@ export const usePlayerStore = defineStore('player', () => {
   /** Клипа нет (video: null) или резолв упал — остаёмся на аудио, индикатор в плеере. */
   function setClipUnavailable() {
     clipVideo.value = null;
+    clipAlternatives.value = [];
     clipTrackKey.value = null;
     clipStatus.value = 'unavailable';
     clearClipPlayback();
@@ -1952,6 +1962,7 @@ export const usePlayerStore = defineStore('player', () => {
 
   function clearClip() {
     clipVideo.value = null;
+    clipAlternatives.value = [];
     clipTrackKey.value = null;
     clipStatus.value = 'idle';
     clearClipPlayback();
@@ -1989,6 +2000,7 @@ export const usePlayerStore = defineStore('player', () => {
         snapshotKey(overlay) === snapshotKey(current.value)
       ) {
         clipVideo.value = null;
+        clipAlternatives.value = [];
         clipTrackKey.value = null;
         clipStatus.value = 'idle';
         return;
@@ -2240,6 +2252,7 @@ export const usePlayerStore = defineStore('player', () => {
     clipAudioId,
     clipAudioTracks,
     clipVideo,
+    clipAlternatives,
     clipTrackKey,
     clipResolveNonce,
     clipStatus,

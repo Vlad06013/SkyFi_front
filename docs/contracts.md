@@ -389,11 +389,15 @@ export interface VideoStreamsPayload {
   ttl_sec: number;
 }
 
-/** data ответа /videos/resolve. */
+/** data ответа /videos/resolve.
+ * any_videos — до 9 других роликов того же поиска, без потоков.
+ * Пустой массив — других нет или список ещё не успели заполнить
+ * из-за сбоя поиска (следующий resolve попробует снова). */
 export interface VideoResolvePayload {
   video: VideoSnapshot;
   streams: VideoStream[];
   ttl_sec: number;
+  any_videos: VideoSnapshot[];
 }
 ```
 

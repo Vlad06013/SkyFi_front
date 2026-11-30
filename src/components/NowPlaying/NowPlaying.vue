@@ -38,11 +38,24 @@
 
     <div class="now-playing-inner" :inert="clipIdle">
       <div class="now-top">
+        <div class="now-top-lead">
         <button class="icon-btn ghost" type="button" :aria-label="topLabel" @click="onTop">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
             <path d="M6 9.5 12 15.5 18 9.5" />
           </svg>
         </button>
+        <button
+          v-if="clipChoices.length"
+          class="icon-btn ghost"
+          :class="{ 'is-on': stripOpen }"
+          type="button"
+          aria-label="другие видео"
+          :aria-expanded="stripOpen"
+          @click.stop="toggleStrip"
+        >
+          <ClipVideosIcon />
+        </button>
+        </div>
         <div v-if="clipActive" class="clip-top-side">
           <button
             v-if="clipAudioTracks.length > 1"
@@ -92,6 +105,17 @@
         </div>
         <span v-else />
       </div>
+      <ClipStrip
+        v-if="stripOpen && layer === 'now' && clipChoices.length"
+        class="now-clip-pop"
+        :videos="clipChoices"
+        :current-id="clipChoiceId"
+        :busy="clipChoiceBusy"
+        @pointerdown.stop="pokeStrip"
+        @wheel="pokeStrip"
+        @activity="pokeStrip"
+        @pick="pickClip"
+      />
 
       <div v-if="qualityOpen" class="clip-quality-mask" @pointerdown.stop="qualityOpen = false" />
       <div v-if="qualityOpen" class="select-menu clip-quality">

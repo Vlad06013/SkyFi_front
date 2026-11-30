@@ -51,7 +51,7 @@ VPN не используется вообще; персональные cookies
 ```
 POST /api/v1/skyfy/videos/resolve   (auth:sanctum, throttle 60/мин)
   тело: трек-снапшот
-  ответ: { video: VideoSnapshot, streams: [{quality, url}], ttl_sec }
+  ответ: { video: VideoSnapshot, streams: [{quality, url}], ttl_sec, any_videos: VideoSnapshot[] }
 
 POST /api/v1/skyfy/videos/get-url   (auth:sanctum, throttle 120/мин)
   тело: видео-снапшот (type=video)
@@ -67,9 +67,13 @@ POST /api/v1/skyfy/videos/get-url   (auth:sanctum, throttle 120/мин)
 микросервиса: `GET /search?q&page&limit`, `GET /video/{id}`,
 `GET /video/{id}/streams`, `GET /video/{id}/stream?type=N`
 (relay mp4 чанками, Range прокидывается). Резолв — стартовая
-эвристика: поиск «исполнители — название» из трека, первый
-результат; ранжирование (дельта длительности, канал, просмотры)
-— отдельной задачей, контракт не затронет.
+эвристика: поиск «исполнители — название» из трека, первые
+10 роликов. Первый — `video` и пишется в маппинг, остальные
+до 9 — `any_videos` (та же строка, jsonb). Повтор читает их
+из базы. У старого маппинга список `null`: один поиск
+заполняет его, выбранный ролик не подменяется. Ранжирование
+(дельта длительности, канал, просмотры) — отдельной задачей,
+контракт не затронет.
 
 URL потоков, которые бэк отдаёт фронту, — публичный relay:
 `{host}/dzen-resource/video/{id}/stream?type={код_качества}`

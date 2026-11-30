@@ -2,6 +2,8 @@ import { computed, defineComponent, nextTick, onBeforeUnmount, onMounted, ref, w
 import { scheduleHideScrub, scrubSeconds, scrubStyle, showScrub } from '@/lib/scrub-preview';
 import { storeToRefs } from 'pinia';
 import ClipLikeMenu from '@/components/ClipLikeMenu/ClipLikeMenu.vue';
+import ClipStrip from '@/components/ClipStrip/ClipStrip.vue';
+import ClipVideosIcon from '@/components/ClipVideosIcon/ClipVideosIcon.vue';
 import CoverMark from '@/components/CoverMark/CoverMark.vue';
 import MediaOverlays from '@/components/MediaOverlays/MediaOverlays.vue';
 import SeekBar from '@/components/SeekBar/SeekBar.vue';
@@ -12,6 +14,8 @@ import { getAudioElement } from '@/composables/useAudioPlayback';
 import { useLyrics } from '@/composables/useLyrics';
 import { useMediaMenu } from '@/composables/useMediaMenu';
 import { clipBuffering, clipFrameReady, clipSurface, getClipVideoElement, setClipHost } from '@/composables/useVideoPlayback';
+import { useClipChoices } from '@/composables/useClipChoices';
+import { useRevealTimer } from '@/composables/useRevealTimer';
 import { useCoverFallback } from '@/composables/useCoverFallback';
 import { extractJobs, extractStatusLabel, extractVideoKey } from '@/realtime/handlers/extract';
 import { useResolvedClip } from '@/composables/useResolvedClip';
@@ -55,7 +59,7 @@ type Layer = 'now' | 'queue' | 'lyrics';
 
 export default defineComponent({
   name: 'NowPlaying',
-  components: { ClipLikeMenu, CoverMark, MediaOverlays, SeekBar, SnapshotRow, SourceBadge },
+  components: { ClipLikeMenu, ClipStrip, ClipVideosIcon, CoverMark, MediaOverlays, SeekBar, SnapshotRow, SourceBadge },
   setup() {
     const player = usePlayerStore();
     const {
@@ -95,6 +99,11 @@ export default defineComponent({
     });
     const { pair, trackLine, videoLine, trackLiked, videoLiked, liked, likeMenu, onHeart, closeLikeMenu, likeSide } =
       useResolvedClip();
+    const { choices: clipChoices, busy: clipChoiceBusy, pick: pickClip, currentId: clipChoiceId } = useClipChoices();
+    const { open: stripOpen, toggle: toggleStrip, poke: pokeStrip, close: closeStrip } = useRevealTimer();
+    watch(clipChoices, (list) => {
+      if (!list.length) closeStrip();
+    });
     const { markCoverBroken, coverShown } = useCoverFallback();
     const extractJob = computed(() => {
       const snap = current.value;
@@ -713,6 +722,13 @@ export default defineComponent({
       playerDragStyle,
       queueSheetStyle,
       topLabel,
+      clipChoices,
+      clipChoiceId,
+      clipChoiceBusy,
+      pickClip,
+      stripOpen,
+      toggleStrip,
+      pokeStrip,
       clipPoster,
       stageCover,
       coverShown,

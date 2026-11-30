@@ -30,6 +30,8 @@ export interface ResolveVideoPayload {
   video: VideoSnapshot | null;
   streams: VideoStream[];
   ttl_sec: number;
+  /** До 9 других роликов того же поиска, без потоков. null — старый маппинг, список ещё не заполнен. */
+  any_videos: VideoSnapshot[] | null;
 }
 
 /** Режим клипов для трека: матчинг на бэке, видео + свежие потоки одним запросом. */

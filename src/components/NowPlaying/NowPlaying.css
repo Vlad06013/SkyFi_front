@@ -80,6 +80,29 @@
   background: rgba(0,0,0,.72);
 }
 
+.now-top-lead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.now-top .icon-btn.ghost.is-on {
+  color: var(--color-accent);
+}
+
+.now-playing-inner > :deep(.now-clip-pop) {
+  position: absolute;
+  z-index: 6;
+  top: calc(max(clamp(8px, 1.4dvh, 12px), env(safe-area-inset-top, 0px), var(--safe-top)) + 44px);
+  left: 16px;
+  right: 16px;
+  margin: 0;
+  padding: 6px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.55);
+  touch-action: pan-x;
+}
+
 .now-stage {
   flex: 1;
   min-height: 0;

@@ -15,6 +15,8 @@ import type { TrackSnapshot, VideoSnapshot } from '@/types';
 export interface ClipResolveHit {
   video: VideoSnapshot | null;
   streams: VideoStream[];
+  /** Другие ролики того же поиска, без текущего. */
+  anyVideos: VideoSnapshot[];
 }
 
 interface ClipResolveEntry extends ClipResolveHit {
@@ -35,11 +37,16 @@ export function getCachedClipResolve(track: TrackSnapshot): ClipResolveHit | und
     cache.delete(key);
     return undefined;
   }
-  return { video: entry.video, streams: entry.streams };
+  return { video: entry.video, streams: entry.streams, anyVideos: entry.anyVideos };
 }
 
-export function cacheClipResolve(track: TrackSnapshot, video: VideoSnapshot | null, streams: VideoStream[]): void {
-  cache.set(snapshotKey(track), { video, streams, at: Date.now() });
+export function cacheClipResolve(
+  track: TrackSnapshot,
+  video: VideoSnapshot | null,
+  streams: VideoStream[],
+  anyVideos: VideoSnapshot[] = [],
+): void {
+  cache.set(snapshotKey(track), { video, streams, anyVideos, at: Date.now() });
 }
 
 /** Ручной выбор видео/сброс матчинга: следующий резолв пойдёт в сеть. */

@@ -7,8 +7,12 @@ import { useOnlineStore } from '@/stores/online';
 import { useLayoutStore } from '@/stores/layout';
 import { useFavoritesStore } from '@/stores/favorites';
 import ClipLikeMenu from '@/components/ClipLikeMenu/ClipLikeMenu.vue';
+import ClipStrip from '@/components/ClipStrip/ClipStrip.vue';
+import ClipVideosIcon from '@/components/ClipVideosIcon/ClipVideosIcon.vue';
 import CoverMark from '@/components/CoverMark/CoverMark.vue';
 import CoverSlot from '@/components/CoverSlot/CoverSlot.vue';
+import { useClipChoices } from '@/composables/useClipChoices';
+import { useRevealTimer } from '@/composables/useRevealTimer';
 import { useCoverFallback } from '@/composables/useCoverFallback';
 import { useResolvedClip } from '@/composables/useResolvedClip';
 import { clipBuffering, clipFrameReady, clipSurface, resyncClipAttachment, setHomeClipHost } from '@/composables/useVideoPlayback';
@@ -19,7 +23,7 @@ import type { TrackSnapshot } from '@/types';
 
 export default defineComponent({
   name: 'HomePage',
-  components: { ClipLikeMenu, CoverMark, CoverSlot, SourceBadge },
+  components: { ClipLikeMenu, ClipStrip, ClipVideosIcon, CoverMark, CoverSlot, SourceBadge },
   setup() {
     const player = usePlayerStore();
     const online = useOnlineStore();
@@ -31,6 +35,11 @@ export default defineComponent({
     const { togglePlay, openExpanded, skipNext, skipPrevious } = player;
     const { pair, trackLine, videoLine, trackLiked, videoLiked, liked, likeMenu, onHeart, closeLikeMenu, likeSide } =
       useResolvedClip();
+    const { choices: clipChoices, currentId: clipChoiceId, busy: clipChoiceBusy, pick: pickClip } = useClipChoices();
+    const { open: stripOpen, toggle: toggleStrip, poke: pokeStrip, close: closeStrip } = useRevealTimer();
+    watch(clipChoices, (list) => {
+      if (!list.length) closeStrip();
+    });
     const { markCoverBroken, coverShown } = useCoverFallback();
 
     // Волна — отдельный режим с серверной ротацией (api.md §14). Кнопка
@@ -283,6 +292,13 @@ export default defineComponent({
       audioLoading,
       clipActive,
       clipMode,
+      clipChoices,
+      clipChoiceId,
+      clipChoiceBusy,
+      pickClip,
+      stripOpen,
+      toggleStrip,
+      pokeStrip,
       clipWatch,
       clipBuffering,
       homeFrame: computed(() => clipFrameReady.value && clipSurface.value === 'home'),

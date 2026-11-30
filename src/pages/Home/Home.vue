@@ -40,6 +40,17 @@
             {{ clipMode ? 'Выключить клип' : 'Клип' }}
           </button>
           <button
+            v-if="clipChoices.length"
+            class="tv-icon"
+            :class="{ 'is-on': stripOpen }"
+            type="button"
+            aria-label="другие видео"
+            :aria-expanded="stripOpen"
+            @click="toggleStrip"
+          >
+            <ClipVideosIcon />
+          </button>
+          <button
             v-if="current"
             class="tv-icon"
             :class="{ liked }"
@@ -52,6 +63,16 @@
             </svg>
           </button>
         </div>
+        <ClipStrip
+          v-if="stripOpen && clipChoices.length"
+          :videos="clipChoices"
+          :current-id="clipChoiceId"
+          :busy="clipChoiceBusy"
+          @pointerdown="pokeStrip"
+          @wheel="pokeStrip"
+          @activity="pokeStrip"
+          @pick="pickClip"
+        />
       </div>
       <div v-if="!clipActive && current" class="tv-disc" :class="{ 'is-on': playing }" aria-hidden="true">
         <span class="tv-face" :style="{ background: coverVar(current.source_type) }">
@@ -132,18 +153,44 @@
           </div>
         </div>
       </div>
-      <div class="wave-pill" :class="{ 'is-pair': pair }" role="button" tabindex="0" aria-label="развернуть плеер" @click="openExpanded">
-        <span class="wave-pill-fill" :class="{ 'is-smooth': progressSmooth }" :style="{ width: progress + '%' }" />
-        <span v-if="pair" class="wave-pill-text is-pair">
-          <span class="wave-pill-line">{{ trackLine }}</span>
-          <span class="wave-pill-line">{{ videoLine }}</span>
-        </span>
-        <span v-else class="wave-pill-text">{{ artist }} — {{ title }}</span>
-        <button class="icon-btn" :class="{ liked }" type="button" aria-label="в избранном" @click.stop="onHeart">
-          <svg viewBox="0 0 24 24" fill="currentColor">
-            <path d="M12 20s-7-4.3-9-9c-1.2-2.8.6-6 3.8-6C9 5 12 8 12 8s3-3 5.2-3C20.4 5 22.2 8.2 21 11c-2 4.7-9 9-9 9z" />
-          </svg>
-        </button>
+      <div class="wave-name">
+        <ClipStrip
+          v-if="stripOpen && clipChoices.length"
+          class="wave-clip-pop"
+          :videos="clipChoices"
+          :current-id="clipChoiceId"
+          :busy="clipChoiceBusy"
+          @pointerdown="pokeStrip"
+          @wheel="pokeStrip"
+          @activity="pokeStrip"
+          @pick="pickClip"
+        />
+        <div class="wave-name-row">
+          <button
+            v-if="clipChoices.length"
+            class="icon-btn wave-clip-btn"
+            :class="{ 'is-on': stripOpen }"
+            type="button"
+            aria-label="другие видео"
+            :aria-expanded="stripOpen"
+            @click.stop="toggleStrip"
+          >
+            <ClipVideosIcon />
+          </button>
+          <div class="wave-pill" :class="{ 'is-pair': pair }" role="button" tabindex="0" aria-label="развернуть плеер" @click="openExpanded">
+            <span class="wave-pill-fill" :class="{ 'is-smooth': progressSmooth }" :style="{ width: progress + '%' }" />
+            <span v-if="pair" class="wave-pill-text is-pair">
+              <span class="wave-pill-line">{{ trackLine }}</span>
+              <span class="wave-pill-line">{{ videoLine }}</span>
+            </span>
+            <span v-else class="wave-pill-text">{{ artist }} — {{ title }}</span>
+            <button class="icon-btn" :class="{ liked }" type="button" aria-label="в избранном" @click.stop="onHeart">
+              <svg viewBox="0 0 24 24" fill="currentColor">
+                <path d="M12 20s-7-4.3-9-9c-1.2-2.8.6-6 3.8-6C9 5 12 8 12 8s3-3 5.2-3C20.4 5 22.2 8.2 21 11c-2 4.7-9 9-9 9z" />
+              </svg>
+            </button>
+          </div>
+        </div>
       </div>
       <div class="wave-controls">
         <button class="plain" type="button" aria-label="назад" @click="skipPrevious">
