@@ -358,14 +358,32 @@ export function useAudioPlayback() {
     { immediate: true },
   );
 
+  /** Поток встал без сети: буфер кончился — стор переходит на скачанное избранное. */
+  function noteOfflineBufferEnd(el: HTMLAudioElement) {
+    if (useOnlineStore().isOnline !== false) return;
+    if (!player.isActiveDevice || !player.state.is_playing) return;
+    const snap = player.effectiveCurrent;
+    if (!snap || snap.type !== 'track') return;
+    if (isLocalPlaybackUrl(el.currentSrc) || isLocalPlaybackUrl(el.src)) return;
+    if (Number.isFinite(el.duration) && el.currentTime > 0.5 && el.duration - el.currentTime < 1.5) return;
+    if (bufferAheadSeconds(el.buffered, el.currentTime) > 0.75) return;
+    player.continueOfflineDownloads();
+  }
+
   // Возвращение сети после офлайн-периода: офлайн-ветка loadSnapshot глушит
   // элемент (пауза + снятый src), а вотчеры потока при этом не стреляют —
   // снапшот и роль не менялись. Без переподхвата плеер молчал бы до следующего
   // действия пользователя. Скачанный трек глушения не дождался (appliedKey
-  // совпал) — его не трогаем.
+  // совпал) — его не трогаем. Уход в офлайн сам трек не обрывает: пока в
+  // буфере есть звук, он доигрывает; пустой буфер сразу уходит в скачанное.
   watch(
     () => useOnlineStore().isOnline,
     (online, prev) => {
+      if (online === false && prev !== false) {
+        const el = audio;
+        if (el) noteOfflineBufferEnd(el);
+        return;
+      }
       if (online !== true || prev !== false) return;
       if (!player.isActiveDevice || !player.state.is_playing) return;
       const snap = player.effectiveCurrent;
@@ -421,8 +439,14 @@ export function useAudioPlayback() {
     el.addEventListener('pause', () => {
       const store = usePlayerStore();
       if (store.effectiveCurrent?.type === 'track') store.setAudioPlaying(false);
+      // Конец файла тоже шлёт pause. Это не пауза пользователя: иначе
+      // она снимает is_playing раньше ended, и автопереход на скачанное
+      // не стартует.
+      if (el.ended) return;
       if (store.effectiveCurrent?.type === 'track' && store.isActiveDevice) noteExternalTransport(false);
     });
+    el.addEventListener('waiting', () => noteOfflineBufferEnd(el));
+    el.addEventListener('stalled', () => noteOfflineBufferEnd(el));
     el.addEventListener('error', () => {
       const store = usePlayerStore();
       resumeAt = null;
@@ -431,6 +455,7 @@ export function useAudioPlayback() {
         store.setAudioPlaying(false);
         invalidateStream(store.effectiveCurrent);
       }
+      if (useOnlineStore().isOnline === false) store.continueOfflineDownloads();
     });
     el.addEventListener('timeupdate', () => {
       const store = usePlayerStore();

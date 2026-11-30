@@ -7,7 +7,10 @@ import * as devicesApi from '@/api/devices';
 import * as playerApi from '@/api/player';
 import * as queueApi from '@/api/queue';
 import * as searchApi from '@/api/search';
+import * as waveApi from '@/api/wave';
+import * as libraryCache from '@/lib/library-cache';
 import { useAuthStore } from '@/stores/auth';
+import { useFavoritesStore } from '@/stores/favorites';
 import { useDevicesStore } from '@/stores/devices';
 import { useDownloadsStore } from '@/stores/downloads';
 import { useOnlineStore } from '@/stores/online';
@@ -2284,5 +2287,176 @@ describe('stores/player: хвост очереди при уходе в конт
     await player.playSnapshot(track, 'favorites');
     expect(removeFromQueueMock).toHaveBeenCalledTimes(1);
     expect(removeFromQueueMock).toHaveBeenCalledWith(6);
+  });
+});
+
+describe('stores/player: офлайн после конца буфера', () => {
+  const saved: TrackSnapshot = { ...track, source_id: 'dl-1', title: 'скачанный' };
+  const savedNext: TrackSnapshot = { ...track, source_id: 'dl-2', title: 'следующий скачанный' };
+
+  beforeEach(async () => {
+    setActivePinia(createPinia());
+    vi.clearAllMocks();
+    const auth = useAuthStore();
+    auth.user = { id: 1 } as never;
+    auth.token = 't';
+    useOnlineStore().isOnline = false;
+    useDevicesStore().myDeviceUuid = 'uuid-1';
+    vi.spyOn(libraryCache, 'loadFavoritesCache').mockResolvedValue({
+      tracks: [track, saved, savedNext],
+      videos: [],
+      albums: [],
+      artists: [],
+      playlists: [],
+    });
+    useFavoritesStore();
+    await flushPromises();
+    vi.spyOn(useDownloadsStore(), 'isDownloaded').mockImplementation(
+      (snapshot) => snapshot.source_id === 'dl-1' || snapshot.source_id === 'dl-2',
+    );
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('конец буфера включает первый скачанный трек избранного и не зовёт play', async () => {
+    const player = usePlayerStore();
+    player.state = { ...player.state, current_snapshot: track, is_playing: true, play_source: 'wave' };
+
+    player.continueOfflineDownloads();
+    await flushPromises();
+
+    expect(playSnapshotMock).not.toHaveBeenCalled();
+    expect(player.state.current_snapshot?.source_id).toBe('dl-1');
+    expect(player.state.play_source).toBe('favorites');
+    expect(player.state.is_playing).toBe(true);
+
+    player.continueOfflineDownloads();
+    await flushPromises();
+    expect(player.state.current_snapshot?.source_id).toBe('dl-1');
+  });
+
+  it('конец нескачанного трека включает скачанное, даже если ended уже снял play', async () => {
+    const player = usePlayerStore();
+    player.state = {
+      ...player.state,
+      current_snapshot: track,
+      is_playing: false,
+      play_source: 'wave',
+    };
+
+    player.handleTrackEnded();
+    await flushPromises();
+
+    expect(player.state.current_snapshot?.source_id).toBe('dl-1');
+    expect(player.state.play_source).toBe('favorites');
+    expect(player.state.is_playing).toBe(true);
+  });
+
+  it('вперёд с играющей волны без сети включает скачанное, а не следующий трек окна', async () => {
+    const player = usePlayerStore();
+    const waveNext: TrackSnapshot = { ...track, source_id: 'wave-2', title: 'следующий в окне' };
+    const downloaded = useDownloadsStore().isDownloaded as ReturnType<typeof vi.fn>;
+    downloaded.mockImplementation((snapshot: TrackSnapshot) => snapshot.source_id === 'wave-2');
+    await player.playSnapshot(waveNext, 'wave', { contextItems: [track, waveNext] });
+    downloaded.mockImplementation(
+      (snapshot: TrackSnapshot) =>
+        snapshot.source_id === 'dl-1' || snapshot.source_id === 'dl-2' || snapshot.source_id === 'wave-2',
+    );
+    player.state = { ...player.state, current_snapshot: track, is_playing: true, play_source: 'wave' };
+
+    expect(player.previewNext?.source_id).toBe('dl-1');
+    player.skipNext();
+    await flushPromises();
+    expect(player.state.current_snapshot?.source_id).toBe('dl-1');
+    expect(player.state.play_source).toBe('favorites');
+    expect(player.state.is_playing).toBe(true);
+  });
+
+  it('назад с нескачанной волны включает скачанное', async () => {
+    const player = usePlayerStore();
+    player.state = { ...player.state, current_snapshot: track, is_playing: false, play_source: 'wave' };
+
+    await player.skipPrevious();
+    expect(player.state.current_snapshot?.source_id).toBe('dl-1');
+    expect(player.state.play_source).toBe('favorites');
+  });
+
+  it('play с нескачанной волны включает скачанное и не тостит «не скачан»', async () => {
+    const player = usePlayerStore();
+    player.state = { ...player.state, current_snapshot: track, is_playing: false, play_source: 'wave' };
+
+    await player.togglePlay();
+    expect(player.state.current_snapshot?.source_id).toBe('dl-1');
+    expect(player.state.play_source).toBe('favorites');
+    expect(useToastStore().toast?.title).not.toBe('Трек не скачан');
+  });
+
+  it('пока офлайн трек доигрывает по скачанному, онлайн возвращает в волну только в конце', async () => {
+    const player = usePlayerStore();
+    player.state = { ...player.state, current_snapshot: track, is_playing: true, play_source: 'wave' };
+    player.continueOfflineDownloads();
+    await flushPromises();
+
+    player.handleTrackEnded();
+    await flushPromises();
+    expect(player.state.current_snapshot?.source_id).toBe('dl-2');
+
+    const fetchWave = vi.spyOn(waveApi, 'fetchWaveWindow').mockResolvedValue([
+      { ...track, played: false },
+    ] as never);
+    playSnapshotMock.mockResolvedValue({
+      state: {
+        ...player.state,
+        current_snapshot: track,
+        is_playing: true,
+        play_source: 'wave',
+        active_device_id: 'uuid-1',
+      },
+      queue: [],
+    } as never);
+    player.state = { ...player.state, active_device_id: 'uuid-1' };
+    useOnlineStore().isOnline = true;
+    player.handleTrackEnded();
+    await flushPromises();
+
+    expect(fetchWave).toHaveBeenCalledTimes(1);
+    expect(playSnapshotMock).toHaveBeenCalled();
+    expect(player.state.play_source).toBe('wave');
+    expect(player.state.current_snapshot?.source_id).toBe('t1');
+  });
+
+  it('возврат сети посреди скачанного не подменяет трек волной с сервера', async () => {
+    const player = usePlayerStore();
+    player.state = {
+      ...player.state,
+      current_snapshot: track,
+      is_playing: true,
+      play_source: 'wave',
+      active_device_id: 'uuid-1',
+    };
+    player.bindServerPlayback();
+    player.continueOfflineDownloads();
+    await flushPromises();
+    expect(player.state.current_snapshot?.source_id).toBe('dl-1');
+
+    fetchPlayerStateMock.mockResolvedValue({
+      state: {
+        ...player.state,
+        current_snapshot: track,
+        is_playing: true,
+        play_source: 'wave',
+        active_device_id: null,
+        position_seconds: 0,
+      },
+      queue: [],
+    } as never);
+    useOnlineStore().isOnline = true;
+    await flushPromises();
+
+    expect(player.state.current_snapshot?.source_id).toBe('dl-1');
+    expect(player.state.is_playing).toBe(true);
+    expect(player.state.play_source).toBe('favorites');
   });
 });

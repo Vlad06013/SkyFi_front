@@ -168,6 +168,13 @@ function armFirstFrame(el: HTMLVideoElement) {
   requestAnimationFrame(poll);
 }
 
+/** Клип встал без сети и впереди нет буфера — не путать с естественным концом ролика. */
+function offlineClipBufferDead(el: HTMLVideoElement): boolean {
+  if (useOnlineStore().isOnline !== false) return false;
+  if (Number.isFinite(el.duration) && el.currentTime > 0.5 && el.duration - el.currentTime < 1.5) return false;
+  return bufferAheadSeconds(el.buffered, el.currentTime) <= 0.75;
+}
+
 /** Какая попытка play() ещё актуальна: опоздавший отказ не гасит новый прогрев. */
 let playAttempt = 0;
 
@@ -957,9 +964,12 @@ export function useVideoPlayback() {
       const store = usePlayerStore();
       if (store.state.is_playing) clipBuffering.value = true;
       holdProgressWhileBuffering(store, el);
+      if (offlineClipBufferDead(el)) store.continueOfflineDownloads();
     });
     el.addEventListener('stalled', () => {
-      holdProgressWhileBuffering(usePlayerStore(), el);
+      const store = usePlayerStore();
+      holdProgressWhileBuffering(store, el);
+      if (offlineClipBufferDead(el)) store.continueOfflineDownloads();
     });
     el.addEventListener('playing', () => {
       const store = usePlayerStore();
@@ -982,7 +992,8 @@ export function useVideoPlayback() {
         store.setAudioPlaying(false);
         store.setPlaybackStalled(false, el.currentTime);
       }
-      if (store.clipActive && store.isActiveDevice) noteExternalTransport(false);
+      // Конец ролика тоже шлёт pause. Это не пауза пользователя.
+      if (!el.ended && store.clipActive && store.isActiveDevice) noteExternalTransport(false);
       // Сервер уже на паузе — крутить нечего, даже если playing так и не было
       // (обновление страницы в play: автоплей не стартовал, буфер на месте).
       if (!store.state.is_playing) releaseBuffering();
