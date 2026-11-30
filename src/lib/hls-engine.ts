@@ -82,11 +82,19 @@ async function ensureHls(): Promise<Hls> {
 async function createHls(): Promise<Hls> {
   const { default: HlsCtor } = await import('hls.js');
   const created = new HlsCtor({
-    // Цель форвард-буфера у hls.js — max(8 * maxBufferSize / битрейт, maxBufferLength),
-    // ограниченная maxMaxBufferLength: с дефолтными 60 МБ для низкобитрейтных
-    // ступеней YouTube это 600 с — клип скачивался целиком одним залпом.
-    maxBufferLength: 30,
-    maxMaxBufferLength: 60,
+    // Цель форвард-буфера — max(8 * maxBufferSize / битрейт, maxBufferLength),
+    // сверху maxMaxBufferLength. Дефолтные 60 МБ раздували цель до 600 с,
+    // потолок 60 с — это ~30% ролика: сегменты уже лежали ответом, а старт
+    // ждал, пока очередь дотрансмьюксится, и полоса прыгала сразу на треть.
+    // Хватает пары сегментов, остальное догоняется уже во время игры.
+    maxBufferSize: 8 * 1000 * 1000,
+    maxBufferLength: 8,
+    maxMaxBufferLength: 16,
+    // Иначе при startLevel -1 hls.js качает первый сегмент НИЖНЕЙ ступени
+    // только чтобы измерить полосу и в буфер его не кладёт. Эту ступень
+    // предзагрузка не греет (греем выбранную), холодный origin-pull
+    // занимает десятки секунд — картинка стоит, хотя свой уровень уже в кеше.
+    testBandwidth: false,
     fragLoadPolicy: {
       default: {
         // Холодный высокобитрейтный сегмент relay тянет с YouTube 10–20+ с
@@ -221,15 +229,24 @@ function applyQuality(instance: Hls): void {
     return;
   }
   const wasAuto = appliedQualityKey != null && appliedQualityKey.startsWith('auto:');
+  const fromFixed = appliedQualityKey != null && !wasAuto;
   appliedQualityKey = key;
   if (fixedHeight == null) {
-    // Уже в auto — меняем только потолок, без сброса буфера (ABR подстроится сам).
-    if (!wasAuto) instance.currentLevel = -1;
     // autoLevelCapping — индекс в hls.levels (они отсортированы по высоте).
-    instance.autoLevelCapping = pickLevelIndex(levels, capHeight);
+    const cap = pickLevelIndex(levels, capHeight);
+    instance.autoLevelCapping = cap;
+    if (fromFixed) {
+      // С фиксированной ступени обратно в ABR: currentLevel -1 включает авто.
+      instance.currentLevel = -1;
+    } else if (!wasAuto) {
+      // Новый ролик. currentLevel = -1 здесь же записывает startLevel = -1,
+      // и hls.js перед стартом качает нижнюю ступень «на пробу», не буферизуя её.
+      // Первый фрагмент берём с потолка — его сегменты уже в кеше предзагрузки.
+      instance.startLevel = cap;
+    }
     if (import.meta.env.DEV) {
       console.log('[hls] applyQuality', key, '-> capping', instance.autoLevelCapping,
-        'height', levels[instance.autoLevelCapping]?.height);
+        'height', levels[cap]?.height, 'start', instance.startLevel);
     }
   } else {
     const picked = pickLevelIndex(levels, fixedHeight);

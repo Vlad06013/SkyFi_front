@@ -192,6 +192,29 @@ function holdProgressWhileBuffering(store: ReturnType<typeof usePlayerStore>, el
  * перезагрузки прогревом не считается — спиннер не крутится вхолостую.
  */
 
+/**
+ * Плейхед в дыре перед уже скачанным куском: элемент на паузе дыру не
+ * перепрыгивает (у hls.js допуск в этом состоянии 0) и ждёт, хотя играть
+ * уже можно. Короткий зазор в начале ролика — подтягиваем время к данным.
+ */
+function catchBufferedStart(el: HTMLVideoElement): boolean {
+  const store = usePlayerStore();
+  if (!store.state.is_playing || !store.clipActive || resumeAt != null) return false;
+  if (!el.buffered.length) return false;
+  const time = el.currentTime;
+  for (let index = 0; index < el.buffered.length; index += 1) {
+    const start = el.buffered.start(index);
+    const end = el.buffered.end(index);
+    if (start <= time + 0.25 && time < end) return false;
+    const hole = start - time;
+    if (hole > 0.2 && hole < 2) {
+      el.currentTime = start;
+      return true;
+    }
+  }
+  return false;
+}
+
 function tryPlay(el: HTMLVideoElement) {
   const player = usePlayerStore();
   if (!player.state.is_playing || player.clipPlaybackVideo == null) return;
@@ -957,11 +980,16 @@ export function useVideoPlayback() {
       if (openingArmed() && el.videoWidth > 0) armFirstFrame(el);
     });
     el.addEventListener('loadeddata', () => {
+      if (catchBufferedStart(el)) tryPlay(el);
       revealPausedFrame(el);
+    });
+    el.addEventListener('progress', () => {
+      if (catchBufferedStart(el)) tryPlay(el);
     });
     el.addEventListener('canplay', () => {
       // Данные доехали — если play() после get-url отбраковали, пробуем ещё раз.
       // Прогрев здесь не снимаем: canplay ≠ кадр и ≠ playing.
+      catchBufferedStart(el);
       tryPlay(el);
       revealPausedFrame(el);
     });
