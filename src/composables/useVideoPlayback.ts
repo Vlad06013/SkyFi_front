@@ -10,6 +10,7 @@ import { registerNetActivity } from '@/lib/net-log';
 import { noteExternalTransport, runOwned, runOwnedAsync } from '@/lib/media-keys';
 import { afterMediaUnlock, isAutoplayBlocked, markAutoplayBlocked } from '@/lib/media-unlock';
 import { snapshotKey } from '@/lib/playback-engine';
+import { holdScreenAwake, releaseScreenAwake } from '@/lib/screen-wake';
 import { cacheVideoStreams, getCachedStream, invalidateStream } from '@/lib/stream-url-cache';
 import { useOnlineStore } from '@/stores/online';
 import { useLayoutStore } from '@/stores/layout';
@@ -629,6 +630,17 @@ export function useVideoPlayback() {
   watch(
     () => layout.profile,
     () => syncAttachment(),
+  );
+
+  // Подсветка не гаснет, пока клип должен играть: выключенный экран
+  // ставит WebView на паузу и обрывает сегмент, который ещё не доехал.
+  watch(
+    () => player.state.is_playing && player.clipActive,
+    (awake) => {
+      if (awake) holdScreenAwake();
+      else releaseScreenAwake();
+    },
+    { immediate: true },
   );
 
   async function loadVideo(snapshot: VideoSnapshot | null) {

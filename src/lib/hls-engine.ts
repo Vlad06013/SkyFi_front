@@ -1,5 +1,6 @@
 import type Hls from 'hls.js';
 import type { ErrorData, Level, MediaPlaylist } from 'hls.js';
+import { isUnmeteredConnection, startupHeight } from '@/lib/hls-warm';
 
 /**
  * HLS-движок (api.md §8.1): обёртка над hls.js — отложенный импорт
@@ -104,8 +105,11 @@ async function createHls(): Promise<Hls> {
         // дольше: сегмент докачивается, бэк его кеширует, повторы мгновенны.
         maxTimeToFirstByteMs: 30000,
         maxLoadTimeMs: 120000,
+        // Четыре обрыва по 30 с — это две минуты без единого сегмента, и
+        // каждый обрыв может начать origin-pull заново. Одной повторной
+        // попытки хватает: старт идёт со ступени, которая успевает доехать.
         timeoutRetry: {
-          maxNumRetry: 4,
+          maxNumRetry: 1,
           retryDelayMs: 0,
           maxRetryDelayMs: 0,
         },
@@ -241,8 +245,9 @@ function applyQuality(instance: Hls): void {
     } else if (!wasAuto) {
       // Новый ролик. currentLevel = -1 здесь же записывает startLevel = -1,
       // и hls.js перед стартом качает нижнюю ступень «на пробу», не буферизуя её.
-      // Первый фрагмент берём с потолка — его сегменты уже в кеше предзагрузки.
-      instance.startLevel = cap;
+      // На Wi-Fi первый фрагмент — потолок (его греет предзагрузка). На LTE
+      // потолок 4K холодный и не успевает отдать байт: стартуем не выше 720.
+      instance.startLevel = pickLevelIndex(levels, startupHeight(levels[cap]?.height ?? capHeight, isUnmeteredConnection()));
     }
     if (import.meta.env.DEV) {
       console.log('[hls] applyQuality', key, '-> capping', instance.autoLevelCapping,
@@ -250,12 +255,25 @@ function applyQuality(instance: Hls): void {
     }
   } else {
     const picked = pickLevelIndex(levels, fixedHeight);
-    instance.autoLevelCapping = -1;
-    instance.currentLevel = picked;
+    const fresh = !wasAuto && !fromFixed;
+    const startup = fresh
+      ? pickLevelIndex(levels, startupHeight(levels[picked]?.height ?? fixedHeight, isUnmeteredConnection()))
+      : picked;
+    if (startup === picked) {
+      instance.autoLevelCapping = -1;
+      instance.currentLevel = picked;
+    } else {
+      // LTE и выбран 4K. currentLevel на 4K — это immediateLevelSwitch:
+      // первый фрагмент уходит в холодный high-itag, таймаут его обрывает,
+      // и за минуту в буфере ничего нет. Стартуем с низкой ступени, потолок
+      // оставляем выбранным — ABR поднимется, уже начатый кусок не сбрасывая.
+      instance.startLevel = startup;
+      instance.autoLevelCapping = picked;
+    }
     // NB: геттер currentLevel возвращает уровень играющего фрагмента (лагает) —
     // логируем установленный индекс, а не геттер.
     if (import.meta.env.DEV) {
-      console.log('[hls] applyQuality', key, '-> set currentLevel', picked, 'height', levels[picked]?.height);
+      console.log('[hls] applyQuality', key, '-> level', picked, 'start', startup, 'height', levels[startup]?.height);
     }
   }
 }

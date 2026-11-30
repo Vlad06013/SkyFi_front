@@ -107,6 +107,18 @@ export function pickVariant(variants: HlsVariant[], pickHeight: number): HlsVari
   return picked;
 }
 
+/**
+ * Выше этой высоты на тарифицируемой сети первый сегмент не берём.
+ * Холодный 4K через relay не отдаёт первый байт за таймаут, запрос
+ * обрывается и скачка начинается заново — минута и ноль сегментов в буфере.
+ */
+export const STARTUP_HEIGHT = 720;
+
+/** Желаемая высота старта: на Wi-Fi как выбрано, на LTE не выше стартовой ступени. */
+export function startupHeight(desired: number, unmetered: boolean): number {
+  return unmetered ? desired : Math.min(desired, STARTUP_HEIGHT);
+}
+
 /** Network Information API (Chromium/WebView): нет API — сеть считаем обычной. */
 export function isUnmeteredConnection(): boolean {
   if (typeof navigator === 'undefined') return true;

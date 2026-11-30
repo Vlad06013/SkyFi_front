@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isUnmeteredConnection, parseMasterPlaylist, parseMediaPlaylistStart, pickVariant } from '@/lib/hls-warm';
+import { isUnmeteredConnection, parseMasterPlaylist, parseMediaPlaylistStart, pickVariant, startupHeight } from '@/lib/hls-warm';
 
 const MASTER = `#EXTM3U
 #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="group/1",NAME="Default",DEFAULT=YES,URI="/yt-resource/hls-seg?u=audio"
@@ -89,5 +89,16 @@ describe('lib/hls-warm: pickVariant', () => {
 describe('lib/hls-warm: isUnmeteredConnection', () => {
   it('без Network Information API сеть считается обычной', () => {
     expect(isUnmeteredConnection()).toBe(true);
+  });
+});
+
+describe('lib/hls-warm: startupHeight', () => {
+  it('на Wi-Fi стартуем с выбранной высоты, хоть 4K', () => {
+    expect(startupHeight(2160, true)).toBe(2160);
+  });
+
+  it('на мобильной сети первый сегмент не выше 720', () => {
+    expect(startupHeight(2160, false)).toBe(720);
+    expect(startupHeight(480, false)).toBe(480);
   });
 });

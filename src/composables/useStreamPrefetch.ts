@@ -2,7 +2,7 @@ import { watch } from 'vue';
 import { fetchAudioUrl } from '@/api/audio';
 import { fetchVideoStreams, resolveVideo } from '@/api/videos';
 import { cacheClipResolve, getCachedClipResolve } from '@/lib/clip-resolve-cache';
-import { isUnmeteredConnection, warmHlsStart } from '@/lib/hls-warm';
+import { isUnmeteredConnection, startupHeight, warmHlsStart } from '@/lib/hls-warm';
 import { snapshotKey } from '@/lib/playback-engine';
 import { cacheAudioUrl, cacheVideoStreams, getCachedStream } from '@/lib/stream-url-cache';
 import { useAuthStore } from '@/stores/auth';
@@ -19,7 +19,8 @@ import type { AnySnapshot, TrackSnapshot, VideoSnapshot } from '@/types';
  * перезапрашиваем. Клип-режим: дополнительно резолвим 2 трека вперёд
  * (результат — в сессионный кеш резолва, движок стартует с него без сети),
  * греем get-url их видео и «стартовый набор» HLS (init + первые сегменты
- * выбранной ступени и аудиодорожки, lib/hls-warm.ts) — только по Wi-Fi.
+ * ступени, с которой реально стартуем, и аудиодорожки, lib/hls-warm.ts).
+ * На LTE это не выше 720: 4K там не греем и с него не стартуем.
  * Назад резолв и байты не греем: «назад» чаще рестартит текущий трек, а
  * повторный резолв уже игравшего дешёвый. Только активное устройство,
  * только онлайн, на паузе молчим. Ошибки глотаем: предзагрузка не тостит
@@ -104,19 +105,20 @@ export function useStreamPrefetch() {
 
   /**
    * «Стартовый набор» HLS следующего клипа: после тёплых резолва и get-url
-   * греем init + первые сегменты выбранной ступени и аудиодорожки — скип
-   * попадает в кеш микросервиса/браузера. Только Wi-Fi: на LTE байты не тянем.
+   * греем init + первые сегменты ступени, с которой начнётся воспроизведение,
+   * и аудиодорожки. На LTE это не выше 720 — иначе «предзагруженный» трек
+   * стартует с холодного 4K, которого в кеше нет.
    */
   async function warmClipStart(track: TrackSnapshot): Promise<void> {
-    if (!isUnmeteredConnection()) return;
     const resolved = getCachedClipResolve(track);
     if (!resolved?.video) return;
     const cached = getCachedStream(resolved.video);
     if (cached?.kind !== 'video' || !cached.hls) return;
-    const key = `${cached.hls.manifest_url}|${player.clipQuality}`;
+    const height = startupHeight(player.clipQuality, isUnmeteredConnection());
+    const key = `${cached.hls.manifest_url}|${height}`;
     if (warmedHls.has(key)) return;
     warmedHls.add(key);
-    await warmHlsStart(cached.hls.manifest_url, player.clipQuality);
+    await warmHlsStart(cached.hls.manifest_url, height);
   }
 
   function warm(): void {
