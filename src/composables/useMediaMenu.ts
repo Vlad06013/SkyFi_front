@@ -171,6 +171,10 @@ export function useMediaMenu(hooks: {
       sheet.value = 'devices';
       return;
     }
+    if (action === 'bind-track' || action === 'bind-video') {
+      sheet.value = action;
+      return;
+    }
     if (action === 'listen') {
       if (target.snapshot && (target.snapshot.type === 'track' || target.snapshot.type === 'video')) {
         player.playSnapshot(target.snapshot);

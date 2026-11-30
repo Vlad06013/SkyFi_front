@@ -25,6 +25,7 @@ import {
 import { feedbackOnFavorite, feedbackOnLeave, feedbackOnProgress, type WaveListen } from '@/lib/wave-feedback';
 import { recordNetEvent, registerNetActivity } from '@/lib/net-log';
 import { unlockMediaPlayback } from '@/lib/media-unlock';
+import { invalidateClipResolve } from '@/lib/clip-resolve-cache';
 import { clearPlayerCache, loadPlayerCache, savePlayerCache } from '@/lib/library-cache';
 import { readPlayerDevicePrefs, writePlayerDevicePrefs } from '@/lib/player-prefs';
 import { onRealtimeReconnect } from '@/realtime';
@@ -109,6 +110,8 @@ export const usePlayerStore = defineStore('player', () => {
   /** Ключ трека (snapshotKey), для которого резолвили клип — смена трека инвалидирует. */
   const clipTrackKey = ref<string | null>(null);
   const clipStatus = ref<'idle' | 'resolving' | 'ready' | 'unavailable'>('idle');
+  /** Ручной bind: сброс клипа текущего трека, чтобы резолв пошёл заново. */
+  const clipResolveNonce = ref(0);
   /** Эффективное видео для видео-движка: чистое видео из выдачи или клип на треке. */
   const clipPlaybackVideo = computed<VideoSnapshot | null>(() => {
     const snap = current.value;
@@ -1954,6 +1957,14 @@ export const usePlayerStore = defineStore('player', () => {
     clearClipPlayback();
   }
 
+  /** POST /videos/bind прошёл: кеш резолва этого трека больше не правда. */
+  function noteVideoBound(track: TrackSnapshot) {
+    invalidateClipResolve(track);
+    if (current.value?.type !== 'track' || snapshotKey(current.value) !== snapshotKey(track)) return;
+    clearClip();
+    clipResolveNonce.value += 1;
+  }
+
   /** Общая зачистка локальных потоков клипа: streams/HLS/дорожки/высоты. */
   function clearClipPlayback() {
     clipStreams.value = [];
@@ -2230,6 +2241,7 @@ export const usePlayerStore = defineStore('player', () => {
     clipAudioTracks,
     clipVideo,
     clipTrackKey,
+    clipResolveNonce,
     clipStatus,
     clipPlaybackVideo,
     clipActive,
@@ -2244,6 +2256,7 @@ export const usePlayerStore = defineStore('player', () => {
     setClipResolved,
     setClipUnavailable,
     clearClip,
+    noteVideoBound,
     volume,
     queue,
     queueLoaded,

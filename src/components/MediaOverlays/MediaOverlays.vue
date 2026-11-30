@@ -8,10 +8,11 @@
     @action="emit('action', $event)"
   />
   <MediaActionSheet
-    :sheet="sheet"
+    :sheet="bindMode ? null : sheet"
     :entity="entity"
     @update:sheet="emit('update:sheet', $event)"
   />
+  <BindPicker :mode="bindMode" :entity="entity" @close="emit('update:sheet', null)" />
 </template>
 
 <script src="./MediaOverlays.ts" lang="ts"></script>

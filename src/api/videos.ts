@@ -37,6 +37,14 @@ export function resolveVideo(snapshot: TrackSnapshot, signal?: AbortSignal) {
   return http.post<ResolveVideoPayload>('videos/resolve', snapshot, signal ? { signal } : undefined);
 }
 
+/**
+ * Ручная привязка видео к треку (api.md §8): перезаписывает глобальный
+ * маппинг, resolve дальше отдаёт это видео. Снятия привязки нет.
+ */
+export function bindVideo(track: TrackSnapshot, video: VideoSnapshot) {
+  return http.post<{ video: VideoSnapshot }>('videos/bind', { track, video });
+}
+
 /** Временные потоки видео (api.md §8): ссылки не хранить — TTL, запрашивать заново по снапшоту. */
 export function fetchVideoStreams(snapshot: VideoSnapshot, signal?: AbortSignal) {
   return http.post<VideoStreamsPayload>('videos/get-url', snapshot, signal ? { signal } : undefined);

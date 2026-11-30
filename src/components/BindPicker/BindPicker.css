@@ -1,0 +1,17 @@
+.field {
+  margin-bottom: 4px;
+}
+
+.bind-sources {
+  margin-bottom: 10px;
+}
+
+.bind-list {
+  display: flex;
+  flex-direction: column;
+  margin-top: 8px;
+}
+
+.bind-more {
+  margin-top: 10px;
+}

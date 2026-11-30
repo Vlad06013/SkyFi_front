@@ -33,7 +33,8 @@ export default defineComponent({
     }
 
     function onKey(event: KeyboardEvent) {
-      if (event.key === 'Escape') close();
+      if (event.key !== 'Escape') return;
+      close();
     }
 
     watch(

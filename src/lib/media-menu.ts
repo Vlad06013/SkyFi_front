@@ -13,7 +13,9 @@ export type MenuAtomId =
   | 'delete-playlist'
   | 'delete'
   | 'lyrics'
-  | 'devices';
+  | 'devices'
+  | 'bind-track'
+  | 'bind-video';
 
 export type MenuContext =
   | 'my-tracks'
@@ -31,7 +33,15 @@ export type MenuContext =
   | 'now-track'
   | 'now-video';
 
-export type MediaSheet = 'friend-queue' | 'friend-share' | 'playlist' | 'share' | 'devices' | null;
+export type MediaSheet =
+  | 'friend-queue'
+  | 'friend-share'
+  | 'playlist'
+  | 'share'
+  | 'devices'
+  | 'bind-track'
+  | 'bind-video'
+  | null;
 
 export type MenuAction = MenuAtomId;
 
@@ -62,7 +72,7 @@ type MatrixEntry = MenuAtomId | { id: MenuAtomId; when: (entity: MenuEntity) => 
 
 /** Матрица «контекст → набор атомов» — источник истины по пунктам меню. */
 const menuMatrix: Record<MenuContext, MatrixEntry[]> = {
-  'my-tracks': ['queue', 'friend-queue', 'like', 'playlist', 'download', 'share'],
+  'my-tracks': ['queue', 'friend-queue', 'like', 'playlist', 'download', 'share', 'bind-video'],
   'my-playlists': [
     'listen',
     'like',
@@ -71,18 +81,18 @@ const menuMatrix: Record<MenuContext, MatrixEntry[]> = {
     'edit',
     { id: 'delete', when: (entity) => entity.source === 'skyfi' },
   ],
-  'my-playlist-track': ['queue', 'friend-queue', 'like', 'download', 'share', 'delete-playlist'],
-  'my-playlist-video': ['queue', 'friend-queue', 'like', 'share', 'delete-playlist'],
+  'my-playlist-track': ['queue', 'friend-queue', 'like', 'download', 'share', 'bind-video', 'delete-playlist'],
+  'my-playlist-video': ['queue', 'friend-queue', 'like', 'share', 'bind-track', 'delete-playlist'],
   'my-albums': ['listen', 'like', 'download', 'share'],
-  'my-album-track': ['queue', 'friend-queue', 'like', 'download', 'playlist', 'share'],
+  'my-album-track': ['queue', 'friend-queue', 'like', 'download', 'playlist', 'share', 'bind-video'],
   'my-artists': ['listen', 'like', 'share'],
-  'my-videos': ['queue', 'friend-queue', 'like', 'playlist', 'share'],
-  'my-uploads': ['queue', 'friend-queue', 'like', 'download', 'playlist', 'share', 'edit', 'delete'],
-  'my-downloaded': ['queue', 'friend-queue', 'like', 'download', 'playlist', 'share'],
-  'friend-queue-track': ['like', 'download', 'playlist', 'share'],
-  'friend-queue-video': ['like', 'playlist', 'share'],
-  'now-track': ['queue', 'friend-queue', 'like', 'download', 'playlist', 'share', 'lyrics', 'devices'],
-  'now-video': ['queue', 'friend-queue', 'like', 'playlist', 'share', 'lyrics', 'devices'],
+  'my-videos': ['queue', 'friend-queue', 'like', 'playlist', 'share', 'bind-track'],
+  'my-uploads': ['queue', 'friend-queue', 'like', 'download', 'playlist', 'share', 'bind-video', 'edit', 'delete'],
+  'my-downloaded': ['queue', 'friend-queue', 'like', 'download', 'playlist', 'share', 'bind-video'],
+  'friend-queue-track': ['like', 'download', 'playlist', 'share', 'bind-video'],
+  'friend-queue-video': ['like', 'playlist', 'share', 'bind-track'],
+  'now-track': ['queue', 'friend-queue', 'like', 'download', 'playlist', 'share', 'bind-video', 'lyrics', 'devices'],
+  'now-video': ['queue', 'friend-queue', 'like', 'playlist', 'share', 'bind-track', 'lyrics', 'devices'],
 };
 
 const menuIcons: Record<MenuAtomId, string> = {
@@ -103,6 +113,10 @@ const menuIcons: Record<MenuAtomId, string> = {
   lyrics:
     '<rect x="6" y="3.5" width="12" height="17" rx="1.8" /><path d="M9 8.4h6M9 12h6M9 15.6h4" />',
   devices: '<rect x="7" y="2.5" width="10" height="19" rx="2.2" /><path d="M10.5 18.6h3" />',
+  'bind-track':
+    '<path d="M10 13a5 5 0 0 0 7.54.54l2-2a5 5 0 0 0-7.07-7.07l-1.15 1.14" /><path d="M14 11a5 5 0 0 0-7.54-.54l-2 2a5 5 0 0 0 7.07 7.07l1.15-1.14" />',
+  'bind-video':
+    '<path d="M10 13a5 5 0 0 0 7.54.54l2-2a5 5 0 0 0-7.07-7.07l-1.15 1.14" /><path d="M14 11a5 5 0 0 0-7.54-.54l-2 2a5 5 0 0 0 7.07 7.07l1.15-1.14" />',
 };
 
 function toMenuItem(id: MenuAtomId, state: MenuItemState): MenuItem {
@@ -133,6 +147,8 @@ function toMenuItem(id: MenuAtomId, state: MenuItemState): MenuItem {
     delete: 'Удалить',
     lyrics: 'Текст',
     devices: 'Устройства',
+    'bind-track': 'Привязать к треку',
+    'bind-video': 'Привязать видео',
   };
   const danger = id === 'delete' || id === 'delete-playlist';
   return { id, label: labels[id], icon: menuIcons[id], danger };

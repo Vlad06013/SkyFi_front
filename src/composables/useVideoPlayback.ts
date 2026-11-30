@@ -800,7 +800,7 @@ export function useVideoPlayback() {
   // пульт не тянет — loadVideo/refreshStreams гейтованы на активное).
   // Серверный current_snapshot при этом не трогаем — клип локальная подмена.
   watch(
-    [() => player.clipMode, () => player.current, () => useOnlineStore().isOnline],
+    [() => player.clipMode, () => player.current, () => useOnlineStore().isOnline, () => player.clipResolveNonce],
     ([clipModeOn, snapshot, online]) => {
       if (!clipModeOn || !snapshot || snapshot.type !== 'track') return;
       if (player.clipTrackKey === snapshotKey(snapshot) || player.clipStatus === 'resolving') return;
