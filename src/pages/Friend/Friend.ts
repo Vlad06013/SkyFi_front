@@ -115,7 +115,32 @@ export default defineComponent({
       { immediate: true },
     );
 
-    const snapshot = computed(() => nowPlaying.value?.snapshot ?? null);
+    watch(
+        () => friendsStore.friendQueueTicks[userId.value] ?? 0,
+        () => {
+          if (queueOpen.value) {
+            void loadQueue();
+          } else {
+            queueLoaded.value = false;
+          }
+        },
+    );
+    const friendEntry = computed(() =>
+        friendsStore.friends.find(
+            (entry) => entry.user.id === userId.value,
+        ) ?? null,
+    );
+
+    const snapshot = computed(() => {
+      //Если друг есть в Pinia — берём актуальную активность оттуда.
+      if (friendEntry.value) {
+        return friendEntry.value.user.current_snapshot;
+      }
+
+      // Пока список друзей ещё не загружен — используем API.
+      return nowPlaying.value?.snapshot ?? null;
+    });
+
     const watching = computed(() => snapshot.value?.type === 'video');
 
     const favoriteTracks = computed(() => favoritesData.value?.tracks ?? []);

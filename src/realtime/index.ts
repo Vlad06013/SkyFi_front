@@ -22,8 +22,10 @@ import {
   handleFriendshipRequestAccepted,
   handleFriendshipRequestSent,
   handleShareSent,
+  handleFriendPlaybackUpdated
 } from '@/realtime/handlers/social';
 import { useAuthStore } from '@/stores/auth';
+import { useFriendsStore } from '@/stores/friends';
 import { useDevicesStore } from '@/stores/devices';
 import { useOnlineStore } from '@/stores/online';
 import type {
@@ -51,6 +53,7 @@ let resyncOnConnect = false;
 /** Какой device.{uuid} канал уже подписан (presence-привязка, api.md §17). */
 let deviceChannelUuid: string | null = null;
 const reconnectHandlers = new Set<() => void>();
+const friendChannels = new Set<number>();
 
 export const realtimeStatus = readonly(status);
 
@@ -60,6 +63,52 @@ export function onRealtimeReconnect(handler: () => void): () => void {
   return () => reconnectHandlers.delete(handler);
 }
 
+/** Подписка на playback-события каждого друга. */
+function syncFriendChannels() {
+  if (!echo) return;
+
+  const friendsStore = useFriendsStore();
+  const devices = useDevicesStore();
+
+  const currentFriendIds = new Set(
+      friendsStore.friends.map((friend) => friend.user.id),
+  );
+
+  const router = createRouter({
+    getMyOriginIds: () => [devices.myDeviceUuid],
+  });
+
+  // Отписываемся от каналов удалённых друзей.
+  for (const friendId of friendChannels) {
+    if (!currentFriendIds.has(friendId)) {
+      echo.leave(`friends.${friendId}`);
+      friendChannels.delete(friendId);
+    }
+  }
+
+  // Подписываемся на новых друзей.
+  for (const friendId of currentFriendIds) {
+    if (friendChannels.has(friendId)) continue;
+
+    const friendsChannel = echo.private(`friends.${friendId}`);
+
+    router.listen<PlaybackStateUpdatedPayload>(
+        friendsChannel,
+        '.playback.state.updated',
+        { echo: true, dedup: true },
+        (payload) => handleFriendPlaybackUpdated(friendId, payload),
+    );
+
+    router.listen<PlaybackQueueUpdatedPayload>(
+        friendsChannel,
+        '.playback.queue.updated',
+        { echo: true, dedup: true },
+        () => friendsStore.applyFriendQueueUpdated(friendId),
+    );
+
+    friendChannels.add(friendId);
+  }
+}
 function subscribeOwnChannel(userId: number) {
   if (!echo) return;
   const channel = echo.private(`App.Models.User.${userId}`);
@@ -145,6 +194,7 @@ export function startRealtime(userId: number) {
     console.info(`[realtime] соединение установлено (user ${userId})`);
     publishRealtimeHandoff(userId);
     if (!wasConnected) subscribeOwnChannel(userId);
+    syncFriendChannels();
     subscribeDeviceChannel();
     if (wasConnected || resyncOnConnect) reconnectHandlers.forEach((handler) => handler());
     resyncOnConnect = false;
@@ -185,6 +235,11 @@ export function restartRealtime() {
 export function stopRealtime() {
   if (!echo) return;
   const dying = echo;
+  for (const friendId of friendChannels) {
+    dying.leave(`friends.${friendId}`);
+  }
+
+  friendChannels.clear();
   // Сначала отвязываем инстанс: disconnect шлёт disconnected синхронно,
   // и это событие не должно планировать офлайн (см. alive() в startRealtime).
   echo = null;
@@ -205,6 +260,12 @@ export function stopRealtime() {
  */
 export function bindSessionRealtime() {
   const auth = useAuthStore();
+  const friendsStore = useFriendsStore();
+  watch(
+      () => friendsStore.friends.map((friend) => friend.user.id),
+      () => syncFriendChannels(),
+      { immediate: true },
+  );
   watch(
     () => auth.isAuthed,
     (authed) => {

@@ -48,6 +48,7 @@ export interface AuthUser {
   email: string;
   /** Проверено curl'ом: бэк отдаёт avatar_url (не avatar). */
   avatar_url: string | null;
+  is_online?: boolean;
 }
 
 export interface AuthPayload {
@@ -342,6 +343,7 @@ export interface FriendshipSide {
   avatar_url: string | null;
   /** Текущий снапшот плеера этой стороны — отдаётся всегда (null, если состояния плеера нет). */
   current_snapshot: AnySnapshot | null;
+  is_online?: boolean;
 }
 
 export interface FriendshipPayload {

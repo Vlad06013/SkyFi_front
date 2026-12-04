@@ -11,7 +11,7 @@ import { liveLine } from '@/lib/friends';
 import { useAuthStore } from '@/stores/auth';
 import { useOnlineStore } from '@/stores/online';
 import { useToastStore } from '@/stores/toast';
-import type { FriendshipOverviewPayload, FriendshipPayload, FriendshipSide } from '@/types';
+import type { AnySnapshot, FriendshipOverviewPayload, FriendshipPayload, FriendshipSide } from '@/types';
 
 /** Друг для UI: сторона дружбы, которая не я. Дружба адресуется по id пользователя. */
 export interface FriendEntry {
@@ -52,6 +52,7 @@ export const useFriendsStore = defineStore('friends', () => {
   const loaded = ref(false);
   /** Растёт на каждый успешный обзор. Поиск друзей сравнивает с ним свежесть. */
   const overviewTick = ref(0);
+  const friendQueueTicks = ref<Record<number, number>>({});
   /** Кого снял сокет friendship.removed. Поиск не должен оставлять старый PENDING. */
   const removedUserIds = ref<number[]>([]);
 
@@ -179,12 +180,32 @@ export const useFriendsStore = defineStore('friends', () => {
     removedUserIds.value = removedUserIds.value.filter((id) => id !== userId);
   }
 
+  function applyFriendSnapshotUpdated(
+      userId: number,
+      snapshot: AnySnapshot | null,
+  ) {
+    const entry = friends.value.find(
+        (item) => item.user.id === userId,
+    );
+
+    if (!entry) return;
+
+    entry.user.current_snapshot = snapshot;
+    entry.live = liveLine(snapshot);
+    entry.watching = snapshot?.type === 'video';
+  }
+
+  function applyFriendQueueUpdated(userId: number) {
+    friendQueueTicks.value[userId] = (friendQueueTicks.value[userId] ?? 0) + 1;
+  }
+
   function clearAll() {
     friends.value = [];
     incoming.value = [];
     outgoing.value = [];
     removedUserIds.value = [];
     loaded.value = false;
+    friendQueueTicks.value = {};
   }
 
   // Автозагрузка как у избранного: вход + возврат онлайна; выход чистит списки.
@@ -214,5 +235,8 @@ export const useFriendsStore = defineStore('friends', () => {
     applyRequestSent,
     applyRequestAccepted,
     applyRemoved,
+    applyFriendSnapshotUpdated,
+    friendQueueTicks,
+    applyFriendQueueUpdated,
   };
 });
