@@ -7,6 +7,7 @@ import type {
   FriendQueueItemAddedPayload,
   FriendshipEventPayload,
   FriendshipRemovedPayload,
+  PlaybackStateUpdatedPayload,
   ShareSentPayload,
 } from '@/types/realtime';
 
@@ -56,4 +57,17 @@ export function handleShareSent(payload: ShareSentPayload) {
     shareId: payload.share_id,
     snapshot: payload.snapshot,
   });
+}
+
+/** Обновление текущего трека друга. */
+export function handleFriendPlaybackUpdated(
+    friendId: number,
+    payload: PlaybackStateUpdatedPayload,
+) {
+  if (!payload?.state) return;
+
+  useFriendsStore().applyFriendSnapshotUpdated(
+      friendId,
+      payload.state.current_snapshot,
+  );
 }
