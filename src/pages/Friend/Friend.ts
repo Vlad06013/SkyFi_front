@@ -115,6 +115,16 @@ export default defineComponent({
       { immediate: true },
     );
 
+    watch(
+        () => friendsStore.friendQueueTicks[userId.value] ?? 0,
+        () => {
+          if (queueOpen.value) {
+            void loadQueue();
+          } else {
+            queueLoaded.value = false;
+          }
+        },
+    );
     const friendEntry = computed(() =>
         friendsStore.friends.find(
             (entry) => entry.user.id === userId.value,

@@ -99,6 +99,13 @@ function syncFriendChannels() {
         (payload) => handleFriendPlaybackUpdated(friendId, payload),
     );
 
+    router.listen<PlaybackQueueUpdatedPayload>(
+        friendsChannel,
+        '.playback.queue.updated',
+        { echo: true, dedup: true },
+        () => friendsStore.applyFriendQueueUpdated(friendId),
+    );
+
     friendChannels.add(friendId);
   }
 }

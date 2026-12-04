@@ -52,6 +52,7 @@ export const useFriendsStore = defineStore('friends', () => {
   const loaded = ref(false);
   /** Растёт на каждый успешный обзор. Поиск друзей сравнивает с ним свежесть. */
   const overviewTick = ref(0);
+  const friendQueueTicks = ref<Record<number, number>>({});
   /** Кого снял сокет friendship.removed. Поиск не должен оставлять старый PENDING. */
   const removedUserIds = ref<number[]>([]);
 
@@ -194,12 +195,17 @@ export const useFriendsStore = defineStore('friends', () => {
     entry.watching = snapshot?.type === 'video';
   }
 
+  function applyFriendQueueUpdated(userId: number) {
+    friendQueueTicks.value[userId] = (friendQueueTicks.value[userId] ?? 0) + 1;
+  }
+
   function clearAll() {
     friends.value = [];
     incoming.value = [];
     outgoing.value = [];
     removedUserIds.value = [];
     loaded.value = false;
+    friendQueueTicks.value = {};
   }
 
   // Автозагрузка как у избранного: вход + возврат онлайна; выход чистит списки.
@@ -230,5 +236,7 @@ export const useFriendsStore = defineStore('friends', () => {
     applyRequestAccepted,
     applyRemoved,
     applyFriendSnapshotUpdated,
+    friendQueueTicks,
+    applyFriendQueueUpdated,
   };
 });
