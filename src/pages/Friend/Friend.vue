@@ -20,6 +20,9 @@
         </div>
         <div class="f-name">{{ profile?.name ?? '' }}</div>
         <div class="f-mail">{{ profile?.email }}</div>
+        <div class="f-online" :class="{ online: profile?.is_online === true }">
+          {{ profile?.is_online === true ? 'В сети' : 'Не в сети' }}
+        </div>
         <div style="margin-top:10px">
           <button class="btn btn-danger sm" type="button" @click="askRemoveFriend">Удалить из друзей</button>
         </div>

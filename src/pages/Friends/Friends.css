@@ -1,1 +1,11 @@
 .friends-page { position: relative; }
+
+.f-online {
+    margin-top: 3px;
+    font-size: 11px;
+    color: #888;
+}
+
+.f-online.online {
+    color: #22c55e;
+}

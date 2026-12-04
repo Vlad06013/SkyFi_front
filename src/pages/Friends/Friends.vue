@@ -51,6 +51,14 @@
         </div>
         <div class="track-meta">
           <div class="track-title">{{ entry.user.name }}</div>
+          <div
+              v-if="entry.user.is_online !== undefined"
+              class="f-online"
+              :class="{ online: entry.user.is_online }"
+          >
+            {{ entry.user.is_online ? 'В сети' : 'Не в сети' }}
+          </div>
+          <div v-else class="f-online">Не в сети</div>
           <div v-if="entry.live" class="live">{{ entry.live }}</div>
         </div>
         <div
