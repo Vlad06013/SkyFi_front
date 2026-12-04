@@ -11,7 +11,7 @@ import { liveLine } from '@/lib/friends';
 import { useAuthStore } from '@/stores/auth';
 import { useOnlineStore } from '@/stores/online';
 import { useToastStore } from '@/stores/toast';
-import type { FriendshipOverviewPayload, FriendshipPayload, FriendshipSide } from '@/types';
+import type { AnySnapshot, FriendshipOverviewPayload, FriendshipPayload, FriendshipSide } from '@/types';
 
 /** Друг для UI: сторона дружбы, которая не я. Дружба адресуется по id пользователя. */
 export interface FriendEntry {
@@ -179,6 +179,21 @@ export const useFriendsStore = defineStore('friends', () => {
     removedUserIds.value = removedUserIds.value.filter((id) => id !== userId);
   }
 
+  function applyFriendSnapshotUpdated(
+      userId: number,
+      snapshot: AnySnapshot | null,
+  ) {
+    const entry = friends.value.find(
+        (item) => item.user.id === userId,
+    );
+
+    if (!entry) return;
+
+    entry.user.current_snapshot = snapshot;
+    entry.live = liveLine(snapshot);
+    entry.watching = snapshot?.type === 'video';
+  }
+
   function clearAll() {
     friends.value = [];
     incoming.value = [];
@@ -214,5 +229,6 @@ export const useFriendsStore = defineStore('friends', () => {
     applyRequestSent,
     applyRequestAccepted,
     applyRemoved,
+    applyFriendSnapshotUpdated,
   };
 });
