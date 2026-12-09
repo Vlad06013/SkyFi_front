@@ -215,16 +215,19 @@
   background: none; border: 0; color: var(--color-text-secondary); cursor: pointer; padding: 6px;
   display: inline-flex; transition: color .12s ease, transform .12s ease;
 }
-/* :hover только для мыши: на тачах он залипает после тапа, и кнопки
-   next/prev оставались зелёными до следующего касания (баг 23). */
-@media (hover: hover) {
+/* Зелёный :hover/:active на таче залипает после тапа (баг 23). WebView
+   часто отвечает, что умеет hover, поэтому прошлого медиа-условия мало.
+   Цвет по состоянию указателя — только у мыши. На пальце вспышка
+   классом is-pressed, она гаснет сама и не ждёт следующего касания. */
+@media (hover: hover) and (pointer: fine) {
   .p-controls .plain:hover { color: var(--color-text-primary); }
   .p-controls > .plain:hover { color: var(--color-accent-strong); }
+  .p-controls > .plain:active { color: var(--color-accent); }
 }
 .p-controls .plain:active { transform: scale(0.9); }
 .p-controls .plain.is-on { color: var(--color-accent); }
 .p-controls > .plain { color: var(--color-text-primary); }
-.p-controls > .plain:active { color: var(--color-accent); }
+.p-controls > .plain.is-pressed { color: var(--color-accent); }
 .p-controls > .plain svg { width: 30px; height: 30px; display: block; }
 .ctrl { width: 24px; height: 24px; color: var(--color-text-secondary); }
 .ctrl.is-on { color: var(--color-accent); }
@@ -1201,8 +1204,12 @@
   transition: color .12s ease, transform .12s ease;
 }
 .wave-controls .plain svg { width: clamp(20px, 4dvh, 34px); height: clamp(20px, 4dvh, 34px); display: block; }
-.wave-controls .plain:hover { color: var(--color-accent-strong); }
-.wave-controls .plain:active { color: var(--color-accent); transform: scale(0.9); }
+@media (hover: hover) and (pointer: fine) {
+  .wave-controls .plain:hover { color: var(--color-accent-strong); }
+  .wave-controls .plain:active { color: var(--color-accent); }
+}
+.wave-controls .plain:active { transform: scale(0.9); }
+.wave-controls .plain.is-pressed { color: var(--color-accent); }
 .wave-controls .fab { width: 72px; height: 72px; }
 .wave-controls .fab svg { width: clamp(16px, 3.4dvh, 28px); height: clamp(16px, 3.4dvh, 28px); }
 .wave-note {

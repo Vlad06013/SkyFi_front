@@ -102,7 +102,7 @@ html[data-layout='tv'] .tab-label {
   display: none;
 }
 
-html[data-layout='tv'] .tab.on {
+html[data-layout='tv'] .tabbar .tab.on {
   background: rgba(255, 255, 255, 0.14);
   color: #fff;
   font-weight: 600;

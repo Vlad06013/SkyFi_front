@@ -95,9 +95,13 @@ export function artistsLine(artists: { name: string }[] | null | undefined): str
 
 /** Уже поставленные в загрузку обложки: лента и повторный резолв не качают их второй раз. */
 const warmedCovers = new Set<string>();
+/** Крупный размер, который реально доехал: офлайн-развёртка может его показать. */
+const readyCovers = new Set<string>();
+const coverReadyVersion = ref(0);
 
-/** Обложки резолва (текущий ролик и any_videos) качаем сразу, тем же URL,
- *  что потом ставит лента в <img>. Иначе кадры стартуют только когда ленту открыли. */
+/** Обложки резолва (текущий ролик и any_videos) и крупная обложка плеера
+ *  качаем сразу, тем же URL, что потом ставит экран в <img>. Иначе кадр
+ *  или развёртка стартуют только когда их открыли — в офлайне это уже поздно. */
 export function warmCoverImages(urls: Array<string | null | undefined>): void {
   if (typeof Image === 'undefined') return;
   for (const raw of urls) {
@@ -106,6 +110,29 @@ export function warmCoverImages(urls: Array<string | null | undefined>): void {
     warmedCovers.add(url);
     const img = new Image();
     img.decoding = 'async';
+    img.onload = () => {
+      readyCovers.add(url);
+      coverReadyVersion.value += 1;
+    };
+    img.onerror = () => {
+      warmedCovers.delete(url);
+    };
     img.src = url;
   }
+}
+
+/**
+ * Обложка крупного плеера. Скачанный файл — как есть, размер сети не нужен.
+ * Онлайн — запрошенный размер (развёртка 1000, диск 600). Офлайн — тот же
+ * адрес, что уже рисует мини-плеер, если крупный ещё не доехал: развёртка
+ * не в дереве, пока её не откроешь, и новый размер иначе запрашивается
+ * впервые уже без сети.
+ */
+export function coverForContext(snapshot: AnySnapshot, size: number, offline: boolean): string {
+  void coverReadyVersion.value;
+  const plain = snapshotCover(snapshot);
+  const large = snapshotCover(snapshot, size);
+  if (!plain || plain === large) return large || plain;
+  if (!offline || readyCovers.has(large)) return large;
+  return plain;
 }

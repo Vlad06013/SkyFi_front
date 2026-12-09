@@ -81,6 +81,11 @@
   padding: 0;
 }
 
+/* Позже kit.css: inherit иначе гасит .tab.on, и открытая вкладка не зелёная. */
+.tabbar .tab.on {
+  color: var(--color-accent);
+}
+
 .chip { cursor: pointer; }
 
 .sec-label {

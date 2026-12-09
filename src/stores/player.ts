@@ -8,7 +8,7 @@ import * as waveApi from '@/api/wave';
 import type { VideoHls, VideoStream } from '@/api/videos';
 import type { ClipAudioTrack } from '@/lib/hls-engine';
 import { fetchFavorites } from '@/api/favorites';
-import { warmCoverImages } from '@/lib/cover';
+import { trackCover, warmCoverImages } from '@/lib/cover';
 import { fetchContextPage, resolveContext } from '@/lib/context-resolver';
 import {
   orderedContext,
@@ -1732,6 +1732,16 @@ export const usePlayerStore = defineStore('player', () => {
       : resolvePrevious(engineContext(), SKIP_RESTART_AFTER);
     return action.action === 'play' ? action.snapshot : null;
   });
+  // Крупная обложка развёртки не в DOM, пока её не откроешь. Качаем её
+  // вместе с треком, пока сеть есть: иначе офлайн встречает пустой кадр.
+  watch(
+    () => [current.value, useOnlineStore().isOnline] as const,
+    ([snap, online]) => {
+      if (online !== true || snap?.type !== 'track') return;
+      warmCoverImages([trackCover(snap, 1000), trackCover(snap, 600)]);
+    },
+    { immediate: true },
+  );
   const album = computed(() => {
     const snap = current.value;
     if (snap?.type === 'track') return snap.album?.title ?? '';

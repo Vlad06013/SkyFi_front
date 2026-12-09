@@ -334,11 +334,13 @@ export default defineComponent({
     });
     const dlAllArc = computed(() => Math.round((dlAllPct.value / 100) * 94));
 
-    /** Левая подпись плашки: во время прогона — что качается прямо сейчас. */
+    /** Левая подпись плашки: во время прогона — сколько уже скачано из всего списка. */
     const dlAllStatusText = computed(() => {
       const job = downloads.bulk;
       if (dlAllActive.value && job && bulkKind.value && job.kind === bulkKind.value) {
-        const counter = job.total > 0 ? `${Math.min(job.done + 1, job.total)}/${job.total}` : '';
+        const total = dlAllList.value.length;
+        const done = Math.min(dlAllDoneCount.value, total);
+        const counter = total > 0 ? `${done}/${total}` : '';
         const text = [counter, job.current].filter(Boolean).join(' · ');
         if (text) return text;
       }

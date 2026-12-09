@@ -188,7 +188,7 @@
         </div>
       </div>
       <div class="wave-controls">
-        <button class="plain" type="button" aria-label="назад" @click="skipPrevious">
+        <button class="plain" type="button" aria-label="назад" @pointerdown="flashPress" @click="skipPrevious">
           <svg viewBox="0 0 24 24" fill="currentColor"><path d="M18 6.5 10 12l8 5.5zM6 6.5h2.5v11H6z" /></svg>
         </button>
         <button class="fab" type="button" :aria-label="playing ? 'пауза' : 'играть'" @click="togglePlay">
@@ -199,7 +199,7 @@
             <path d="M8 5.5v13l11-6.5z" />
           </svg>
         </button>
-        <button class="plain" type="button" aria-label="вперёд" @click="skipNext">
+        <button class="plain" type="button" aria-label="вперёд" @pointerdown="flashPress" @click="skipNext">
           <svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 6.5l8 5.5-8 5.5zM15.5 6.5H18v11h-2.5z" /></svg>
         </button>
       </div>

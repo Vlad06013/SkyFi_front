@@ -17,7 +17,8 @@ import { useRevealTimer } from '@/composables/useRevealTimer';
 import { useCoverFallback } from '@/composables/useCoverFallback';
 import { useResolvedClip } from '@/composables/useResolvedClip';
 import { clipBuffering, clipBufferPercent, clipFrameReady, clipSurface, resyncClipAttachment, setHomeClipHost } from '@/composables/useVideoPlayback';
-import { artistsLine, coverVar, sourceTitle, trackCover } from '@/lib/cover';
+import { artistsLine, coverForContext, coverVar, sourceTitle, trackCover } from '@/lib/cover';
+import { flashPress } from '@/lib/press-flash';
 import { resolveUrl } from '@/lib/endpoints';
 import SourceBadge from '@/components/SourceBadge/SourceBadge.vue';
 import type { TrackSnapshot } from '@/types';
@@ -148,7 +149,7 @@ export default defineComponent({
     const discCover = computed(() => {
       const snap = current.value;
       if (!snap || snap.type !== 'track') return coverSrc.value;
-      return trackCover(snap, 600);
+      return coverForContext(snap, 600, useOnlineStore().isOnline === false);
     });
     function onHomeClipHost(el: unknown) {
       setHomeClipHost(el instanceof HTMLElement ? el : null);
@@ -328,6 +329,7 @@ export default defineComponent({
       openExpanded,
       skipNext,
       skipPrevious,
+      flashPress,
       hasUnread,
       toggleBell,
       coverVar,
