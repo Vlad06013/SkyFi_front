@@ -240,6 +240,15 @@ export const usePlayerStore = defineStore('player', () => {
       const offlineLocal = offlineSession && mine != null && canCommand.value;
       if (stillActive || playingHere || offlineLocal) applyServerStateMerged(payload);
       else applyServerState(payload, { force: true });
+      // Офлайн-фолбэк (волна оборвалась → играет скачанное избранное)
+      // доигрывает текущий трек, но контекст у него — скачанное
+      // подмножество. Сеть вернулась: пересобираем контекст по полному
+      // избранному, иначе дальше играло бы только скачанное и нескачанное
+      // не вернулось бы в плеер. Текущий трек не трогаем (баг 36).
+      if (resumeWaveAfterCurrent && !offlinePlayback() && state.value.play_source === 'favorites') {
+        const full = useFavoritesStore().tracks;
+        if (full.length) contextItems.value = full;
+      }
     } catch {
       /* resync — лучшее, что могли */
     }

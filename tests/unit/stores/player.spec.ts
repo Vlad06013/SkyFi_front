@@ -4,6 +4,7 @@ import { nextTick } from 'vue';
 import { flushPromises } from '@vue/test-utils';
 import { ApiError } from '@/api/http';
 import * as devicesApi from '@/api/devices';
+import * as favoritesApi from '@/api/favorites';
 import * as identity from '@/lib/device';
 import * as playerApi from '@/api/player';
 import * as queueApi from '@/api/queue';
@@ -29,6 +30,17 @@ vi.mock('@/api/queue', () => ({
 vi.mock('@/api/search', () => ({
   fetchSearch: vi.fn(),
   fetchSearchV2: vi.fn(),
+}));
+
+// Сети в тестах нет: дефолт — отказ (как реальный запрос в jsdom),
+// конкретные ответы задают тесты.
+vi.mock('@/api/favorites', () => ({
+  fetchFavorites: vi.fn(async () => {
+    throw new Error('network disabled in tests');
+  }),
+  addFavorite: vi.fn(),
+  removeFavorite: vi.fn(),
+  moveFavorite: vi.fn(),
 }));
 
 vi.mock('@/api/player', () => ({
@@ -2005,6 +2017,65 @@ describe('stores/player: восстановление соединения по�
     expect(player.state.current_snapshot?.source_id).toBe('t2');
     expect(player.state.is_playing).toBe(false);
     expect(player.state.position_seconds).toBeLessThan(5);
+  });
+
+  it('reconnect после офлайн-фолбэка волны пересобирает контекст по полному избранному', async () => {
+    const player = usePlayerStore();
+    // Сервер помнит волну: не-скачанный трек играет на этом устройстве.
+    fetchPlayerStateMock.mockResolvedValue({
+      state: {
+        ...player.state,
+        current_snapshot: track,
+        is_playing: true,
+        play_source: 'wave',
+        repeat_mode: 'all',
+        active_device_id: 'uuid-1',
+        version: 10,
+        devices: [me],
+      },
+      queue: [],
+    } as never);
+    player.bindServerPlayback();
+    await flushPromises();
+    expect(player.state.play_source).toBe('wave');
+
+    // Полное избранное: track (не скачан) + trackB (скачан).
+    vi.mocked(favoritesApi.fetchFavorites).mockResolvedValue({
+      tracks: [track, trackB],
+      videos: [],
+      albums: [],
+      artists: [],
+      playlists: [],
+    } as never);
+    const favorites = useFavoritesStore();
+    await favorites.fetchAll();
+    expect(favorites.tracks).toHaveLength(2);
+
+    // Офлайн: буфер волны кончился — включается скачанное избранное.
+    vi.spyOn(useDownloadsStore(), 'isDownloaded').mockImplementation(
+      (snap: { source_id?: string }) => snap?.source_id === 't2',
+    );
+    useOnlineStore().isOnline = false;
+    await player.continueOfflineDownloads({ force: true });
+    expect(player.state.current_snapshot?.source_id).toBe('t2');
+    expect(player.state.play_source).toBe('favorites');
+
+    // Сеть вернулась: текущий (скачанный) трек доигрывает (баг 36)...
+    playSnapshotMock.mockResolvedValue({ state: { ...player.state, position_seconds: 0 }, queue: [] } as never);
+    useOnlineStore().isOnline = true;
+    await flushPromises();
+    expect(player.state.current_snapshot?.source_id).toBe('t2');
+
+    // ...но контекст — уже полное избранное: ручной next идёт на НЕскачанный трек.
+    player.skipNext();
+    await flushPromises();
+    expect(playSnapshotMock).toHaveBeenCalledWith(
+      expect.objectContaining({ source_id: 't1' }),
+      'favorites',
+      expect.anything(),
+      expect.anything(),
+      expect.anything(),
+    );
   });
 
   it('reconnect без офлайн-сессии (пульт): стейт подменяется серверным', async () => {
