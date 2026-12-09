@@ -135,4 +135,130 @@ describe('composables/useAudioPlayback', () => {
     const el = getAudioElement()!;
     expect(el.hasAttribute('src')).toBe(false);
   });
+
+  it('упор в край буфера офлайн-волны уходит в скачанное, пауза элемента play не снимает', async () => {
+    const player = usePlayerStore();
+    useAudioPlayback();
+    player.state = {
+      ...player.state,
+      current_snapshot: trackA,
+      is_playing: true,
+      active_device_id: 'uuid-1',
+      play_source: 'wave',
+    };
+    await flushPromises();
+
+    const el = getAudioElement()!;
+    // Уход в офлайн с запасом буфера трек не срывает — мрёт именно край.
+    stubBuffered(el, { duration: 180, currentTime: 10, bufferedEnd: 40 });
+    useOnlineStore().isOnline = false;
+    await flushPromises();
+    stubBuffered(el, { duration: 180, currentTime: 30, bufferedEnd: 30 });
+    const fallback = vi.spyOn(player, 'continueOfflineDownloads').mockImplementation(() => undefined);
+    const hardware = vi.spyOn(player, 'hardwareTransport').mockResolvedValue(undefined);
+
+    el.dispatchEvent(new Event('waiting'));
+    expect(fallback).toHaveBeenCalledTimes(1);
+    expect(player.playbackStalled).toBe(true);
+
+    el.dispatchEvent(new Event('pause'));
+    expect(hardware).not.toHaveBeenCalled();
+    expect(player.state.is_playing).toBe(true);
+    expect(fallback).toHaveBeenCalledTimes(2);
+  });
+
+  it('дырка буфера у конца файла — не конец трека: waiting включает скачанное', async () => {
+    const player = usePlayerStore();
+    useAudioPlayback();
+    player.state = {
+      ...player.state,
+      current_snapshot: trackA,
+      is_playing: true,
+      active_device_id: 'uuid-1',
+      play_source: 'wave',
+    };
+    await flushPromises();
+
+    const el = getAudioElement()!;
+    stubBuffered(el, { duration: 180, currentTime: 10, bufferedEnd: 40 });
+    useOnlineStore().isOnline = false;
+    await flushPromises();
+    // До длительности 1 с, но последней секунды в буфере нет — ended не придёт.
+    stubBuffered(el, { duration: 180, currentTime: 179, bufferedEnd: 179 });
+    const fallback = vi.spyOn(player, 'continueOfflineDownloads').mockImplementation(() => undefined);
+
+    el.dispatchEvent(new Event('waiting'));
+    expect(fallback).toHaveBeenCalledTimes(1);
+  });
+
+  it('файл добуферизован до конца: waiting у края не срывает ended', async () => {
+    const player = usePlayerStore();
+    useAudioPlayback();
+    player.state = {
+      ...player.state,
+      current_snapshot: trackA,
+      is_playing: true,
+      active_device_id: 'uuid-1',
+      play_source: 'wave',
+    };
+    await flushPromises();
+
+    const el = getAudioElement()!;
+    stubBuffered(el, { duration: 180, currentTime: 10, bufferedEnd: 40 });
+    useOnlineStore().isOnline = false;
+    await flushPromises();
+    stubBuffered(el, { duration: 180, currentTime: 179, bufferedEnd: 179.9 });
+    const fallback = vi.spyOn(player, 'continueOfflineDownloads').mockImplementation(() => undefined);
+
+    el.dispatchEvent(new Event('waiting'));
+    expect(fallback).not.toHaveBeenCalled();
+  });
+
+  it('seek на край буфера офлайн-волны уходит в скачанное', async () => {
+    const player = usePlayerStore();
+    useAudioPlayback();
+    player.state = {
+      ...player.state,
+      current_snapshot: trackA,
+      is_playing: true,
+      active_device_id: 'uuid-1',
+      play_source: 'wave',
+      position_seconds: 10,
+    };
+    await flushPromises();
+
+    const el = getAudioElement()!;
+    stubBuffered(el, { duration: 180, currentTime: 10, bufferedEnd: 30 });
+    useOnlineStore().isOnline = false;
+    await flushPromises();
+    const fallback = vi.spyOn(player, 'continueOfflineDownloads').mockImplementation(() => undefined);
+
+    player.state = { ...player.state, position_seconds: 30 };
+    player.mediaSeek += 1;
+    await flushPromises();
+
+    expect(fallback).toHaveBeenCalledTimes(1);
+  });
 });
+
+function stubBuffered(
+  el: HTMLAudioElement,
+  state: { duration: number; currentTime: number; bufferedEnd: number },
+) {
+  Object.defineProperty(el, 'duration', { configurable: true, get: () => state.duration });
+  Object.defineProperty(el, 'currentTime', {
+    configurable: true,
+    get: () => state.currentTime,
+    set: (value: number) => {
+      state.currentTime = value;
+    },
+  });
+  Object.defineProperty(el, 'buffered', {
+    configurable: true,
+    get: () => ({
+      length: 1,
+      start: () => 0,
+      end: () => state.bufferedEnd,
+    }),
+  });
+}

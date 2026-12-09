@@ -776,25 +776,44 @@ export const usePlayerStore = defineStore('player', () => {
   let offlineFallback: Promise<void> | null = null;
 
   function continueOfflineDownloads(opts: { force?: boolean; manual?: boolean } = {}) {
-    if (!offlinePlayback() || resumeWaveAfterCurrent) return;
+    if (!offlinePlayback()) return;
+    if (offlineFallback) return;
+    const current = state.value.current_snapshot;
+    if (current && offlinePlayable(current) && state.value.play_source === 'favorites') return;
+    // Флаг ставим только после удачной смены трека. Если прошлый переход
+    // его зажёг и трек не сменил, next/prev/play молча выходят навсегда.
+    if (resumeWaveAfterCurrent) resumeWaveAfterCurrent = false;
     // Срыв буфера посреди паузы сам ничего не включает. Конец трека и
     // ручной play/next — включают: ended уже успел снять is_playing
     // паузой элемента.
     if (!opts.force && !state.value.is_playing) return;
-    if (offlineFallback) return;
-    const current = state.value.current_snapshot;
-    if (current && offlinePlayable(current) && state.value.play_source === 'favorites') return;
     const manual = opts.manual === true;
     offlineFallback = (async () => {
       const downloaded = useFavoritesStore().tracks.filter(
         (track) => track.type === 'track' && offlinePlayable(track),
       );
-      if (!downloaded.length || !offlinePlayback() || resumeWaveAfterCurrent) {
+      if (!downloaded.length || !offlinePlayback()) {
         if (manual) toast.show('Трек не скачан', 'в офлайне играет только скачанное', true);
+        else if (
+          state.value.is_playing &&
+          state.value.current_snapshot &&
+          !offlinePlayable(state.value.current_snapshot)
+        ) {
+          // Буфер кончился, скачанного нет: ползунок замер, а значок
+          // остаётся «играет», пока is_playing не снять.
+          state.value = { ...state.value, is_playing: false };
+        }
         return;
       }
-      resumeWaveAfterCurrent = true;
       await playSnapshot(downloaded[0], 'favorites', { contextItems: downloaded, rollSeed: false });
+      const landed = state.value.current_snapshot;
+      if (
+        landed &&
+        snapshotKey(landed) === snapshotKey(downloaded[0]) &&
+        state.value.play_source === 'favorites'
+      ) {
+        resumeWaveAfterCurrent = true;
+      }
     })().finally(() => {
       offlineFallback = null;
     });
@@ -1056,8 +1075,9 @@ export const usePlayerStore = defineStore('player', () => {
       const current = state.value.current_snapshot;
       const playable = current != null && offlinePlayable(current);
       // Буфер ещё звучит — тап это пауза. Иначе нескачанный поток
-      // включать нечем: стартуем скачанное избранное.
-      if (!playable && !(state.value.is_playing && audioPlaying.value)) {
+      // включать нечем: стартуем скачанное избранное. Залипший
+      // «играет» на оборванном буфере — тот же случай, не пауза.
+      if (!playable && !(state.value.is_playing && audioPlaying.value && !playbackStalled.value)) {
         void continueOfflineDownloads({ force: true, manual: true });
         return;
       }
@@ -2298,6 +2318,7 @@ export const usePlayerStore = defineStore('player', () => {
     mediaSeek,
     positionSeconds,
     audioPlaying,
+    playbackStalled,
     engineKick,
     engineLoading,
     streamWarming,

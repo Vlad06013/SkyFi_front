@@ -2552,4 +2552,53 @@ describe('stores/player: офлайн после конца буфера', () =>
     expect(player.state.is_playing).toBe(true);
     expect(player.state.play_source).toBe('favorites');
   });
+
+  it('обрыв буфера на паузе сам скачанное не включает', () => {
+    const player = usePlayerStore();
+    player.state = { ...player.state, current_snapshot: track, is_playing: false, play_source: 'wave' };
+
+    player.continueOfflineDownloads();
+
+    expect(player.state.current_snapshot?.source_id).toBe('t1');
+    expect(player.state.is_playing).toBe(false);
+  });
+
+  it('обрыв буфера без скачанного ставит паузу', async () => {
+    const downloaded = useDownloadsStore().isDownloaded as ReturnType<typeof vi.fn>;
+    downloaded.mockReturnValue(false);
+    const player = usePlayerStore();
+    player.state = { ...player.state, current_snapshot: track, is_playing: true, play_source: 'wave' };
+
+    player.continueOfflineDownloads();
+    await flushPromises();
+
+    expect(player.state.current_snapshot?.source_id).toBe('t1');
+    expect(player.state.play_source).toBe('wave');
+    expect(player.state.is_playing).toBe(false);
+  });
+
+  it('пока буфер волны звучит, play ставит паузу и не уходит в скачанное', async () => {
+    const player = usePlayerStore();
+    player.state = { ...player.state, current_snapshot: track, is_playing: true, play_source: 'wave' };
+    player.setAudioPlaying(true);
+
+    await player.togglePlay();
+
+    expect(player.state.current_snapshot?.source_id).toBe('t1');
+    expect(player.state.play_source).toBe('wave');
+    expect(player.state.is_playing).toBe(false);
+  });
+
+  it('залипший «играет» на оборванном буфере включает скачанное', async () => {
+    const player = usePlayerStore();
+    player.state = { ...player.state, current_snapshot: track, is_playing: true, play_source: 'wave' };
+    player.setAudioPlaying(true);
+    player.setPlaybackStalled(true, 40);
+
+    await player.togglePlay();
+
+    expect(player.state.current_snapshot?.source_id).toBe('dl-1');
+    expect(player.state.play_source).toBe('favorites');
+    expect(player.state.is_playing).toBe(true);
+  });
 });

@@ -82,17 +82,53 @@ function mediaVolume(): number {
   return Math.min(1, Math.max(0, usePlayerStore().volume / 100));
 }
 
-/** Поток встал без сети: буфер кончился — стор переходит на скачанное избранное. */
-function noteOfflineBufferEnd(el: HTMLAudioElement) {
+/**
+ * Конец файла реально лежит в буфере: `ended` придёт сам.
+ * Дырка у края длительности (буфер кончился за секунду до файла)
+ * `ended` не пришлёт — это обрыв, не конец трека.
+ */
+function playbackReachesFileEnd(el: HTMLAudioElement, position: number): boolean {
+  if (!Number.isFinite(el.duration) || el.duration <= 0 || position <= 0.5) return false;
+  if (el.duration - position >= 1.5 || !el.buffered.length) return false;
+  return el.buffered.end(el.buffered.length - 1) >= el.duration - 0.25;
+}
+
+/**
+ * Поток встал без сети: впереди плейхеда (или точки seek) буфера нет.
+ * `waiting`/`stalled` на WebView при упоре в край буфера часто не приходят,
+ * поэтому ту же проверку зовут seek и таймер после остановки timeupdate.
+ */
+function bufferDeadOffline(el: HTMLAudioElement, position = el.currentTime): boolean {
   const player = usePlayerStore();
-  if (useOnlineStore().isOnline !== false) return;
-  if (!player.isActiveDevice || !player.state.is_playing) return;
+  if (useOnlineStore().isOnline !== false) return false;
+  if (!player.isActiveDevice || !player.state.is_playing) return false;
   const snap = player.effectiveCurrent;
-  if (!snap || snap.type !== 'track') return;
-  if (isLocalPlaybackUrl(el.currentSrc) || isLocalPlaybackUrl(el.src)) return;
-  if (Number.isFinite(el.duration) && el.currentTime > 0.5 && el.duration - el.currentTime < 1.5) return;
-  if (bufferAheadSeconds(el.buffered, el.currentTime) > 0.75) return;
+  if (!snap || snap.type !== 'track') return false;
+  if (isLocalPlaybackUrl(el.currentSrc) || isLocalPlaybackUrl(el.src)) return false;
+  if (el.ended || playbackReachesFileEnd(el, position)) return false;
+  return bufferAheadSeconds(el.buffered, position) <= 0.75;
+}
+
+function noteOfflineBufferEnd(el: HTMLAudioElement, position = el.currentTime) {
+  if (!bufferDeadOffline(el, position)) return;
+  const player = usePlayerStore();
+  if (!player.playbackStalled) player.setPlaybackStalled(true, position);
   player.continueOfflineDownloads();
+}
+
+/** timeupdate замолчал — проверяем, не упёрлись ли в край буфера. */
+const STALL_MS = 800;
+let stallTimer: ReturnType<typeof setTimeout> | null = null;
+
+function armStallWatch(el: HTMLAudioElement) {
+  if (import.meta.env.VITEST) return;
+  if (stallTimer != null) clearTimeout(stallTimer);
+  stallTimer = setTimeout(() => {
+    stallTimer = null;
+    if (el !== audio) return;
+    noteOfflineBufferEnd(el);
+    if (el === audio && usePlayerStore().state.is_playing) armStallWatch(el);
+  }, STALL_MS);
 }
 
 function bindAudioEvents(el: HTMLAudioElement) {
@@ -132,6 +168,12 @@ function bindAudioEvents(el: HTMLAudioElement) {
     if (!live()) return;
     const store = usePlayerStore();
     if (store.effectiveCurrent?.type !== 'track' || !store.isActiveDevice) return;
+    // Упор в край буфера иногда шлёт play, не начиная звук. Это не
+    // «пользователь нажал play» и не должно возвращать is_playing.
+    if (bufferDeadOffline(el, store.positionSeconds) || bufferDeadOffline(el)) {
+      noteOfflineBufferEnd(el, store.positionSeconds);
+      return;
+    }
     noteExternalTransport(true);
   });
   el.addEventListener('playing', () => {
@@ -140,6 +182,8 @@ function bindAudioEvents(el: HTMLAudioElement) {
     if (store.effectiveCurrent?.type !== 'track') return;
     store.setAudioPlaying(true);
     store.setStreamWarming(false);
+    store.setPlaybackStalled(false);
+    armStallWatch(el);
   });
   el.addEventListener('pause', () => {
     if (!live()) return;
@@ -147,17 +191,25 @@ function bindAudioEvents(el: HTMLAudioElement) {
     if (store.effectiveCurrent?.type === 'track') store.setAudioPlaying(false);
     // Конец файла тоже шлёт pause. Это не пауза пользователя: иначе
     // она снимает is_playing раньше ended, и автопереход на скачанное
-    // не стартует.
+    // не стартует. Обрыв буфера — тот же случай: пауза элемента не
+    // должна снимать is_playing и блокировать переход. Seek на край
+    // буфера обновляет позицию стора раньше, чем currentTime элемента.
     if (el.ended) return;
+    if (bufferDeadOffline(el, store.positionSeconds) || bufferDeadOffline(el)) {
+      noteOfflineBufferEnd(el, store.positionSeconds);
+      return;
+    }
     if (store.effectiveCurrent?.type === 'track' && store.isActiveDevice) noteExternalTransport(false);
   });
   el.addEventListener('waiting', () => {
     if (!live()) return;
     noteOfflineBufferEnd(el);
+    armStallWatch(el);
   });
   el.addEventListener('stalled', () => {
     if (!live()) return;
     noteOfflineBufferEnd(el);
+    armStallWatch(el);
   });
   el.addEventListener('error', () => {
     if (!live()) return;
@@ -178,6 +230,7 @@ function bindAudioEvents(el: HTMLAudioElement) {
     // во время подгрузки нового не должны пересаживать якорь.
     if (snapshotKey(store.effectiveCurrent) !== appliedKey) return;
     store.anchorFromAudio(el.currentTime);
+    armStallWatch(el);
   });
 }
 
@@ -545,6 +598,10 @@ export function useAudioPlayback() {
       );
       const ended = el.ended;
       const forced = previous != null && generation !== previous[1];
+      // Seek на край буфера: currentTime элемента ещё старый, а пауза
+      // от неудачного seek уже выглядит как пауза пользователя.
+      // Переход решаем по целевой позиции, до присваивания.
+      if (forced) noteOfflineBufferEnd(el, position);
       if (
         Number.isFinite(el.duration) &&
         (forced || Math.abs(el.currentTime - position) > 2.5) &&
@@ -607,7 +664,10 @@ export function useAudioPlayback() {
     (online, prev) => {
       if (online === false && prev !== false) {
         const el = audio;
-        if (el) noteOfflineBufferEnd(el);
+        if (el) {
+          noteOfflineBufferEnd(el);
+          armStallWatch(el);
+        }
         return;
       }
       if (online !== true || prev !== false) return;
