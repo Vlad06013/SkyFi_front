@@ -79,11 +79,11 @@ Sanctum Bearer-токен: `Authorization: Bearer <token>`.
 Каждый мутирующий роут плеера/очереди/устройств принимает:
 
 - `origin_device_id` — постоянный UUID устройства-инициатора
-  (`device_uuid`: клиент генерирует при первой регистрации
-  устройства, `POST /player/devices`; совпадает с
-  `devices[].device_uuid`). Устройство-инициатор глушит эхо
-  своих же команд по этому полю. Эхо-поля всегда телом команды,
-  включая DELETE.
+  (`device_uuid`: клиент генерирует один раз и шлёт в теле
+  `device` при register/login (или в `POST /qr-login` для ТВ);
+  совпадает с `devices[].device_uuid`). Устройство-инициатор
+  глушит эхо своих же команд по этому полю. Эхо-поля всегда
+  телом команды, включая DELETE.
 - `command_id` — uuid команды, генерирует клиент на каждую
   команду; дедупликация повторных доставок.
 
@@ -160,15 +160,22 @@ playlist|artist`. `cover_url`/`stream_url` на ресурсы бэка —
 
 | Метод/путь | Тело → Ответ |
 |---|---|
-| `POST /register` (6/мин) | `{name, email, password, password_confirmation}` → `user, token` |
-| `POST /login` (6/мин) | `{email, password}` → `user, token` |
-| `POST /forgot-password` (6/мин) | `{email}` → сообщение; письмо с кодом |
-| `POST /reset-password` (12/мин) | `{email, code, password, password_confirmation}` |
+| `POST /register` (10/мин) | `{name, email, password, password_confirmation, device}` → `user, token` |
+| `POST /login` (10/мин) | `{email, password, device}` → `user, token` |
+| `POST /forgot-password` (10/мин) | `{email}` → сообщение; письмо с кодом |
+| `POST /reset-password` (20/мин) | `{email, code, password, password_confirmation}` — после сброса отзываются все токены и устройства |
 | `GET /user` | → `user` (профиль текущего) |
-| `POST /logout` | → сообщение; токен отзывается |
+| `POST /logout` | → сообщение; отзываются токен и его устройство |
 | `PATCH /profile` | `{name?}` |
 | `PUT /profile/avatar` | multipart `avatar` (image) |
 | `DELETE /profile/avatar` | → дефолтный аватар |
+
+`device` в register/login — обязательный профиль устройства-
+сессии: `{device_uuid, name, type: phone|computer|car|tv}`.
+Токен выдаётся сразу привязанным к устройству (один токен =
+одно устройство); повторный вход с тем же `device_uuid`
+перепривязывает устройство к новому токену, прежний его токен
+отзывается.
 
 Форма `user` в register/login/`GET /user`: `{id, name, email,
 avatar_url}`. QR-поллинг при confirmed отдаёт полную модель
@@ -176,24 +183,38 @@ avatar_url}`. QR-поллинг при confirmed отдаёт полную мо�
 `updated_at`) — фронту нужны те же `id/name/email/avatar_url`.
 
 **QR-вход** (для ТВ/магнитолы):
-- `POST /qr-login` → `data: {code, expires_at, qr_svg}` — код,
-  абсолютный срок (ISO 8601 UTC, ~15 мин) и готовый QR в SVG.
-  Фронт рендерит `qr_svg` как есть, сам QR не генерирует.
+- `POST /qr-login` (тело `{device: {device_uuid, name, type}}` —
+  профиль устройства B) → `data: {code, expires_at, qr_svg}` —
+  код, абсолютный срок (ISO 8601 UTC, ~15 мин) и готовый QR в
+  SVG. Фронт рендерит `qr_svg` как есть, сам QR не генерирует.
+  Профиль устройства хранится в коде — телефон покажет его
+  перед подтверждением.
 - ТВ поллит `GET /qr-login/{code}` → `data: {status, token, user}`:
   `pending` — `token`/`user` null; `confirmed` — полные `token` +
-  `user`, ими и логинимся; нет кода — 404 «QR-код не найден.».
-- Телефон (auth): `POST /qr-login/confirm` `{code}` → 200
-  `{status: "confirmed"}`; без токена — 401 «Не авторизован.».
+  `user` (выдаются ровно один раз: вместе с выдачей создаётся
+  устройство-сессия из профиля кода и привязывается к токену,
+  после чего код удаляется — повторный поллинг того же кода —
+  404 «QR-код не найден.»); код протух — `expired` (строка кода
+  при этом удаляется); нет кода — 404.
+- Телефон (auth): `GET /qr-login/{code}/preview` →
+  `data: {device: {device_uuid, name, type}}` — профиль
+  устройства B из кода для экрана «Войти на устройстве …?»
+  (404 на несуществующий код). `POST /qr-login/confirm` `{code}`
+  → 200 `{status: "confirmed"}`; без токена — 401 «Не авторизован.».
+
+Коды недолговечны: удаляются сразу после выдачи токена или при
+обнаружении просрочки (поллинг/confirm), неподтверждённые
+протухшие добивает планировщик раз в минуту.
 
 **Яндекс Музыка (аккаунт)**:
-- `POST /yandex-music/auth/device/start` (12/мин) →
+- `POST /yandex-music/auth/device/start` (30/мин) →
   `data: {session_id, status: "pending", verification_url,
   user_code}` — старт device flow (пользователь вводит код на
   странице Яндекса). Идемпотентен: при активной сессии
   возвращает её (тот же код/ссылку). Сервис Яндекса может
   отдать `verification_url`/`user_code` = null — тогда код и
   ссылку подхватывает поллинг статуса.
-- `GET /yandex-music/auth/device/status` (30/мин) — одновременно
+- `GET /yandex-music/auth/device/status` (120/мин) — одновременно
   поллинг сессии и проверка «подключён ли аккаунт»:
   `data: {status, connected, verification_url?, user_code?,
   message?}`. `status`: `not_started` (сессии нет; `connected` —
@@ -208,11 +229,20 @@ avatar_url}`. QR-поллинг при confirmed отдаёт полную мо�
 
 ## 4. Устройства (`/player/devices`)
 
-Приложение при старте регистрирует устройство со своим
-`device_uuid` (постоянный UUID клиента) и дальше адресуется
-только по нему: `{device}` в путях, `origin_device_id` в телах
-команд и `active_device_id` в состоянии плеера — это всегда
-`device_uuid`, int-id устройств на провод не уходит.
+Устройство = сессия: одно устройство привязано ровно к одному
+Sanctum-токену и живёт, пока жив токен. Сессия начинается телом
+`device: {device_uuid, name, type}` в register/login (для ТВ —
+в `POST /qr-login`), роута создания устройства нет. Повторный
+вход с тем же `device_uuid` перепривязывает устройство к новому
+токену и отзывает прежний его токен (из старой сессии вышли).
+Выход (`POST /logout`) и удаление устройства с пульта сносят
+сессию целиком: токен и устройство. Сброс пароля сносит все
+токены и все устройства.
+
+Адресация — только по постоянному `device_uuid`: `{device}` в
+путях, `origin_device_id` в телах команд и `active_device_id` в
+состоянии плеера — это всегда `device_uuid`, int-id устройств на
+провод не уходит.
 
 Presence — на сокетах: устройство после коннекта подписывается
 на свой приватный канал `device.{uuid}` (см. §17); подписка =
@@ -220,14 +250,14 @@ Presence — на сокетах: устройство после коннект
 на переходе), разрыв = офлайн после грейса 60 с без
 переподключения (бродкаст `playback.device.disconnected`;
 краткий флап сокета молчит — ни connected, ни disconnected).
-Heartbeat (`POST /devices/heartbeat`) — опциональный запасной
-признак: фронт его не шлёт, но пока приходит, тоже держит
-онлайн (`is_online` = живой сокет ИЛИ свежий heartbeat).
+Свежесть сессии при этом бьётся самим Sanctum: каждый запрос
+по токену обновляет его `last_used_at` (он же `last_seen_at`
+устройства в списках) — отдельного heartbeat-роута нет.
 
 Потеря активного устройства останавливает воспроизведение:
 у активного нет ни живого сокета (разрыв, грейс 60 с прошёл без
-переподключения), ни свежей отметки heartbeat (порог 90 с,
-подстраховка планировщиком раз в минуту) — бэк сам
+переподключения), ни свежего `last_used_at` его токена (порог
+90 с, подстраховка планировщиком раз в минуту) — бэк сам
 ставит стейт в stop (`is_playing: false`, позиция сохраняется),
 обнуляет `active_device_id` и шлёт `playback.state.updated` со
 свежей `version`. Авто-выбора нового активного и
@@ -237,11 +267,9 @@ Heartbeat (`POST /devices/heartbeat`) — опциональный запасн�
 
 | Метод/путь | Тело → Ответ |
 |---|---|
-| `GET /` | → `{devices: [{device_uuid, name, type, last_seen_at, is_online}]}` (только онлайн; presence-модель) |
-| `POST /` (30/мин) | `{name, type: phone\|computer\|car\|tv, origin_device_id: uuid, command_id}` → устройство; повторная регистрация по тому же uuid обновляет профиль |
-| `PATCH /{device}/activate` (30/мин) | `{origin_device_id, command_id}` → это устройство — активное (играет); `{device}` в пути — `device_uuid` |
-| `POST /player/devices/heartbeat` (120/мин) | `{origin_device_id: uuid}` → `{message: "ok"}` — продлить presence; неизвестный uuid — 404 |
-| `DELETE /{device}` | тело `{origin_device_id, command_id}` → удалить; `{device}` в пути — `device_uuid` |
+| `GET /` | → `{devices: [{device_uuid, name, type, last_seen_at, is_online}]}` — все сессии; автопротухания списка нет, офлайн помечается `is_online` |
+| `PATCH /{device}/activate` (60/мин) | `{origin_device_id, command_id}` → это устройство — активное (играет); `{device}` в пути — `device_uuid` |
+| `DELETE /{device}` | тело `{origin_device_id, command_id}` → удалить сессию: устройство и его токен; если она была активной, воспроизведение останавливается; `{device}` в пути — `device_uuid` |
 
 ## 5. Плеер (`/player`)
 
@@ -254,9 +282,9 @@ Heartbeat (`POST /devices/heartbeat`) — опциональный запасн�
 is_playing, repeat_mode: off|one|all, shuffle_enabled,
 clips_enabled, version,
 play_source, previous_play_source, previous_play_source_snapshot|
-null, context_ref|null, shuffle_seed|null, position_updated_at|
-null (ISO 8601, свежесть замера позиции), active_device_id|null
-(device_uuid активного устройства), devices[] }, queue: QueueItem[] }`.
+null, context_ref|null, shuffle_seed|null,
+active_device_id|null (device_uuid активного устройства),
+devices[] }, queue: QueueItem[] }`.
 
 `QueueItem`: `{id, player_state_id, added_by_user_id, position,
 status: pending|playing_now|played|skipped, snapshot|null}`.
@@ -269,7 +297,7 @@ status: pending|playing_now|played|skipped, snapshot|null}`.
 | Метод/путь | Тело → Ответ |
 |---|---|
 | `POST /play` | `{snapshot: {<конверт любого типа>}, playback_source: single\|queue\|favorites\|search\|playlist\|uploads\|wave, origin_device_id, command_id, context_ref?, shuffle_seed?}` → новое состояние; позиция 0, is_playing=true |
-| `POST /pause` | `{origin_device_id, command_id, position_seconds?}` — `position_seconds`: точная позиция на момент паузы (её знает паузящее устройство); без поля позиция остаётся последней замеренной, штамп `position_updated_at` не меняется |
+| `POST /pause` | `{origin_device_id, command_id, position_seconds?}` — `position_seconds`: точная позиция на момент паузы (её знает паузящее устройство); без поля позиция остаётся последней замеренной |
 | `POST /resume` | `{origin_device_id, command_id}` |
 | `POST /seek` | `{position_seconds, origin_device_id, command_id}` |
 | `PATCH /options` | `{options: {repeat_mode?, shuffle_enabled?, clips_enabled?}, origin_device_id, command_id, shuffle_seed?}` |
@@ -297,10 +325,10 @@ status: pending|playing_now|played|skipped, snapshot|null}`.
 | Метод/путь | Тело → Ответ |
 |---|---|
 | `GET /` | → очередь целиком |
-| `POST /` (60/мин) | snapshot (плоский конверт любого типа) + `origin_device_id?`, `command_id?` → очередь целиком; бродкаст с item `{title, artists}` |
+| `POST /` (120/мин) | snapshot (плоский конверт любого типа) + `origin_device_id?`, `command_id?` → очередь целиком; бродкаст с item `{title, artists}` |
 | `DELETE /{queueItem}` | тело `origin_device_id?`, `command_id?` → очередь; бродкаст item=null |
-| `PATCH /reorder` (60/мин) | `{item: id, to_index: n (0-based; за пределами — клампится), origin_device_id?, command_id?}` — перенос одного элемента ожидающих на позицию (бэк сдвигает только затронутый диапазон) → очередь; бродкаст item=null. Нет такого элемента — 404 |
-| `PATCH /{queueItem}/status` (120/мин) | `{status}` — плеер помечает playing_now/played/skipped; бродкаста нет |
+| `PATCH /reorder` (120/мин) | `{item: id, to_index: n (0-based; за пределами — клампится), origin_device_id?, command_id?}` — перенос одного элемента ожидающих на позицию (бэк сдвигает только затронутый диапазон) → очередь; бродкаст item=null. Нет такого элемента — 404 |
+| `PATCH /{queueItem}/status` (240/мин) | `{status}` — плеер помечает playing_now/played/skipped; бродкаста нет |
 
 ## 7. Аудио-потоки (`/audio`)
 
@@ -325,11 +353,11 @@ YouTube (Дзен-фолбэк временно отключён в коде), �
 
 | Метод/путь | Тело → Ответ |
 |---|---|
-| `POST /resolve` (60/мин) | track-снапшот → `{video: VideoSnapshot, streams: [{quality, url}], ttl_sec, any_videos: VideoSnapshot[]}` — режим клипов: матчинг «трек → видео» на бэке (YouTube; Дзен временно отключён). Поиск берёт первые 10 роликов: первый — `video` (его маппинг в базе, у него же `streams`), остальные до 9 — `any_videos` без потоков. Повторные резолвы читают оба поля из базы и в поиск не ходят, потоки у `video` всегда свежие. У старого маппинга `any_videos` ещё пустой (`null` в базе) — один поиск заполняет список и не подменяет уже выбранный `video`. Выбрать другой ролик — `POST /bind` его снапшотом. |
-| `POST /get-url` (120/мин) | video-снапшот → `{streams, ttl_sec, hls}` — свежие потоки по видео (source-независимый контракт). `hls: null` — HLS-адаптации нет (Дзен всегда, YouTube при деградации ответа). Подробности и схема воспроизведения — ниже. |
-| `POST /bind` (60/мин) | `{track: TrackSnapshot, video: VideoSnapshot}` → `{video}` — ручная привязка видео к треку (video — снапшот из резолва/поиска). Перезаписывает глобальный маппинг «трек → видео»: resolve отдаёт привязанное видео всем пользователям; снятия привязки нет — только перемэтч повторным bind. |
+| `POST /resolve` (120/мин) | track-снапшот → `{video: VideoSnapshot, streams: [{quality, url}], ttl_sec, any_videos: VideoSnapshot[]}` — режим клипов: матчинг «трек → видео» на бэке (YouTube; Дзен временно отключён). Поиск берёт первые 10 роликов: первый — `video` (его маппинг в базе, у него же `streams`), остальные до 9 — `any_videos` без потоков. Повторные резолвы читают оба поля из базы и в поиск не ходят, потоки у `video` всегда свежие. У старого маппинга `any_videos` ещё пустой (`null` в базе) — один поиск заполняет список и не подменяет уже выбранный `video`. Выбрать другой ролик — `POST /bind` его снапшотом. |
+| `POST /get-url` (240/мин) | video-снапшот → `{streams, ttl_sec, hls}` — свежие потоки по видео (source-независимый контракт). `hls: null` — HLS-адаптации нет (Дзен всегда, YouTube при деградации ответа). Подробности и схема воспроизведения — ниже. |
+| `POST /bind` (120/мин) | `{track: TrackSnapshot, video: VideoSnapshot}` → `{video}` — ручная привязка видео к треку (video — снапшот из резолва/поиска). Перезаписывает глобальный маппинг «трек → видео»: resolve отдаёт привязанное видео всем пользователям; снятия привязки нет — только перемэтч повторным bind. |
 | `GET /youtube-cookies` | → `{has_cookies: bool, updated_at: string\|null}` — статус привязки персональных cookies YouTube. |
-| `POST /youtube-cookies` (30/мин) | multipart, поле `cookies` (Netscape .txt, «Get cookies.txt LOCALLY» с youtube.com) → 201. Файл хранится зашифрованным и подставляется в YouTube-запросы пользователя (обход «Sign in to confirm you're not a bot»). Добровольно: без него запросы идут без куки (деградация качества/стабильности). Relay-ссылки потоков несут sha256-префикс файла (параметр `ch`) — браузеру заголовок не прикрепить. |
+| `POST /youtube-cookies` (60/мин) | multipart, поле `cookies` (Netscape .txt, «Get cookies.txt LOCALLY» с youtube.com) → 201. Файл хранится зашифрованным и подставляется в YouTube-запросы пользователя (обход «Sign in to confirm you're not a bot»). Добровольно: без него запросы идут без куки (деградация качества/стабильности). Relay-ссылки потоков несут sha256-префикс файла (параметр `ch`) — браузеру заголовок не прикрепить. |
 | `DELETE /youtube-cookies` | → 200 — отвязать файл. |
 
 ### 8.1. Воспроизведение видео: HLS против прогрессива (инструкция фронту)
@@ -407,7 +435,7 @@ YouTube (Дзен-фолбэк временно отключён в коде), �
 - `resolve` возвращает `streams` той же формы для немедленного
   старта — реинициализация по `get-url` всё равно нужна по TTL.
 
-## 9. Поиск (`GET /search?q=&limit=&page=`, 30/мин)
+## 9. Поиск (`GET /search?q=&limit=&page=`, 120/мин)
 
 `q` (2–100 символов; может быть **ссылкой** на сущность Яндекса
 или ролик YouTube — бэк сам разберёт и вернёт одноэлементную
@@ -459,7 +487,7 @@ YouTube (Дзен-фолбэк временно отключён в коде), �
   200 роликов на запрос): листаем `page`, пока секция не придёт
   пустой. Аудио-источники секцию отдают пустой.
 
-## 9.1. Поиск v2 (`GET /search/v2`, 30/мин)
+## 9.1. Поиск v2 (`GET /search/v2`, 120/мин)
 
 Один источник на запрос, без фан-аута и склейки (v1 `/search`
 при этом работает без изменений). Фильтры строгие, `all` нет.
@@ -562,7 +590,7 @@ YouTube можно вставить и с `resource=yandex_music&type=audio`,
 
 | Метод/путь | Тело → Ответ |
 |---|---|
-| `POST /request` (20/мин) | `{user_id}` → заявка |
+| `POST /request` (30/мин) | `{user_id}` → заявка |
 | `POST /{user}/accept` | → дружба (принять входящую заявку от пользователя) |
 | `DELETE /{user}` | → снять связь: отклонить входящую / отменить исходящую / удалить из друзей |
 | `GET /?section=&q=` | → `{friends, incoming, outgoing}` — секции дружбы одним запросом (без фильтра — все три; `section` ∈ friends\|incoming\|outgoing оставляет одну, остальные пустые; `q` фильтрует по имени собеседника) |
@@ -572,8 +600,8 @@ YouTube можно вставить и с `resource=yandex_music&type=audio`,
 | `GET /{user}/favorites` | → вкладки избранного друга |
 | `GET /{user}/queue` | → очередь друга (ожидающие) |
 | `PATCH /{user}/queue/reorder` | `{item: id, to_index: n (0-based)}` — перенос одного элемента, как в своей очереди; нет такого — 404 |
-| `POST /{user}/queue` (30/мин) | snapshot → добавить другу в очередь (друг получает `friend.queue.item.added`) |
-| `POST /{user}/share` (30/мин) | snapshot → шара другу (`share.sent`) |
+| `POST /{user}/queue` (60/мин) | snapshot → добавить другу в очередь (друг получает `friend.queue.item.added`) |
+| `POST /{user}/share` (60/мин) | snapshot → шара другу (`share.sent`) |
 
 `sender` / `receiver` каждой дружбы содержат `current_snapshot` —
 текущий снапшот плеера этого пользователя (null, если состояния
@@ -592,7 +620,7 @@ URL, null без аватара). Дружба адресуется по id по
 |---|---|
 | `GET /shares` | → список «поделились со мной» |
 | `DELETE /shares/{share}` | → убрать из входящих |
-| `POST /share-url` (30/мин) | snapshot → `{url}` — публичная ссылка источника (Яндекс Музыка; YouTube — `https://www.youtube.com/watch?v={id}`) |
+| `POST /share-url` (60/мин) | snapshot → `{url}` — публичная ссылка источника (Яндекс Музыка; YouTube — `https://www.youtube.com/watch?v={id}`) |
 
 ## 14. Волна (`/wave`)
 
@@ -630,7 +658,7 @@ URL, null без аватара). Дружба адресуется по id по
 
 | Метод/путь | Тело → Ответ |
 |---|---|
-| `GET /wave` (60/мин) | query `?origin_device_id&command_id` (опционально) → `{snapshots: [(Snapshot & {played: boolean})]}` — полное окно ротации в порядке следования, у элементов флаг прослушанного |
+| `GET /wave` (120/мин) | query `?origin_device_id&command_id` (опционально) → `{snapshots: [(Snapshot & {played: boolean})]}` — полное окно ротации в порядке следования, у элементов флаг прослушанного |
 | `POST /wave/feedback` | `{track_id, type: like\|dislike\|skip\|trackStarted\|trackFinished\|radioStarted, total_played_seconds?}` — реакции ротации; batch_id бэк подставляет сам из сохранённого окна |
 
 ## 15. Загрузки (`/uploads`)
@@ -659,7 +687,7 @@ album_title, lyrics, visibility) и та же `cover_url`.
 строки выкидывает; в снапшоте всегда `lyrics: [{text, time_ms:
 null}]` (как у источников), пустой текст → `lyrics: null`.
 
-**Вытащить звук из видео** (`POST /extract`, 10/мин). Пункт
+**Вытащить звук из видео** (`POST /extract`, 20/мин). Пункт
 меню на видео-снапшоте Дзена или YouTube. Тело — сам
 видео-снапшот (как `POST /videos/get-url`). Ответ не ждёт
 скачивание: джоба качает ролик, режет звук в mp3 и создаёт
@@ -705,7 +733,7 @@ null}]` (как у источников), пустой текст → `lyrics: n
   `tracks`/`albums`/`artists`/`playlists`: `total` — сколько
   лайкнуто в Яндексе, `existing` — сколько уже перенесено в SkyFi
   (маркер `import_source: "yandex"`).
-- `POST /` (12/мин) → прогресс созданной задачи (старая запись
+- `POST /` (30/мин) → прогресс созданной задачи (старая запись
   пользователя удаляется). Джоба уходит в очередь.
 - `GET /` → прогресс активной (или последней) задачи, `data:
   null` — импорт ни разу не запускался. Форма: `{job_id, status,
@@ -743,14 +771,14 @@ handshake `POST /broadcasting/auth` — путь на корне origin, вне
 
 | Ивент | Каналы | Payload | Когда |
 |---|---|---|---|
-| `playback.state.updated` | User.{id}, friends.{id} | `{state, queue, origin_device_id, command_id}` | любая команда плеера, регистрация устройства, стоп при потере активного устройства (presence, см. §4); `state`/`queue` — тот же JSON, что `GET /player` |
-| `playback.queue.updated` | User.{id}, friends.{id} | `{item: {title, artists}\|null, origin_device_id, command_id}` | add (item заполнен — тост «добавлено»), remove/reorder (null) |
+| `playback.state.updated` | User.{id}, friends.{id} | `{state, queue, origin_device_id, command_id}` | любая команда плеера, начало сессии (register/login/QR-вход), logout/удаление устройства, стоп при потере активного устройства (presence, см. §4); `state`/`queue` — тот же JSON, что `GET /player` |
+| `playback.queue.updated` | User.{id}, friends.{id} | `{item: Snapshot\|null, origin_device_id, command_id}` | add (item — полный снапшот элемента — тост «добавлено»), remove/reorder (null) |
 | `playback.wave.updated` | User.{id} | `{origin_device_id, command_id}` | окно волны выросло (холодный старт, догрузка): клиент делает `GET /wave` и заменяет локальную копию, воспроизведение не трогает. Эхо-поля информационные: глушение эха на этот ивент не распространяется — при догрузке из джобы play оба null, и инициатор play тоже обновляет копию |
 | `upload.extract.updated` | User.{id} | `{id, status, progress, message, video, snapshot}` | прогресс «вытащить звук» (§15): та же форма, что `data` у `POST /uploads/extract` и `GET /uploads/extract/{id}`. `snapshot` — трек-загрузка, когда `status=completed`, иначе `null` |
 | `friend.queue.item.added` | User.{id} очередника | `{added_by: {id, name}, item: {source_id, title, artists}}` | друг добавил в мою очередь |
-| `playback.device.connected` | User.{id} | `{device, origin_device_id}` | регистрация устройства; переход устройства в онлайн по сокету (presence) |
+| `playback.device.connected` | User.{id} | `{device, origin_device_id}` | начало сессии (register/login/QR-вход); переход устройства в онлайн по сокету (presence) |
 | `playback.device.changed` | User.{id} | `{device_uuid, origin_device_id}` | смена активного устройства |
-| `playback.device.disconnected` | User.{id} | `{device_uuid, device_name, origin_device_id, command_id}` | удаление устройства; устройство офлайн по сокету (разрыв + грейс 60 с) |
+| `playback.device.disconnected` | User.{id} | `{device_uuid, device_name, origin_device_id, command_id}` | logout; удаление устройства с пульта; устройство офлайн по сокету (разрыв + грейс 60 с) |
 | `friendship.request.sent` | получатель | дружба целиком `{id, sender{...}, receiver{...}, status}` | заявка |
 | `friendship.request.accepted` | отправитель | то же | принята |
 | `friendship.removed` | оба участника, каждому свой канал `User.{id}` | `{user_id, status}` | связь снята: `user_id` — собеседник, которого убрать из списка; `status` — какой она была (`ACCEPTED` — друг, `PENDING` — заявка). Приходит и тому, кто удалил (другие его устройства), и второй стороне |
@@ -793,7 +821,7 @@ handshake `POST /broadcasting/auth` — путь на корне origin, вне
 
 | Метод/путь | Тело → Ответ |
 |---|---|
-| `GET /app-updates/check` (30/мин, auth) | query `?platform=android&current=<версия бандла>&shell=<версия оболочки>[&apk=1]` → `data: {kind, version, url, sha256, size_bytes, mandatory, notes}` или `data: null` (обновления нет: клиент актуален либо оболочка несовместима) |
+| `GET /app-updates/check` (60/мин, auth) | query `?platform=android&current=<версия бандла>&shell=<версия оболочки>[&apk=1]` → `data: {kind, version, url, sha256, size_bytes, mandatory, notes}` или `data: null` (обновления нет: клиент актуален либо оболочка несовместима) |
 | `GET /app-updates/download/{id}` | подписанная ссылка из `url` бандла (без токена, живёт 60 мин) → ZIP-файл (`application/zip`) |
 | `GET /app-updates/download-apk/{id}` | подписанная ссылка из `url` оболочки (без токена, живёт 60 мин) → APK: `application/vnd.android.package-archive`, attachment `SkyFi-<version>.apk` |
 

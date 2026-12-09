@@ -3,7 +3,6 @@ import { computed, ref, watch } from 'vue';
 import { fetchShares } from '@/api/shares';
 import { useAuthStore } from '@/stores/auth';
 import { useFriendsStore } from '@/stores/friends';
-import { useOnlineStore } from '@/stores/online';
 import type { AnySnapshot } from '@/types';
 
 /** Входящая шара для панели: то, что приходит в GET /shares + флаг непрочитанности. */
@@ -29,10 +28,17 @@ export const useNotificationsStore = defineStore('notifications', () => {
   );
   const hasUnread = computed(() => unreadCount.value > 0);
 
-  /** Ленивая загрузка шаров: при открытии панели и при входе/возврате онлайна. */
+  /**
+   * Ленивая загрузка шаров: только при открытии панели (NotificationPanel
+   * зовёт ensure) и при входе/возврате онлайна. На старте приложения НЕ
+   * грузим: свежие шары прилетают сокетом share.sent (prependShare), а
+   * стартовый список всё равно маппится с unread=false — в бейдж не даёт.
+   */
+  let ensurePromise: Promise<void> | null = null;
+
   function ensure() {
     if (sharesLoaded.value) return;
-    void fetchShares()
+    ensurePromise ??= fetchShares()
       .then((items) => {
         shares.value = items.map((item) => ({
           id: item.id,
@@ -44,6 +50,9 @@ export const useNotificationsStore = defineStore('notifications', () => {
       })
       .catch(() => {
         sharesLoaded.value = false;
+      })
+      .finally(() => {
+        ensurePromise = null;
       });
   }
 
@@ -78,13 +87,11 @@ export const useNotificationsStore = defineStore('notifications', () => {
     open.value = false;
   }
 
-  // Автозагрузка как у друзей/избранного: вход + возврат онлайна; выход чистит.
+  // Автозагрузки на старте нет (см. ensure): вотчер только чистит при выходе.
   const auth = useAuthStore();
-  const online = useOnlineStore();
   watch(
-    () => [auth.isAuthed, online.isOnline] as const,
-    ([authed, isOnline]) => {
-      if (authed && isOnline) ensure();
+    () => auth.isAuthed,
+    (authed) => {
       if (!authed) reset();
     },
     { immediate: true },

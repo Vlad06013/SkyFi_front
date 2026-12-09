@@ -82,13 +82,10 @@ void useLayoutStore(pinia)
         useDevicesStore(pinia).bindPresence();
         bindSessionRealtime();
         online.setReconnectHandler(restartRealtime);
-        // Свежесть сессии проверяем первым коннектом сокета (здоровье бэка не зондируем).
-        let sessionRefreshed = false;
-        online.onOnline(() => {
-          if (sessionRefreshed) return;
-          sessionRefreshed = true;
-          void useAuthStore(pinia).restoreSession({ refresh: true });
-        });
+        // Свежесть сессии отдельно не проверяем: handshake сокета идёт с
+        // токеном, а любой запрос с протухшим токеном → 401 → onUnauthorized
+        // выше сносит сессию. Профиль свежим делаем лениво — при входе
+        // на страницу «Профиль» (restoreSession({refresh: true}) там).
         // Ссылки get-url из прошлой сессии — до движка, иначе он запросит текущий трек заново.
         await hydrateStreamCache();
         await useDownloadsStore(pinia).hydrate();

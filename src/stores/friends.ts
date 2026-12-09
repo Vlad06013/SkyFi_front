@@ -70,9 +70,21 @@ export const useFriendsStore = defineStore('friends', () => {
     removedUserIds.value = [];
   }
 
-  /** Первичная загрузка; неудача не поднимается — флажок не ставим, можно повторить. */
+  let fetchAllPromise: Promise<void> | null = null;
+
+  /**
+   * Первичная загрузка; неудача не поднимается — флажок не ставим, можно повторить.
+   * Дедуп: вотчер (authed+online) может перефired, пока первый запрос в полёте.
+   */
   async function fetchAll() {
-    applyOverview(await fetchFriendshipOverview());
+    fetchAllPromise ??= fetchFriendshipOverview()
+      .then((overview) => {
+        applyOverview(overview);
+      })
+      .finally(() => {
+        fetchAllPromise = null;
+      });
+    return fetchAllPromise;
   }
 
   function ensure(): Promise<void> {

@@ -12,7 +12,8 @@ export interface PlaybackStateUpdatedPayload {
 }
 
 export interface PlaybackQueueUpdatedPayload {
-  item: { title: string; artists: string[] } | null;
+  /** Полный снапшот добавленного элемента (тост «добавлено»); null при remove/reorder — очередь перечитывают целиком. */
+  item: AnySnapshot | null;
   origin_device_id: string | null;
   command_id: string | null;
 }

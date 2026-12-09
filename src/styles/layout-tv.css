@@ -108,7 +108,7 @@ html[data-layout='tv'] .tab.on {
   font-weight: 600;
 }
 
-html[data-layout='tv'] .tabbar a[href='/settings'] {
+html[data-layout='tv'] .tabbar .tab.is-settings {
   margin-top: auto;
 }
 

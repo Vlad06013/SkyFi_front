@@ -156,6 +156,18 @@ export interface AuthUser {
   avatar_url: string | null;
 }
 
+/**
+ * Профиль устройства-сессии. Обязателен в телах register, login
+ * и qr-login (api.md §3): токен выдаётся сразу привязанным к
+ * устройству, один токен = одно устройство.
+ */
+export interface DeviceInput {
+  /** Постоянный UUID клиента (= devices[].device_uuid). */
+  device_uuid: string;
+  name: string;
+  type: DeviceType;
+}
+
 export interface AuthPayload {
   user: AuthUser;
   token: string;
@@ -165,8 +177,10 @@ export interface PlayerDevice {
   device_uuid: string;
   name: string;
   type: DeviceType;
+  /** Свежесть сессии: last_used_at токена (бьётся каждым запросом). */
   last_seen_at: string | null;
-  /** Авторитетный онлайн: живой сокет (presence) или свежий heartbeat. */
+  /** Авторитетный онлайн: живой сокет (presence) или свежий
+   * запрос по токену сессии. */
   is_online: boolean;
 }
 
@@ -197,8 +211,6 @@ export interface PlayerStateView {
   context_ref: string | null;
   /** Opaque-сид детерминированного шаффла: одинаковый порядок на всех устройствах. */
   shuffle_seed: string | null;
-  /** Время последнего замера позиции (ISO 8601) — свежесть для экстраполяции. */
-  position_updated_at: string | null;
   /** device_uuid активного устройства; null — никто не воспроизводит. */
   active_device_id: string | null;
   devices: PlayerDevice[];
@@ -219,6 +231,7 @@ export interface HealthPayload {
 ## QR-вход (api.md §3)
 
 ```ts
+/** Тело POST /qr-login: профиль устройства B (обязателен). */
 /** data ответа POST /qr-login. */
 export interface QrStartPayload {
   code: string;
@@ -228,12 +241,21 @@ export interface QrStartPayload {
   qr_svg: string;
 }
 
+/** data ответа GET /qr-login/{code}/preview (auth): профиль
+ * устройства B из кода — для экрана «Войти на устройстве …?». */
+export interface QrPreviewPayload {
+  device: DeviceInput | null;
+}
+
+/** Бэк может вернуть и строку expired (код протух и удалён). */
 export type QrStatusValue = 'pending' | 'confirmed';
 
 /** data ответа GET /qr-login/{code} (поллинг ТВ). */
 export interface QrStatusPayload {
-  status: QrStatusValue;
-  /** Заполнены только при confirmed. */
+  status: QrStatusValue | 'expired';
+  /** Заполнены только при confirmed — и только один раз: с выдачей
+   * создаётся устройство-сессия, код удаляется, повторный поллинг
+   * того же кода — 404. */
   token: string | null;
   /** При confirmed — полная модель; фронту нужны id/name/email/avatar_url. */
   user: (AuthUser & Record<string, unknown>) | null;
@@ -531,7 +553,9 @@ export interface PlaybackStateUpdatedPayload {
 }
 
 export interface PlaybackQueueUpdatedPayload {
-  item: { title: string; artists: string[] } | null;
+  /** Полный снапшот добавленного элемента (тост «добавлено»);
+   * null при remove/reorder — очередь перечитывают целиком. */
+  item: AnySnapshot | null;
   origin_device_id: string | null;
   command_id: string | null;
 }
@@ -675,7 +699,6 @@ export const mockPlayerState: PlayerStatePayload = {
     previous_play_source_snapshot: null,
     context_ref: null,
     shuffle_seed: null,
-    position_updated_at: new Date().toISOString(),
     active_device_id: '9f1c7a2e-4b3d-4c8a-9e5f-2d6b0a1c4f77',
     devices: [
       { device_uuid: '9f1c7a2e-4b3d-4c8a-9e5f-2d6b0a1c4f77', name: 'Pixel 7', type: 'phone', last_seen_at: new Date().toISOString(), is_online: true },

@@ -56,6 +56,18 @@ export interface AuthPayload {
   token: string;
 }
 
+/**
+ * Профиль устройства-сессии. Обязателен в телах register, login
+ * и qr-login (api.md §3): токен выдаётся сразу привязанным к
+ * устройству, один токен = одно устройство.
+ */
+export interface DeviceInput {
+  /** Постоянный UUID клиента (= devices[].device_uuid). */
+  device_uuid: string;
+  name: string;
+  type: DeviceType;
+}
+
 /** data ответа GET /health (api.md §1.4). */
 export interface HealthPayload {
   status: 'ok';
@@ -66,8 +78,9 @@ export interface PlayerDevice {
   device_uuid: string;
   name: string;
   type: DeviceType;
+  /** Свежесть сессии: last_used_at токена (бьётся каждым запросом). */
   last_seen_at: string | null;
-  /** Авторитетный онлайн: живой сокет (presence) или свежий heartbeat (api.md §4). */
+  /** Авторитетный онлайн: живой сокет (presence) или свежий запрос по токену сессии (api.md §4). */
   is_online: boolean;
 }
 
@@ -97,8 +110,6 @@ export interface PlayerStateView {
   clips_enabled: boolean;
   /** Opaque-сид детерминированного шаффла: одинаковый порядок на всех устройствах. */
   shuffle_seed: string | null;
-  /** Время последнего замера позиции (ISO 8601) — свежесть для экстраполяции. */
-  position_updated_at: string | null;
   /** device_uuid активного устройства; null — никто не воспроизводит. */
   active_device_id: string | null;
   devices: PlayerDevice[];
@@ -233,6 +244,7 @@ export interface VideoAudioExtract {
 
 /* QR-вход (api.md §3, формы проверены curl'ом). */
 
+/** data ответа POST /qr-login. Тело запроса — профиль устройства B: {device: DeviceInput}. */
 export interface QrStartPayload {
   code: string;
   /** Абсолютный срок жизни кода, ISO 8601 UTC (~15 мин). */
@@ -241,14 +253,22 @@ export interface QrStartPayload {
   qr_svg: string;
 }
 
+/** data ответа GET /qr-login/{code}/preview (auth): профиль устройства B из кода — для экрана «Войти на устройстве …?». */
+export interface QrPreviewPayload {
+  device: DeviceInput | null;
+}
+
+/** Бэк может вернуть и строку expired (код протух и удалён). */
 export type QrStatusValue = 'pending' | 'confirmed';
 
 /** data ответа GET /qr-login/{code} (поллинг ТВ). */
 export interface QrStatusPayload {
-  status: QrStatusValue;
-  /** Заполнены только при confirmed. */
+  status: QrStatusValue | 'expired';
+  /** Заполнены только при confirmed — и только один раз: с выдачей создаётся
+   * устройство-сессия из профиля кода, код удаляется, повторный поллинг
+   * того же кода — 404. */
   token: string | null;
-  /** Полная модель; нужны id/name/email/avatar_url. */
+  /** При confirmed — полная модель; нужны id/name/email/avatar_url. */
   user: (AuthUser & Record<string, unknown>) | null;
 }
 

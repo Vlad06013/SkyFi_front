@@ -1,16 +1,28 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as qrApi from '@/api/qr';
+import * as identity from '@/lib/device';
 import { ApiError } from '@/api/http';
 import { useQrLogin } from '@/composables/useQrLogin';
 
 vi.mock('@/api/qr', () => ({
   startQrLogin: vi.fn(),
+  fetchQrPreview: vi.fn(),
   fetchQrStatus: vi.fn(),
   confirmQrLogin: vi.fn(),
 }));
 
+vi.mock('@/lib/device', () => ({
+  buildDeviceInput: vi.fn(),
+  ensureDevice: vi.fn(),
+  getDevice: vi.fn(),
+  clearDevice: vi.fn(),
+}));
+
 const startMock = vi.mocked(qrApi.startQrLogin);
 const statusMock = vi.mocked(qrApi.fetchQrStatus);
+const buildDeviceInputMock = vi.mocked(identity.buildDeviceInput);
+
+const deviceInput = { device_uuid: 'uuid-tv', name: 'ТВ', type: 'tv' as const };
 
 const started = {
   code: 'c1',
@@ -21,9 +33,10 @@ const started = {
 describe('composables/useQrLogin', () => {
   beforeEach(() => {
     vi.useFakeTimers();
+    buildDeviceInputMock.mockResolvedValue(deviceInput);
   });
 
-  it('старт → поллинг: svg на месте, статус дёргается сразу и раз в 2 с', async () => {
+  it('старт → поллинг: уходит профиль устройства, svg на месте, статус дёргается сразу и раз в 2 с', async () => {
     startMock.mockResolvedValue(started);
     statusMock.mockResolvedValue({ status: 'pending', token: null, user: null });
     const qr = useQrLogin();
@@ -31,6 +44,7 @@ describe('composables/useQrLogin', () => {
     await qr.start();
     expect(qr.phase.value).toBe('polling');
     expect(qr.qrSvg.value).toBe('<svg>qr</svg>');
+    expect(startMock).toHaveBeenCalledWith(deviceInput);
     expect(statusMock).toHaveBeenCalledWith('c1');
 
     await vi.advanceTimersByTimeAsync(2_000);
@@ -48,6 +62,19 @@ describe('composables/useQrLogin', () => {
     await vi.waitFor(() => expect(qr.phase.value).toBe('confirmed'));
 
     expect(qr.payload.value).toEqual({ token: 't1', user });
+
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(statusMock).toHaveBeenCalledTimes(1);
+    qr.stop();
+  });
+
+  it('expired в статусе → expired без дожидания дедлайна', async () => {
+    startMock.mockResolvedValue(started);
+    statusMock.mockResolvedValue({ status: 'expired', token: null, user: null });
+    const qr = useQrLogin();
+
+    await qr.start();
+    await vi.waitFor(() => expect(qr.phase.value).toBe('expired'));
 
     await vi.advanceTimersByTimeAsync(10_000);
     expect(statusMock).toHaveBeenCalledTimes(1);

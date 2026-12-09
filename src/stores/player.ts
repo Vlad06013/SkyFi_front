@@ -31,7 +31,7 @@ import { clearPlayerCache, loadPlayerCache, savePlayerCache } from '@/lib/librar
 import { readPlayerDevicePrefs, writePlayerDevicePrefs } from '@/lib/player-prefs';
 import { onRealtimeReconnect } from '@/realtime';
 import { useAuthStore } from '@/stores/auth';
-import { isUnknownDevice, useDevicesStore } from '@/stores/devices';
+import { useDevicesStore } from '@/stores/devices';
 import { useDownloadsStore } from '@/stores/downloads';
 import { useFavoritesStore } from '@/stores/favorites';
 import { useOnlineStore } from '@/stores/online';
@@ -66,7 +66,6 @@ export const usePlayerStore = defineStore('player', () => {
       context_ref: null,
       clips_enabled: false,
       shuffle_seed: null,
-      position_updated_at: null,
       active_device_id: null,
       devices: [],
     };
@@ -180,9 +179,9 @@ export const usePlayerStore = defineStore('player', () => {
   }
 
   /**
-   * Команда с устройством. Если uuid ещё не зарегистрирован — регистрируем.
-   * Если сервер устройство уже забыл (404) — регистрируем ещё раз и повторяем.
-   * null — зарегистрироваться не вышло.
+   * Команда с устройством. uuid берём локальный (генерится на устройстве,
+   * api.md §4); сессия уже создана логином — регистрировать нечего.
+   * null — разлогинены: команда не уйдёт (этот клиент серверу неизвестен).
    */
   async function withDevice<T>(run: (fields: EchoFields) => Promise<T>): Promise<T | null> {
     const devices = useDevicesStore();
@@ -192,16 +191,7 @@ export const usePlayerStore = defineStore('player', () => {
       fields = echo();
       if (!fields) return null;
     }
-    try {
-      return await run(fields);
-    } catch (cause) {
-      if (!isUnknownDevice(cause)) throw cause;
-      devices.registered = false;
-      if (!(await devices.registerPresence())) throw cause;
-      const again = echo();
-      if (!again) throw cause;
-      return await run(again);
-    }
+    return run(fields);
   }
 
   /** Тост ошибки сети/бэка; офлайн-ошибки молчат (optimizations.md «Офлайн-гейт»). */
@@ -290,6 +280,7 @@ export const usePlayerStore = defineStore('player', () => {
     applyClipsEnabled(payload.state.clips_enabled);
     queue.value = sortQueue(payload.queue ?? []);
     queueLoaded.value = true;
+    useDevicesStore().applyServerDevices(payload.state.devices);
     queueMicrotask(() => {
       applyingServer = false;
     });
@@ -363,9 +354,9 @@ export const usePlayerStore = defineStore('player', () => {
   // --- reconnect (пульт — подмена, активное — слияние по владению)
 
   /**
-   * Потолок доверия к `position_updated_at` убран: бэк штампует его свежим
-   * временем в каждом broadcast'е, и экстраполяция от штампа дёргала
-   * прогресс. Позиция — целые секунды, тикают таймером (1 с).
+   * Позиция — целые секунды, тикают таймером (1 с). Штампа свежести замера
+   * у стейта нет (api.md §5): экстраполяция от своего anchor'а, отличник
+   * чужого обновления — совпадение позиции с нашей последней отправкой.
    */
 
   function anchorPosition() {
@@ -380,6 +371,7 @@ export const usePlayerStore = defineStore('player', () => {
     serverStateApplied = true;
     applyingServer = true;
     state.value = payload.state;
+    useDevicesStore().applyServerDevices(payload.state.devices);
     // Полная подмена — серверный стейт теперь локальная правда: офлайн-
     // расхождение (если было) закрыто, resync снова может подменять.
     offlineSession = false;
@@ -1277,9 +1269,8 @@ export const usePlayerStore = defineStore('player', () => {
   let lastReportedSeconds = 0;
   /**
    * Последняя позиция, которую мы сами отправили на сервер (периодический
-   * репорт, seek, пауза с позицией, /play). Бэк свежит position_updated_at
-   * в каждом broadcast'е (регистрация устройства, presence-планировщик),
-   * а позиция в нём — последний репорт: по одному штампу такой ивент
+   * репорт, seek, пауза с позицией, /play). Штампа времени у стейта нет,
+   * а позиция в нём — последний наш репорт: по одной позиции такой ивент
    * не отличить от seek'а с пульта. Отличник — совпадение позиции
    * с нашей последней отправкой.
    */
@@ -1616,16 +1607,30 @@ export const usePlayerStore = defineStore('player', () => {
    * Сыгранные/убранные офлайн из буфера уже выпали (dropFromQueue),
    * на сервер они не возвращаются.
    */
+  /**
+   * Коннект: дошиваем буфер офлайн-добавок. Без буфера ничего не делаем —
+   * свежая очередь уже приехала в ответе GET /player (resync идёт рядом,
+   * api.md §5), отдельный GET /player/queue — лишний запрос.
+   */
   async function syncQueueAfterConnect() {
     const pending = offlineQueueAdds.splice(0);
+    if (!pending.length) return;
+    let last: QueueItem[] | null = null;
     for (const snapshot of pending) {
       try {
-        await queueApi.addToQueue(snapshot);
+        // Эндпоинты очереди возвращают очередь целиком (api.md §6) —
+        // последний ответ и есть итоговая очередь, рефетч не нужен.
+        last = await queueApi.addToQueue(snapshot);
       } catch {
-        /* недошедшая добавка не критична — очередь всё равно рефетчится */
+        /* недошедшая добавка не критична — ниже очередь перечитаем GET'ом */
       }
     }
-    await refreshQueue();
+    if (last) {
+      queue.value = sortQueue(last);
+      queueLoaded.value = true;
+    } else {
+      await refreshQueue();
+    }
   }
 
   function dropFromQueue(sourceId: string | null) {

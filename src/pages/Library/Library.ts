@@ -1,4 +1,4 @@
-import { computed, defineComponent, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, defineComponent, nextTick, onActivated, onBeforeUnmount, ref, watch } from 'vue';
 import { usePageRefresh } from '@/composables/usePageRefresh';
 import { useRouter } from 'vue-router';
 import { storeToRefs } from 'pinia';
@@ -75,6 +75,11 @@ export default defineComponent({
         uploadsStore.fetchAll().catch(() => undefined),
       ]),
     );
+    // Загрузки ленивые (на старте приложения не грузим): догружаем при входе
+    // на вкладку. Страница в keep-alive — onActivated, не onMounted.
+    onActivated(() => {
+      void uploadsStore.ensure().catch(() => undefined);
+    });
 
     const downloads = useDownloadsStore();
     const online = useOnlineStore();

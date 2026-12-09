@@ -1,3 +1,5 @@
+/* Общие стили подстраниц настроек (/settings/*): профиль, устройства, аккаунты, приложение. */
+
 .layout-pick {
   display: flex;
   flex-wrap: wrap;
@@ -58,4 +60,51 @@
   margin-top: 2px;
   font-size: 12px;
   word-break: break-word;
+}
+
+/* Устройства: строка сессии */
+.dev-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 2px;
+  border-top: 1px solid var(--color-border);
+}
+
+.dev-row:first-of-type {
+  border-top: 0;
+}
+
+.dev-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--color-text-faint);
+}
+
+.dev-dot.on {
+  background: var(--color-success, #3ecf6a);
+}
+
+.dev-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.dev-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+}
+
+.dev-playing {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-accent);
+}
+
+.dev-exit {
+  flex: none;
 }

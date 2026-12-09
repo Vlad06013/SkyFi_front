@@ -22,9 +22,16 @@
         <div class="es">Код с экрана ТВ или магнитолы. После подтверждения пульт залогинится сам.</div>
       </div>
 
-      <div v-if="state === 'ready'" class="cta-card">
-        <div class="track-title">Устройство просит вход</div>
-        <p>Код действует несколько минут.</p>
+      <div v-if="state === 'loading'" class="cta-card">
+        <div class="track-title">Проверяем код…</div>
+        <p>Уже смотрим, какое устройство просит вход.</p>
+      </div>
+      <div v-else-if="state === 'ready'" class="cta-card">
+        <div class="track-title">Войти на устройстве?</div>
+        <p v-if="deviceName">
+          «{{ deviceName }}» получит доступ к вашему аккаунту SkyFi. Код действует несколько минут.
+        </p>
+        <p v-else>Устройство получит доступ к вашему аккаунту SkyFi. Код действует несколько минут.</p>
         <button class="btn btn-primary" type="button" style="width:100%;justify-content:center" :disabled="pending" @click="confirm">
           {{ pending ? 'Подтверждаем…' : 'Подтвердить' }}
         </button>

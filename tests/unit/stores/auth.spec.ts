@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import * as authApi from '@/api/auth';
 import * as session from '@/lib/session';
+import * as identity from '@/lib/device';
 import { ApiError } from '@/api/http';
 import { useAuthStore } from '@/stores/auth';
 
@@ -23,6 +24,15 @@ vi.mock('@/lib/session', () => ({
   clearSession: vi.fn(),
 }));
 
+vi.mock('@/lib/device', () => ({
+  buildDeviceInput: vi.fn(),
+  ensureDevice: vi.fn(),
+  getDevice: vi.fn(),
+  clearDevice: vi.fn(),
+}));
+
+const deviceInput = { device_uuid: 'uuid-1', name: 'Браузер', type: 'computer' as const };
+
 const loginMock = vi.mocked(authApi.login);
 const registerMock = vi.mocked(authApi.register);
 const fetchUserMock = vi.mocked(authApi.fetchUser);
@@ -33,6 +43,7 @@ const deleteAvatarMock = vi.mocked(authApi.deleteAvatar);
 const getSessionMock = vi.mocked(session.getSession);
 const setSessionMock = vi.mocked(session.setSession);
 const clearSessionMock = vi.mocked(session.clearSession);
+const buildDeviceInputMock = vi.mocked(identity.buildDeviceInput);
 
 const payload = {
   token: 't1',
@@ -42,14 +53,16 @@ const payload = {
 describe('stores/auth', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
+    buildDeviceInputMock.mockResolvedValue(deviceInput);
   });
 
-  it('login: состояние + сессия сохранены', async () => {
+  it('login: состояние + сессия сохранены, профиль устройства ушёл в теле', async () => {
     loginMock.mockResolvedValue(payload);
     const auth = useAuthStore();
 
     await auth.login('vlad@mail.ru', 'secret');
 
+    expect(loginMock).toHaveBeenCalledWith('vlad@mail.ru', 'secret', deviceInput);
     expect(auth.isAuthed).toBe(true);
     expect(auth.token).toBe('t1');
     expect(setSessionMock).toHaveBeenCalledWith({ token: 't1', user: payload.user });
@@ -65,7 +78,7 @@ describe('stores/auth', () => {
     expect(setSessionMock).not.toHaveBeenCalled();
   });
 
-  it('register: шлёт password_confirmation', async () => {
+  it('register: шлёт password_confirmation и профиль устройства', async () => {
     registerMock.mockResolvedValue(payload);
     const auth = useAuthStore();
 
@@ -76,6 +89,7 @@ describe('stores/auth', () => {
       email: 'vlad@mail.ru',
       password: 'secret123',
       password_confirmation: 'secret123',
+      device: deviceInput,
     });
     expect(auth.isAuthed).toBe(true);
   });
