@@ -265,6 +265,16 @@
   width: max-content;
   max-width: min(520px, calc(100% - 32px));
 }
+.sky-toast-anchor.is-shifted {
+  top: calc(92px + max(env(safe-area-inset-top, 0px), var(--safe-top)));
+}
+.yandex-notice {
+  z-index: 69;
+  width: min(520px, calc(100% - 32px));
+}
+.yandex-notice .sky-toast {
+  width: 100%;
+}
 .sky-toast {
   width: 100%;
   pointer-events: auto;

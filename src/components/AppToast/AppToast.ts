@@ -1,6 +1,7 @@
 import { computed, defineComponent, onBeforeUnmount, ref, watch } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useToastStore } from '@/stores/toast';
+import { yandexNoticeOpen } from '@/composables/useYandexNotice';
 
 const DISMISS_PX = 72;
 
@@ -113,6 +114,6 @@ export default defineComponent({
 
     onBeforeUnmount(() => stopPointer?.());
 
-    return { toast, faceStyle, onPointerDown, runAction: toastStore.runAction };
+    return { toast, noticeOpen: yandexNoticeOpen, faceStyle, onPointerDown, runAction: toastStore.runAction };
   },
 });

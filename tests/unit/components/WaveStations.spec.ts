@@ -25,6 +25,7 @@ vi.mock('@/api/wave', async () => {
   return {
     fetchWaveStations: vi.fn(),
     waveStationId: ref<string | null>(null),
+    waveStationName: ref(''),
   };
 });
 

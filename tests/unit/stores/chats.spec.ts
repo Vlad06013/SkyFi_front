@@ -79,4 +79,37 @@ describe('stores/chats', () => {
     store.reactionRemoved(11, 1);
     expect(store.threadOf(9)[0]?.reactions).toEqual([]);
   });
+
+  it('первое сообщение в пустой переписке остаётся в ленте', async () => {
+    const auth = useAuthStore();
+    auth.user = { id: 1, name: 'Я', email: 'me@skyfi.app', avatar_url: null };
+    useOnlineStore().isOnline = true;
+    const store = useChatsStore();
+    await flushPromises();
+
+    store.setThread(9, []);
+    const sent = message(-1, 1);
+    sent.client_uuid = 'abc';
+    sent.text = 'привет';
+    store.noteSent({
+      id: 9,
+      name: 'Никита',
+      avatar_url: null,
+      is_online: false,
+      last_seen_at: null,
+    }, sent);
+    expect(store.threadOf(9).map((item) => item.text)).toEqual(['привет']);
+
+    const saved = message(12, 1);
+    saved.client_uuid = 'abc';
+    saved.text = 'привет';
+    store.noteSent({
+      id: 9,
+      name: 'Никита',
+      avatar_url: null,
+      is_online: false,
+      last_seen_at: null,
+    }, saved);
+    expect(store.threadOf(9).map((item) => item.id)).toEqual([12]);
+  });
 });

@@ -114,6 +114,7 @@
         <span class="wave-blob wave-blob-c" />
       </div>
       <button v-if="showJoinWave" class="wave-return" type="button" @click="joinWave">В волну</button>
+      <p v-if="stationName && !clipActive" class="wave-station">{{ stationName }}</p>
       <div class="wave-disc" role="button" tabindex="0" aria-label="развернуть плеер" @click="openExpanded">
         <WavePlasma v-if="!clipActive" :playing="playing" :class="{ 'is-on': playing }" />
         <div class="cover" :style="{ background: current ? coverVar(current.source_type) : 'var(--gradient-cover-1)' }">
@@ -137,6 +138,7 @@
         </div>
       </div>
       <div class="wave-name">
+        <p v-if="stationName && clipActive" class="wave-station">{{ stationName }}</p>
         <ClipStrip
           v-if="stripOpen && clipChoices.length"
           class="wave-clip-pop"

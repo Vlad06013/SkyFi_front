@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { http } from '@/api/http';
-import { fetchWaveStations, fetchWaveWindow, postWaveStation, waveStationId } from '@/api/wave';
+import { fetchWaveStations, fetchWaveWindow, postWaveStation, waveStationId, waveStationName } from '@/api/wave';
 import type { TrackSnapshot, WaveStation } from '@/types';
 
 vi.mock('@/api/http', () => ({
@@ -39,6 +39,7 @@ describe('api/wave станции', () => {
     getMock.mockReset();
     postMock.mockReset();
     waveStationId.value = null;
+    waveStationName.value = '';
   });
 
   it('окно запоминает станцию и отдаёт снапшоты', async () => {
@@ -49,6 +50,7 @@ describe('api/wave станции', () => {
     expect(getMock).toHaveBeenCalledWith('wave');
     expect(items).toEqual([{ ...track, played: true }]);
     expect(waveStationId.value).toBe('activity:workout');
+    expect(waveStationName.value).toBe('Тренируюсь');
   });
 
   it('плитки — GET wave/stations как есть', async () => {
@@ -79,5 +81,6 @@ describe('api/wave станции', () => {
     });
     expect(items).toEqual([track]);
     expect(waveStationId.value).toBe('activity:workout');
+    expect(waveStationName.value).toBe('Тренируюсь');
   });
 });

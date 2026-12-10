@@ -1,6 +1,6 @@
 import { computed, defineComponent, nextTick, onBeforeUnmount, onMounted, ref, watch, type CSSProperties } from 'vue';
 import { ApiError } from '@/api/http';
-import { fetchWaveStations, waveStationId } from '@/api/wave';
+import { fetchWaveStations, waveStationId, waveStationName } from '@/api/wave';
 import { usePageRefresh } from '@/composables/usePageRefresh';
 import { resolveUrl } from '@/lib/endpoints';
 import { useOnlineStore } from '@/stores/online';
@@ -212,6 +212,8 @@ export default defineComponent({
     );
 
     watch([tiles, currentId], () => {
+      const selected = tiles.value.find((tile) => tile.id === currentId.value);
+      if (selected?.name) waveStationName.value = selected.name;
       if (drag) return;
       const index = tiles.value.findIndex((tile) => tile.id === currentId.value);
       if (index < 0) return;
@@ -286,9 +288,11 @@ export default defineComponent({
     async function pick(tile: WaveStation) {
       if (busy.value) return;
       const prev = waveStationId.value;
+      const prevName = waveStationName.value;
       busy.value = true;
       pendingId.value = tile.id;
       waveStationId.value = tile.id;
+      waveStationName.value = tile.name;
       let ok = false;
       try {
         ok = await player.selectWaveStation(tile.id);
@@ -298,6 +302,7 @@ export default defineComponent({
       }
       if (!ok) {
         waveStationId.value = prev;
+        waveStationName.value = prevName;
         return;
       }
       if (catalog.value) catalog.value = { ...catalog.value, current_id: tile.id };

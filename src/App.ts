@@ -4,7 +4,9 @@ import { IonApp } from '@ionic/vue';
 import AppConfirm from '@/components/AppConfirm/AppConfirm.vue';
 import AppSplash from '@/components/AppSplash/AppSplash.vue';
 import AppToast from '@/components/AppToast/AppToast.vue';
+import YandexNotice from '@/components/YandexNotice/YandexNotice.vue';
 import OfflineBanner from '@/components/OfflineBanner/OfflineBanner.vue';
+import { bindYandexNotice } from '@/composables/useYandexNotice';
 import { useAppStore } from '@/stores/app';
 import { useOnlineRestoreToast } from '@/composables/useOnlineRestoreToast';
 import { useAppUpdateStore } from '@/stores/app-update';
@@ -12,9 +14,10 @@ import { bindHardwareBack, confirmExit, exitPromptOpen, pushBackOverlay } from '
 
 export default defineComponent({
   name: 'App',
-  components: { IonApp, AppConfirm, AppSplash, AppToast, OfflineBanner },
+  components: { IonApp, AppConfirm, AppSplash, AppToast, YandexNotice, OfflineBanner },
   setup() {
     const app = useAppStore();
+    bindYandexNotice();
     // Тост «Соединение восстановлено» при переходе офлайн → онлайн.
     useOnlineRestoreToast();
     const updates = useAppUpdateStore();

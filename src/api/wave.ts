@@ -5,6 +5,8 @@ import type { AnySnapshot, EchoFields, WaveFeedbackType, WaveItem, WavePayload, 
 
 /** Какая станция сейчас играет. Обновляется из GET /wave и POST /wave/station. */
 export const waveStationId = ref<string | null>(null);
+/** Название выбранной станции для подписи на главной. */
+export const waveStationName = ref('');
 
 /**
  * Окно волны целиком (api.md §14): сервер — источник истины ротации.
@@ -36,6 +38,7 @@ export function isWaveTrackPlayed(snapshot: AnySnapshot) {
 function absorbWave(payload: WavePayload): WaveItem[] {
   rememberWavePlayed(payload.snapshots);
   if (payload.station?.id) waveStationId.value = payload.station.id;
+  if (payload.station?.name) waveStationName.value = payload.station.name;
   return payload.snapshots;
 }
 

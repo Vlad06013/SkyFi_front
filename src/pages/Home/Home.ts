@@ -18,6 +18,7 @@ import { useResolvedClip } from '@/composables/useResolvedClip';
 import { clipBuffering, clipBufferPercent, clipFrameReady, clipSurface, resyncClipAttachment, setHomeClipHost } from '@/composables/useVideoPlayback';
 import { artistsLine, coverForContext, coverVar, sourceTitle, trackCover } from '@/lib/cover';
 import { flashPress } from '@/lib/press-flash';
+import { waveStationName } from '@/api/wave';
 import { resolveUrl } from '@/lib/endpoints';
 import SourceBadge from '@/components/SourceBadge/SourceBadge.vue';
 import WavePlasma from '@/components/WavePlasma/WavePlasma.vue';
@@ -356,6 +357,7 @@ export default defineComponent({
       progressSmooth,
       audioLoading,
       clipActive,
+      stationName: waveStationName,
       clipMode,
       clipChoices,
       clipChoiceId,

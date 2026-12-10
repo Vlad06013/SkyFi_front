@@ -267,6 +267,27 @@ html[data-layout='car'] .wave-page > .wave-arc {
   z-index: 2;
 }
 
+.wave-station {
+  position: relative;
+  z-index: 2;
+  width: min(280px, 100%);
+  margin: 0 0 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: center;
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 1.2;
+  color: var(--color-text-primary);
+  text-shadow: 0 1px 8px rgba(0, 0, 0, .45);
+}
+
+.wave-name .wave-station {
+  margin-bottom: 6px;
+  text-shadow: 0 1px 10px rgba(0, 0, 0, .7);
+}
+
 .wave-name {
   position: relative;
   z-index: 2;

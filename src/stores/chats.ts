@@ -105,13 +105,17 @@ export const useChatsStore = defineStore('chats', () => {
 
   /** Своё отправленное (или эхо сокета) — в ленту и наверх списка. */
   function noteSent(peer: ChatPeer, message: ChatMessage) {
-    const thread = threadOf(peer.id);
-    if (thread.some((item) => item.id === message.id || (message.client_uuid && item.client_uuid === message.client_uuid))) {
-      setThread(peer.id, thread.map((item) => (
-        item.client_uuid && item.client_uuid === message.client_uuid ? message : item
-      )));
-    } else if (thread.length) {
-      setThread(peer.id, [...thread, message]);
+    const loaded = threads.value[peer.id];
+    const open = viewingPeerId.value === peer.id;
+    if (loaded || open) {
+      const thread = loaded ?? [];
+      const known = thread.some((item) => item.id === message.id
+        || (message.client_uuid != null && item.client_uuid === message.client_uuid));
+      setThread(peer.id, known
+        ? thread.map((item) => (
+          item.client_uuid && item.client_uuid === message.client_uuid ? message : item
+        ))
+        : [...thread, message]);
     }
     const prev = conversations.value.find((row) => row.peer.id === peer.id);
     touch(peer, message, prev?.unread_count ?? 0);

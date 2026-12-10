@@ -221,7 +221,11 @@ export default defineComponent({
         if (gen !== generation) return;
         hasMore.value = page.length >= CHAT_PAGE;
         nextPage.value = 2;
-        chats.setThread(id, [...page].reverse());
+        const fresh = [...page].reverse();
+        const pending = chats.threadOf(id).filter((item) => (
+          item.id < 0 && !fresh.some((next) => next.client_uuid != null && next.client_uuid === item.client_uuid)
+        ));
+        chats.setThread(id, [...fresh, ...pending]);
         stick = true;
         await scrollBottom();
         void acknowledge();
