@@ -186,9 +186,9 @@ export default defineComponent({
     const myDeviceUuid = computed(() => devicesStore.myDeviceUuid);
 
     function deviceCaption(device: PlayerDevice) {
-      if (device.device_uuid === myDeviceUuid.value) return 'это устройство';
-      if (device.device_uuid === activeDeviceUuid.value) return '';
-      return 'не активен';
+      const net = device.is_online ? 'онлайн' : 'офлайн';
+      if (device.device_uuid === myDeviceUuid.value) return `это устройство · ${net}`;
+      return net;
     }
 
     async function pickDevice(deviceUuid: string) {

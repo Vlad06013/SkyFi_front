@@ -112,4 +112,24 @@ describe('stores/chats', () => {
     }, saved);
     expect(store.threadOf(9).map((item) => item.id)).toEqual([12]);
   });
+
+  it('список, ушедший до снятия чата, не возвращает его', async () => {
+    let resolveRows: (rows: never[]) => void = () => {};
+    fetchMock.mockReturnValue(new Promise((resolve) => {
+      resolveRows = resolve;
+    }));
+    const auth = useAuthStore();
+    auth.user = { id: 1, name: 'Я', email: 'me@skyfi.app', avatar_url: null };
+    useOnlineStore().isOnline = true;
+    const store = useChatsStore();
+    store.dropPeer(4);
+    resolveRows([{
+      peer: { id: 4, name: 'Аня', avatar_url: null, is_online: false, last_seen_at: null },
+      last_message: null,
+      unread_count: 1,
+    }] as never);
+    await flushPromises();
+    expect(store.conversations).toEqual([]);
+    expect(store.removedPeerId).toBe(4);
+  });
 });

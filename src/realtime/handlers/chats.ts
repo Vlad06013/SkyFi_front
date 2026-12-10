@@ -33,7 +33,7 @@ export function handleChatMessageNew(payload: ChatMessageNewPayload) {
   if (!me || message.sender.id === me || seen) return;
   const body = preview(payload);
   useToastStore().show(message.sender.name, body);
-  notifySocial(message.sender.name, body, { to: 'chat', peerId: message.sender.id });
+  notifySocial();
 }
 
 export function handleChatMessageEdited(payload: ChatMessageEditedPayload) {

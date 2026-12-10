@@ -141,18 +141,7 @@
                 {{ device.name }}
                 <span v-if="deviceCaption(device)" class="osub">{{ deviceCaption(device) }}</span>
               </span>
-              <svg
-                v-if="device.device_uuid === activeDeviceUuid"
-                class="tick"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2.2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              >
-                <path d="M5 12.5 9.5 17 19 7.5" />
-              </svg>
+              <span v-if="device.device_uuid === activeDeviceUuid" class="device-here">играет здесь</span>
             </button>
           </div>
         </template>

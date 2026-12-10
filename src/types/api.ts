@@ -423,6 +423,8 @@ export interface UserSearchItem {
   name: string;
   email: string;
   avatar_url: string | null;
+  /** Живой сокет устройства (api.md §12, presence). */
+  is_online: boolean;
   friendship_status: string | null;
 }
 

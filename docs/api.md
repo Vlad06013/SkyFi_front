@@ -246,17 +246,17 @@ Sanctum-токену и живёт, пока жив токен. Сессия н�
 
 Presence — на сокетах: устройство после коннекта подписывается
 на свой приватный канал `device.{uuid}` (см. §17); подписка =
-онлайн (`is_online: true`, бродкаст `playback.device.connected`
-на переходе), разрыв = офлайн после грейса 60 с без
-переподключения (бродкаст `playback.device.disconnected`;
-краткий флап сокета молчит — ни connected, ни disconnected).
-Свежесть сессии при этом бьётся самим Sanctum: каждый запрос
-по токену обновляет его `last_used_at` (он же `last_seen_at`
-устройства в списках) — отдельного heartbeat-роута нет.
+онлайн (`is_online: true`, бродкаст `playback.device.connected`),
+разрыв = офлайн сразу (бродкаст `playback.device.disconnected`).
+Грейса нет: краткий флап сокета честно отражается парой
+disconnected/connected. Свежесть сессии при этом бьётся самим
+Sanctum: каждый запрос по токену обновляет его `last_used_at`
+(он же `last_seen_at` устройства в списках) — отдельного
+heartbeat-роута нет.
 
 Потеря активного устройства останавливает воспроизведение:
-у активного нет ни живого сокета (разрыв, грейс 60 с прошёл без
-переподключения), ни свежего `last_used_at` его токена (порог
+у активного нет ни живого сокета (разрыв), ни свежего
+`last_used_at` его токена (порог
 90 с, подстраховка планировщиком раз в минуту) — бэк сам
 ставит стейт в stop (`is_playing: false`, позиция сохраняется),
 обнуляет `active_device_id` и шлёт `playback.state.updated` со
@@ -593,9 +593,9 @@ YouTube можно вставить и с `resource=yandex_music&type=audio`,
 |---|---|
 | `POST /request` (30/мин) | `{user_id}` → заявка |
 | `POST /{user}/accept` | → дружба (принять входящую заявку от пользователя) |
-| `DELETE /{user}` | → снять связь: отклонить входящую / отменить исходящую / удалить из друзей |
+| `DELETE /{user}` | → снять связь: отклонить входящую / отменить исходящую / удалить из друзей; заодно стирается вся переписка пары (сообщения обоих направлений и вотермарки прочтения) — писать можно только друзьям |
 | `GET /?section=&q=` | → `{friends, incoming, outgoing}` — секции дружбы одним запросом (без фильтра — все три; `section` ∈ friends\|incoming\|outgoing оставляет одну, остальные пустые; `q` фильтрует по имени собеседника) |
-| `GET /search-users?q=` | → `[{user_id, name, email, avatar_url, friendship_id, friendship_status}]` — `user_id` — id пользователя, `friendship_id` — id заявки; `avatar_url` полный URL (как в профиле) |
+| `GET /search-users?q=` | → `[{user_id, name, email, avatar_url, is_online, friendship_id, friendship_status}]` — `user_id` — id пользователя, `friendship_id` — id заявки; `avatar_url` полный URL (как в профиле); `is_online` — живой сокет устройства (presence, §4) |
 | `GET /{user}` | → профиль друга: `{id, name, email, avatar_url, is_online, friendship}` — шапка чата берёт avatar_url/is_online отсюда (реалтайм — `friend.online`/`friend.offline`/`friend.activity`) |
 | `GET /{user}/now-playing` | → `{is_playing, snapshot\|null}` |
 | `GET /{user}/favorites` | → вкладки избранного друга |
@@ -879,10 +879,10 @@ handshake `POST /broadcasting/auth` — путь на корне origin, вне
 | `friend.queue.item.added` | User.{id} очередника | `{added_by: {id, name}, item: {source_id, title, artists}}` | друг добавил в мою очередь |
 | `friend.activity` | User.{id} каждого друга (личный канал) | `{user_id, is_playing, snapshot: AnySnapshot\|null}` | друг слушает сейчас: lite-версия состояния (позиция и очередь не идут). Клиент подписан на свой канал один раз |
 | `friend.online` | User.{id} каждого друга (личный канал) | `{user_id}` | друг вошёл в онлайн (сокет/сессия). Мгновенное обновление is_online в списках и шапке чата |
-| `friend.offline` | User.{id} каждого друга (личный канал) | `{user_id}` | друг офлайн: logout, удаление сессии, потеря сокета после грейса |
+| `friend.offline` | User.{id} каждого друга (личный канал) | `{user_id}` | друг офлайн: logout, удаление сессии, разрыв сокета |
 | `playback.device.connected` | User.{id} | `{device, origin_device_id}` | начало сессии (register/login/QR-вход); переход устройства в онлайн по сокету (presence) |
 | `playback.device.changed` | User.{id} | `{device_uuid, origin_device_id}` | смена активного устройства |
-| `playback.device.disconnected` | User.{id} | `{device_uuid, device_name, origin_device_id, command_id}` | logout; удаление устройства с пульта; устройство офлайн по сокету (разрыв + грейс 60 с) |
+| `playback.device.disconnected` | User.{id} | `{device_uuid, device_name, origin_device_id, command_id}` | logout; удаление устройства с пульта; устройство офлайн по сокету (разрыв, сразу) |
 | `friendship.request.sent` | получатель | дружба целиком `{id, sender{...}, receiver{...}, status}` | заявка |
 | `friendship.request.accepted` | отправитель | то же | принята |
 | `friendship.removed` | оба участника, каждому свой канал `User.{id}` | `{user_id, status}` | связь снята: `user_id` — собеседник, которого убрать из списка; `status` — какой она была (`ACCEPTED` — друг, `PENDING` — заявка). Приходит и тому, кто удалил (другие его устройства), и второй стороне |

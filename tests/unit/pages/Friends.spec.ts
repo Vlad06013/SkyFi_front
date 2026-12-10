@@ -47,6 +47,7 @@ function searchItem(patch: Partial<UserSearchItem>): UserSearchItem {
     name: '',
     email: '',
     avatar_url: null,
+    is_online: false,
     friendship_status: null,
     ...patch,
   };

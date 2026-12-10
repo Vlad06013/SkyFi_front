@@ -18,7 +18,6 @@ import { useAppStore } from '@/stores/app';
 import { useDevicesStore } from '@/stores/devices';
 import { useOnlineStore } from '@/stores/online';
 import { bindImageRetry } from '@/lib/image-retry';
-import { initSocialNotifications } from '@/lib/notify';
 import { initPushNotifications } from '@/lib/push';
 import { endpointReady } from '@/lib/endpoints';
 import { hydrateStreamCache } from '@/lib/stream-url-cache';
@@ -101,8 +100,6 @@ void useLayoutStore(pinia)
         useStreamPrefetch();
         // Картинки, упавшие в офлайне, догружаем на возврате сети.
         bindImageRetry();
-        // Соц-уведомления: канал и разрешение на нативе (баг 26).
-        initSocialNotifications(router);
         // FCM: каналы chat/friends, токен на бэк, тап в чат или профиль заявки.
         initPushNotifications(router);
         // DEV-диагностика: доступ из консоли (window.__player/__devices/__clipVideo).

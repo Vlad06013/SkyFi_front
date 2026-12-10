@@ -178,4 +178,23 @@ describe('stores/friends', () => {
     expect(store.friends).toHaveLength(0);
     expect(store.loaded).toBe(false);
   });
+
+  it('обзор, ушедший до friend.online, не возвращает друга в офлайн', async () => {
+    let release: (value: unknown) => void = () => undefined;
+    overviewMock.mockReturnValue(new Promise((resolve) => {
+      release = resolve;
+    }));
+    authAsMe();
+    const store = useFriendsStore();
+    await flushPromises();
+    store.setOnline(3, true);
+
+    const row = makeFriendship(1, 1, 3);
+    row.receiver.is_online = false;
+    release({ friends: [row], incoming: [], outgoing: [] });
+    await flushPromises();
+
+    expect(store.isUserOnline(3)).toBe(true);
+    expect(store.friends[0]?.user.is_online).toBe(true);
+  });
 });

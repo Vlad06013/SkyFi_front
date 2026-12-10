@@ -9,6 +9,13 @@
   cursor: pointer;
 }
 
+.device-here {
+  flex-shrink: 0;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--color-accent);
+}
+
 .friend-act {
   width: 18px;
   height: 18px;

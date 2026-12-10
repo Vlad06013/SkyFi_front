@@ -1,5 +1,4 @@
 import { Capacitor } from '@capacitor/core';
-import { LocalNotifications } from '@capacitor/local-notifications';
 import { PushNotifications } from '@capacitor/push-notifications';
 import type { PushNotificationSchema } from '@capacitor/push-notifications';
 import { watch } from 'vue';
@@ -13,12 +12,8 @@ import { useChatsStore } from '@/stores/chats';
 /**
  * FCM на Android (дев и прод). Каналы шторки — chat и friends (api.md §13).
  * Токен уходит на POST /player/devices/push-token при старте и на ротации.
- * Системный показ в фоне делает Firebase. На экране плагин сам баннер не
- * ставит: рисуем локальное уведомление, кроме чата, который уже открыт.
+ * Системный показ делает Firebase. Локальную копию в шторку не ставим.
  */
-
-const ICON = 'ic_stat_skyfi';
-const ICON_COLOR = '#1ED760';
 
 export type PushTarget =
   | { to: 'chat'; peerId: number }
@@ -27,12 +22,6 @@ export type PushTarget =
 let started = false;
 let latestToken: string | null = null;
 let postedToken: string | null = null;
-let idSeq = 0;
-
-function freshNotificationId(): number {
-  idSeq = (idSeq + 1) % 100;
-  return (Date.now() + idSeq) % 2_147_483_000;
-}
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   if (!value || typeof value !== 'object') return null;
@@ -109,29 +98,11 @@ async function publish(token: string): Promise<void> {
 
 function onReceived(router: Router, notification: PushNotificationSchema): void {
   const target = parsePushData(notification.data);
-  if (!target) return;
-  if (target.to === 'chat' && shouldSuppressChatPush(target.peerId, chatState(router))) {
-    if (notification.id) {
-      void PushNotifications.removeDeliveredNotifications({
-        notifications: [notification],
-      }).catch(() => undefined);
-    }
-    return;
-  }
-  const title = notification.title?.trim()
-    || (target.to === 'chat' ? 'Сообщение' : 'Заявка в друзья');
-  const body = notification.body?.trim()
-    || (target.to === 'friend' ? 'Хочет добавить вас в друзья.' : '');
-  void LocalNotifications.schedule({
-    notifications: [{
-      id: freshNotificationId(),
-      title,
-      body,
-      channelId: target.to === 'chat' ? 'chat' : 'friends',
-      smallIcon: ICON,
-      iconColor: ICON_COLOR,
-      extra: toSocial(target),
-    }],
+  if (!target || target.to !== 'chat') return;
+  if (!shouldSuppressChatPush(target.peerId, chatState(router))) return;
+  if (!notification.id) return;
+  void PushNotifications.removeDeliveredNotifications({
+    notifications: [notification],
   }).catch(() => undefined);
 }
 

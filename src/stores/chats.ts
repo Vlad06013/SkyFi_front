@@ -26,6 +26,12 @@ export const useChatsStore = defineStore('chats', () => {
   const typing = ref<Record<number, true>>({});
   const typingTimers = new Map<number, ReturnType<typeof setTimeout>>();
   const threads = ref<Record<number, ChatMessage[]>>({});
+  /** Кого снял friendship.removed. Страница чата уходит в список, если это она. */
+  const removedPeerId = ref<number | null>(null);
+  const removedTick = ref(0);
+  /** Момент снятия. Ответ списка, ушедший раньше, этого человека не возвращает. */
+  const droppedAt = new Map<number, number>();
+  let listClock = 0;
 
   const unreadTotal = computed(() =>
     conversations.value.reduce((sum, row) => sum + Math.max(0, row.unread_count), 0),
@@ -43,21 +49,66 @@ export const useChatsStore = defineStore('chats', () => {
     for (const timer of typingTimers.values()) clearTimeout(timer);
     typingTimers.clear();
     threads.value = {};
+    removedPeerId.value = null;
+    removedTick.value = 0;
+    droppedAt.clear();
+    listClock = 0;
+  }
+
+  function withoutFreshDrops(rows: ChatConversation[], stamp: number): ChatConversation[] {
+    return rows.filter((row) => {
+      const at = droppedAt.get(row.peer.id);
+      if (at == null) return true;
+      if (at > stamp) return false;
+      droppedAt.delete(row.peer.id);
+      return true;
+    });
+  }
+
+  /** friendship.removed: чат с этим человеком удалён на сервере. */
+  function dropPeer(userId: number) {
+    if (!Number.isFinite(userId)) return;
+    conversations.value = conversations.value.filter((row) => row.peer.id !== userId);
+    if (Object.prototype.hasOwnProperty.call(threads.value, userId)) {
+      const next = { ...threads.value };
+      delete next[userId];
+      threads.value = next;
+    }
+    if (Object.prototype.hasOwnProperty.call(readByPeer.value, userId)) {
+      const next = { ...readByPeer.value };
+      delete next[userId];
+      readByPeer.value = next;
+    }
+    const timer = typingTimers.get(userId);
+    if (timer) clearTimeout(timer);
+    typingTimers.delete(userId);
+    if (typing.value[userId]) {
+      const next = { ...typing.value };
+      delete next[userId];
+      typing.value = next;
+    }
+    if (viewingPeerId.value === userId) viewingPeerId.value = null;
+    listClock += 1;
+    droppedAt.set(userId, listClock);
+    removedPeerId.value = userId;
+    removedTick.value += 1;
   }
 
   async function ensure(force = false) {
     if (loading.value) return;
     if (loaded.value && !force) return;
     loading.value = true;
+    const presence = useFriendsStore();
+    const stamp = presence.presenceStamp();
+    const listStamp = listClock;
     try {
       const rows = await fetchChats(1);
-      conversations.value = rows;
+      conversations.value = withoutFreshDrops(rows, listStamp);
       page.value = 1;
       hasMore.value = rows.length >= CHAT_PAGE;
       loaded.value = true;
       failed.value = false;
-      const presence = useFriendsStore();
-      for (const row of rows) presence.setOnline(row.peer.id, row.peer.is_online === true);
+      for (const row of rows) presence.setOnlineFromHttp(row.peer.id, row.peer.is_online === true, stamp);
     } catch {
       failed.value = true;
     } finally {
@@ -68,14 +119,16 @@ export const useChatsStore = defineStore('chats', () => {
   async function loadMore() {
     if (loading.value || !hasMore.value) return;
     loading.value = true;
+    const presence = useFriendsStore();
+    const stamp = presence.presenceStamp();
+    const listStamp = listClock;
     try {
       const next = page.value + 1;
       const rows = await fetchChats(next);
       const known = new Set(conversations.value.map((row) => row.peer.id));
-      const fresh = rows.filter((row) => !known.has(row.peer.id));
+      const fresh = withoutFreshDrops(rows, listStamp).filter((row) => !known.has(row.peer.id));
       conversations.value = [...conversations.value, ...fresh];
-      const presence = useFriendsStore();
-      for (const row of fresh) presence.setOnline(row.peer.id, row.peer.is_online === true);
+      for (const row of fresh) presence.setOnlineFromHttp(row.peer.id, row.peer.is_online === true, stamp);
       page.value = next;
       hasMore.value = rows.length >= CHAT_PAGE;
     } catch {
@@ -305,6 +358,9 @@ export const useChatsStore = defineStore('chats', () => {
     noteTyping,
     isTyping,
     clearUnread,
+    dropPeer,
+    removedPeerId,
+    removedTick,
     reset,
   };
 });

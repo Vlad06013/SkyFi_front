@@ -23,12 +23,6 @@ vi.mock('@capacitor/push-notifications', () => ({
   },
 }));
 
-vi.mock('@capacitor/local-notifications', () => ({
-  LocalNotifications: {
-    schedule: vi.fn(async () => undefined),
-  },
-}));
-
 vi.mock('@/lib/device', () => ({
   ensureDevice: vi.fn(async () => ({ uuid: 'dev-1' })),
 }));
@@ -38,14 +32,12 @@ vi.mock('@/api/devices', () => ({
 }));
 
 import { PushNotifications } from '@capacitor/push-notifications';
-import { LocalNotifications } from '@capacitor/local-notifications';
 import { registerPushToken } from '@/api/devices';
 import { initPushNotifications, parsePushData, shouldSuppressChatPush } from '@/lib/push';
 import { useAuthStore } from '@/stores/auth';
 import { useChatsStore } from '@/stores/chats';
 
 const registerMock = vi.mocked(registerPushToken);
-const scheduleMock = vi.mocked(LocalNotifications.schedule);
 const removeMock = vi.mocked(PushNotifications.removeDeliveredNotifications);
 const createChannelMock = vi.mocked(PushNotifications.createChannel);
 
@@ -133,23 +125,7 @@ describe('lib/push', () => {
       data: { type: 'chat.message', peer_id: '9', message_id: '3' },
     });
     await flush();
-    expect(scheduleMock).not.toHaveBeenCalled();
     expect(removeMock).toHaveBeenCalled();
-
-    route.name = 'home';
-    route.params = {};
-    route.fullPath = '/home';
-    useChatsStore().viewingPeerId = null;
-    listeners.get('pushNotificationReceived')?.({
-      id: 'n2',
-      title: 'Аня',
-      body: 'ещё',
-      data: { type: 'chat.message', peer_id: '9', message_id: '4' },
-    });
-    await flush();
-    expect(scheduleMock).toHaveBeenCalledWith(expect.objectContaining({
-      notifications: [expect.objectContaining({ channelId: 'chat', extra: { to: 'chat', peerId: 9 } })],
-    }));
 
     listeners.get('pushNotificationActionPerformed')?.({
       actionId: 'tap',

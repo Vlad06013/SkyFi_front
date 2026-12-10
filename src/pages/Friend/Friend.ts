@@ -82,6 +82,7 @@ export default defineComponent({
       const id = userId.value;
       if (!Number.isFinite(id)) return;
       const gen = ++generation;
+      const stamp = friendsStore.presenceStamp();
       loading.value = true;
       loadError.value = null;
       try {
@@ -93,7 +94,7 @@ export default defineComponent({
         ]);
         if (gen !== generation) return;
         profile.value = nextProfile;
-        if (typeof nextProfile.is_online === 'boolean') friendsStore.setOnline(id, nextProfile.is_online);
+        if (typeof nextProfile.is_online === 'boolean') friendsStore.setOnlineFromHttp(id, nextProfile.is_online, stamp);
         nowPlaying.value = nextNowPlaying;
         favoritesData.value = nextFavorites;
       } catch (cause) {

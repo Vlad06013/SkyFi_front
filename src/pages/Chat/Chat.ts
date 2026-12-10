@@ -580,6 +580,12 @@ export default defineComponent({
     });
 
     usePageRefresh(() => load());
+    watch(() => chats.removedTick, () => {
+      const id = chats.removedPeerId;
+      if (id == null || id !== userId.value) return;
+      if (route.name !== 'chat' || Number(route.params.id) !== id) return;
+      void router.replace('/chats');
+    }, { flush: 'sync' });
     onMounted(() => {
       document.addEventListener('visibilitychange', onVisibility);
       document.addEventListener('keydown', onMenuKey);

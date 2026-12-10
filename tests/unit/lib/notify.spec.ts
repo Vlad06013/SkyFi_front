@@ -2,20 +2,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import type { Router } from 'vue-router';
 
-vi.mock('@capacitor/core', () => ({
-  Capacitor: { isNativePlatform: () => false, getPlatform: () => 'web' },
-}));
-
-vi.mock('@capacitor/local-notifications', () => ({
-  LocalNotifications: {
-    addListener: vi.fn(),
-    checkPermissions: vi.fn(),
-    requestPermissions: vi.fn(),
-    createChannel: vi.fn(),
-    schedule: vi.fn(),
-  },
-}));
-
 import { ackQueueReveal, queueRevealPending } from '@/lib/player-reveal';
 import { openSocialTarget } from '@/lib/notify';
 import { usePlayerStore } from '@/stores/player';

@@ -6,7 +6,9 @@ import {
   handleFriendshipRequestAccepted,
   handleFriendshipRequestSent,
   handleFriendActivity,
+  handleFriendPresence,
 } from '@/realtime/handlers/social';
+import { useChatsStore } from '@/stores/chats';
 import { useFriendsStore } from '@/stores/friends';
 import { usePlayerStore } from '@/stores/player';
 import { useToastStore } from '@/stores/toast';
@@ -78,13 +80,30 @@ describe('realtime/handlers/social', () => {
       { user: { id: 5, name: 'Катя', avatar_url: null, current_snapshot: null }, live: null, watching: false, playing: null },
     ];
 
+    const chats = useChatsStore();
+    chats.conversations = [{
+      peer: { id: 4, name: 'Аня', avatar_url: null, is_online: true, last_seen_at: null },
+      last_message: null,
+      unread_count: 2,
+    }];
+    chats.setThread(4, []);
+    chats.viewingPeerId = 4;
+    chats.noteTyping(4);
+    chats.readByPeer = { 4: 10 };
+
     handleFriendshipRemoved({ user_id: 4, status: 'ACCEPTED' });
-    handleFriendshipRemoved({ user_id: 5, status: 'PENDING' });
+    handleFriendshipRemoved({ user_id: '5' as unknown as number, status: 'PENDING' });
 
     expect(store.friends).toHaveLength(0);
     expect(store.outgoing).toHaveLength(0);
     expect(store.removedUserIds).toEqual([4, 5]);
     expect(toast.toast).toBeNull();
+    expect(chats.conversations).toHaveLength(0);
+    expect(chats.threadOf(4)).toEqual([]);
+    expect(chats.viewingPeerId).toBeNull();
+    expect(chats.isTyping(4)).toBe(false);
+    expect(chats.readByPeer[4]).toBeUndefined();
+    expect(chats.removedPeerId).toBe(5);
   });
 
   it('friendship.removed до загрузки списков ничего не трогает', () => {
@@ -153,5 +172,32 @@ describe('realtime/handlers/social', () => {
     handleFriendActivity({ user_id: 9, is_playing: false, snapshot: null });
     expect(store.friends[0]?.user.current_snapshot).toBeNull();
     expect(store.friends[0]?.live).toBeNull();
+  });
+
+  it('friend.online ставит онлайн в заявке и в чате, строковый user_id тоже', () => {
+    const friends = useFriendsStore();
+    const chats = useChatsStore();
+    friends.loaded = true;
+    friends.incoming = [{
+      user: { id: 9, name: 'Аня', avatar_url: null, current_snapshot: null, is_online: false },
+      live: null,
+      watching: false,
+      playing: null,
+    }];
+    chats.conversations = [{
+      peer: { id: 9, name: 'Аня', avatar_url: null, is_online: false, last_seen_at: null },
+      last_message: null,
+      unread_count: 0,
+    }];
+
+    handleFriendPresence({ user_id: '9' } as never, true);
+
+    expect(friends.isUserOnline(9)).toBe(true);
+    expect(friends.incoming[0]?.user.is_online).toBe(true);
+    expect(chats.conversations[0]?.peer.is_online).toBe(true);
+
+    handleFriendPresence({ user_id: 9 }, false);
+    expect(friends.isUserOnline(9)).toBe(false);
+    expect(friends.incoming[0]?.user.is_online).toBe(false);
   });
 });

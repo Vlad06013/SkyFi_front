@@ -59,12 +59,18 @@ export const useFriendsStore = defineStore('friends', () => {
   const removedUserIds = ref<number[]>([]);
   /** Единый онлайн друзей: списки, деталка и чаты читают отсюда. */
   const onlineByUser = ref<Record<number, boolean>>({});
+  /**
+   * Сокет новее запроса, который стартовал раньше. Иначе GET /friends
+   * или GET /chats, ушедший пока друг был офлайн, затирает friend.online.
+   */
+  let presenceEpoch = 0;
+  const socketAt = new Map<number, number>();
 
   function asList(items: FriendshipPayload[] | null | undefined): FriendshipPayload[] {
     return Array.isArray(items) ? items : [];
   }
 
-  function applyOverview(payload: FriendshipOverviewPayload | null | undefined) {
+  function applyOverview(payload: FriendshipOverviewPayload | null | undefined, stamp: number) {
     const id = auth.user?.id;
     friends.value = asList(payload?.friends).map((item) => toEntry(item, id));
     incoming.value = asList(payload?.incoming).map((item) => toEntry(item, id));
@@ -73,17 +79,53 @@ export const useFriendsStore = defineStore('friends', () => {
     overviewTick.value += 1;
     removedUserIds.value = [];
     for (const entry of [...friends.value, ...incoming.value, ...outgoing.value]) {
-      if (typeof entry.user.is_online === 'boolean') setOnline(entry.user.id, entry.user.is_online);
+      if (typeof entry.user.is_online === 'boolean') setOnlineFromHttp(entry.user.id, entry.user.is_online, stamp);
+    }
+    syncListsToMap();
+  }
+
+  function paintList(list: typeof friends, userId: number, online: boolean) {
+    const next = list.value.map((entry) => (
+      entry.user.id === userId && entry.user.is_online !== online
+        ? { ...entry, user: { ...entry.user, is_online: online } }
+        : entry
+    ));
+    if (next.some((entry, index) => entry !== list.value[index])) list.value = next;
+  }
+
+  function writeOnline(userId: number, online: boolean) {
+    onlineByUser.value = { ...onlineByUser.value, [userId]: online };
+    paintList(friends, userId, online);
+    paintList(incoming, userId, online);
+    paintList(outgoing, userId, online);
+  }
+
+  function syncListsToMap() {
+    for (const list of [friends, incoming, outgoing]) {
+      const next = list.value.map((entry) => {
+        const known = onlineByUser.value[entry.user.id];
+        if (typeof known !== 'boolean' || entry.user.is_online === known) return entry;
+        return { ...entry, user: { ...entry.user, is_online: known } };
+      });
+      if (next.some((entry, index) => entry !== list.value[index])) list.value = next;
     }
   }
 
+  /** Момент для GET: ответ старше сокета этот онлайн не перезаписывает. */
+  function presenceStamp(): number {
+    return presenceEpoch;
+  }
+
+  /** friend.online / friend.offline и свежий payload заявки. */
   function setOnline(userId: number, online: boolean) {
-    onlineByUser.value = { ...onlineByUser.value, [userId]: online };
-    for (const list of [friends, incoming, outgoing]) {
-      for (const entry of list.value) {
-        if (entry.user.id === userId) entry.user.is_online = online;
-      }
-    }
+    socketAt.set(userId, ++presenceEpoch);
+    writeOnline(userId, online);
+  }
+
+  /** is_online из GET, стартовавшего на stamp. Сокет после старта важнее. */
+  function setOnlineFromHttp(userId: number, online: boolean, stamp: number) {
+    if ((socketAt.get(userId) ?? 0) > stamp) return;
+    writeOnline(userId, online);
   }
 
   function isUserOnline(userId: number): boolean {
@@ -97,13 +139,16 @@ export const useFriendsStore = defineStore('friends', () => {
    * Дедуп: вотчер (authed+online) может перефired, пока первый запрос в полёте.
    */
   async function fetchAll() {
-    fetchAllPromise ??= fetchFriendshipOverview()
-      .then((overview) => {
-        applyOverview(overview);
-      })
-      .finally(() => {
-        fetchAllPromise = null;
-      });
+    if (!fetchAllPromise) {
+      const stamp = presenceEpoch;
+      fetchAllPromise = fetchFriendshipOverview()
+        .then((overview) => {
+          applyOverview(overview, stamp);
+        })
+        .finally(() => {
+          fetchAllPromise = null;
+        });
+    }
     return fetchAllPromise;
   }
 
@@ -179,6 +224,7 @@ export const useFriendsStore = defineStore('friends', () => {
     if (!incoming.value.some((item) => item.user.id === entry.user.id)) {
       incoming.value = [entry, ...incoming.value];
     }
+    if (typeof entry.user.is_online === 'boolean') setOnline(entry.user.id, entry.user.is_online);
   }
 
   /** Сокет friendship.request.accepted: мою заявку приняли — outgoing → friends. */
@@ -189,6 +235,7 @@ export const useFriendsStore = defineStore('friends', () => {
     if (!friends.value.some((item) => item.user.id === entry.user.id)) {
       friends.value = [entry, ...friends.value];
     }
+    if (typeof entry.user.is_online === 'boolean') setOnline(entry.user.id, entry.user.is_online);
     forgetRemoved(entry.user.id);
   }
 
@@ -260,6 +307,8 @@ export const useFriendsStore = defineStore('friends', () => {
     applyRemoved,
     applyFriendActivity,
     setOnline,
+    setOnlineFromHttp,
+    presenceStamp,
     isUserOnline,
   };
 });
