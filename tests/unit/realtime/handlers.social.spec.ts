@@ -5,10 +5,11 @@ import {
   handleFriendshipRemoved,
   handleFriendshipRequestAccepted,
   handleFriendshipRequestSent,
-  handleShareSent,
+  handleFriendActivity,
+  handleFriendPresence,
 } from '@/realtime/handlers/social';
+import { useChatsStore } from '@/stores/chats';
 import { useFriendsStore } from '@/stores/friends';
-import { useNotificationsStore } from '@/stores/notifications';
 import { usePlayerStore } from '@/stores/player';
 import { useToastStore } from '@/stores/toast';
 import * as queueApi from '@/api/queue';
@@ -59,7 +60,7 @@ describe('realtime/handlers/social', () => {
     const store = useFriendsStore();
     const toast = useToastStore();
     store.loaded = true;
-    store.outgoing = [{ user: friendship(7, 1).sender, live: null, watching: false }];
+    store.outgoing = [{ user: friendship(7, 1).sender, live: null, watching: false, playing: null }];
 
     handleFriendshipRequestAccepted({ friendship: friendship(7, 1, 'ACCEPTED') });
 
@@ -73,19 +74,36 @@ describe('realtime/handlers/social', () => {
     const toast = useToastStore();
     store.loaded = true;
     store.friends = [
-      { user: { id: 4, name: 'Аня', avatar_url: null, current_snapshot: null }, live: null, watching: false },
+      { user: { id: 4, name: 'Аня', avatar_url: null, current_snapshot: null }, live: null, watching: false, playing: null },
     ];
     store.outgoing = [
-      { user: { id: 5, name: 'Катя', avatar_url: null, current_snapshot: null }, live: null, watching: false },
+      { user: { id: 5, name: 'Катя', avatar_url: null, current_snapshot: null }, live: null, watching: false, playing: null },
     ];
 
+    const chats = useChatsStore();
+    chats.conversations = [{
+      peer: { id: 4, name: 'Аня', avatar_url: null, is_online: true, last_seen_at: null },
+      last_message: null,
+      unread_count: 2,
+    }];
+    chats.setThread(4, []);
+    chats.viewingPeerId = 4;
+    chats.noteTyping(4);
+    chats.readByPeer = { 4: 10 };
+
     handleFriendshipRemoved({ user_id: 4, status: 'ACCEPTED' });
-    handleFriendshipRemoved({ user_id: 5, status: 'PENDING' });
+    handleFriendshipRemoved({ user_id: '5' as unknown as number, status: 'PENDING' });
 
     expect(store.friends).toHaveLength(0);
     expect(store.outgoing).toHaveLength(0);
     expect(store.removedUserIds).toEqual([4, 5]);
     expect(toast.toast).toBeNull();
+    expect(chats.conversations).toHaveLength(0);
+    expect(chats.threadOf(4)).toEqual([]);
+    expect(chats.viewingPeerId).toBeNull();
+    expect(chats.isTyping(4)).toBe(false);
+    expect(chats.readByPeer[4]).toBeUndefined();
+    expect(chats.removedPeerId).toBe(5);
   });
 
   it('friendship.removed до загрузки списков ничего не трогает', () => {
@@ -95,7 +113,7 @@ describe('realtime/handlers/social', () => {
       {
         user: { id: 4, name: 'Аня', avatar_url: null, current_snapshot: null },
         live: null,
-        watching: false,
+        watching: false, playing: null,
       },
     ];
 
@@ -120,29 +138,66 @@ describe('realtime/handlers/social', () => {
     expect(usePlayerStore().queueLoaded).toBe(true);
   });
 
-  it('share.sent: шара в панель уведомлений + тост с именем и названием', () => {
-    const toast = useToastStore();
-    const notifications = useNotificationsStore();
-    handleShareSent({
-      share_id: 2,
-      sender: { id: 9, name: 'Никита' },
-      snapshot: {
-        type: 'track',
-        source_type: 'yandex_music',
-        source_id: '1',
-        title: 'Радиотишина',
-        artists: [{ name: 'завтра' }],
-        duration_ms: null,
-        cover_url: null,
-        album: null,
-        stream_url: null,
+  it('friend.activity оставляет снапшот на паузе и гасит пустой плеер', () => {
+    const store = useFriendsStore();
+    store.friends = [{
+      user: {
+        id: 9,
+        name: 'Никита',
+        avatar_url: null,
+        current_snapshot: null,
+        is_online: true,
       },
-    });
+      live: null,
+      watching: false,
+      playing: null,
+    }];
+    const snapshot = {
+      type: 'track' as const,
+      source_type: 'yandex_music' as const,
+      source_id: '1',
+      title: 'Радиотишина',
+      artists: [{ name: 'завтра' }],
+      duration_ms: null,
+      cover_url: null,
+      album: null,
+      stream_url: null,
+    };
+    handleFriendActivity({ user_id: 9, is_playing: true, snapshot });
+    expect(store.friends[0]?.user.current_snapshot).toMatchObject({ title: 'Радиотишина' });
+    handleFriendActivity({ user_id: 9, is_playing: false, snapshot });
+    expect(store.friends[0]?.user.current_snapshot).toMatchObject({ title: 'Радиотишина' });
+    expect(store.friends[0]?.playing).toBe(false);
+    expect(store.friends[0]?.live).toBe('Радиотишина · завтра');
+    handleFriendActivity({ user_id: 9, is_playing: false, snapshot: null });
+    expect(store.friends[0]?.user.current_snapshot).toBeNull();
+    expect(store.friends[0]?.live).toBeNull();
+  });
 
-    expect(toast.toast?.title).toBe('Радиотишина');
-    expect(toast.toast?.who).toBe('Никита поделился');
-    expect(notifications.shares).toHaveLength(1);
-    expect(notifications.shares[0]).toMatchObject({ id: 2, senderName: 'Никита', unread: true });
-    expect(notifications.unreadCount).toBe(1);
+  it('friend.online ставит онлайн в заявке и в чате, строковый user_id тоже', () => {
+    const friends = useFriendsStore();
+    const chats = useChatsStore();
+    friends.loaded = true;
+    friends.incoming = [{
+      user: { id: 9, name: 'Аня', avatar_url: null, current_snapshot: null, is_online: false },
+      live: null,
+      watching: false,
+      playing: null,
+    }];
+    chats.conversations = [{
+      peer: { id: 9, name: 'Аня', avatar_url: null, is_online: false, last_seen_at: null },
+      last_message: null,
+      unread_count: 0,
+    }];
+
+    handleFriendPresence({ user_id: '9' } as never, true);
+
+    expect(friends.isUserOnline(9)).toBe(true);
+    expect(friends.incoming[0]?.user.is_online).toBe(true);
+    expect(chats.conversations[0]?.peer.is_online).toBe(true);
+
+    handleFriendPresence({ user_id: 9 }, false);
+    expect(friends.isUserOnline(9)).toBe(false);
+    expect(friends.incoming[0]?.user.is_online).toBe(false);
   });
 });

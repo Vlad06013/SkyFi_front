@@ -2,7 +2,6 @@ import { computed, defineComponent, onBeforeUnmount, onMounted, ref, watch } fro
 import { useRoute } from 'vue-router';
 import MiniPlayer from '@/components/MiniPlayer/MiniPlayer.vue';
 import TabBar from '@/components/TabBar/TabBar.vue';
-import NotificationPanel from '@/components/NotificationPanel/NotificationPanel.vue';
 import NowPlaying from '@/components/NowPlaying/NowPlaying.vue';
 import { refreshActivePage } from '@/composables/usePageRefresh';
 import { useAppUpdateStore } from '@/stores/app-update';
@@ -12,7 +11,7 @@ import { bindTvRemote } from '@/lib/tv-remote';
 
 export default defineComponent({
   name: 'TabsLayout',
-  components: { MiniPlayer, TabBar, NotificationPanel, NowPlaying },
+  components: { MiniPlayer, TabBar, NowPlaying },
   setup() {
     const route = useRoute();
     const isHome = computed(() => route.path === '/home');
@@ -26,6 +25,7 @@ export default defineComponent({
     let pullStartX = 0;
     let pullTracking = false;
     let pullArmed = false;
+    let pullTarget: EventTarget | null = null;
 
     const pullReady = computed(() => !refreshing.value && pull.value >= PULL_THRESHOLD);
     const pullLabel = computed(() => {
@@ -33,13 +33,29 @@ export default defineComponent({
       return pullReady.value ? 'Отпустите, чтобы обновить' : 'Потяните, чтобы обновить';
     });
 
+    function overflowsY(el: HTMLElement): boolean {
+      if (el.scrollHeight <= el.clientHeight + 1) return false;
+      const oy = getComputedStyle(el).overflowY;
+      return oy === 'auto' || oy === 'scroll' || oy === 'overlay';
+    }
+
+    /** Жест только у верхнего края. Внутренний скролл (лента чата) не у края — это прокрутка. */
+    function pullBlocked(target: EventTarget | null, boundary: HTMLElement): boolean {
+      if (target instanceof Element && target.closest('.grip, .chat-compose')) return true;
+      let node: Element | null = target instanceof Element ? target : null;
+      while (node && node !== boundary) {
+        if (node instanceof HTMLElement && node.scrollTop > 0 && overflowsY(node)) return true;
+        node = node.parentElement;
+      }
+      return boundary.scrollTop > 0;
+    }
+
     function onPullStart(event: TouchEvent) {
       if (refreshing.value) return;
       const el = bodyEl.value;
       const touch = event.touches[0];
-      if (!el || !touch || el.scrollTop > 0) return;
-      const target = event.target;
-      if (target instanceof Element && target.closest('input, textarea, .grip')) return;
+      if (!el || !touch || pullBlocked(event.target, el)) return;
+      pullTarget = event.target;
       pullStartY = touch.clientY;
       pullStartX = touch.clientX;
       pullTracking = true;
@@ -51,7 +67,7 @@ export default defineComponent({
       const el = bodyEl.value;
       const touch = event.touches[0];
       if (!el || !touch) return;
-      if (el.scrollTop > 0) {
+      if (pullBlocked(pullTarget, el)) {
         pullTracking = false;
         pull.value = 0;
         return;
@@ -91,6 +107,9 @@ export default defineComponent({
 
     onMounted(() => {
       bodyEl.value?.addEventListener('touchmove', onPullMove, { passive: false });
+    });
+    onBeforeUnmount(() => {
+      bodyEl.value?.removeEventListener('touchmove', onPullMove);
     });
 
     const player = usePlayerStore();

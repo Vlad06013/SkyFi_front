@@ -61,12 +61,22 @@
 }
 
 .sky-dock .mini-player { margin-bottom: clamp(4px, 0.9dvh, 8px); width: 100%; }
-.sky-dock .tabbar { margin: 0; }
+.sky-dock .tabbar {
+  margin: 0;
+  box-shadow:
+    0 0 0 1px rgba(30, 215, 96, 0.2),
+    0 0 14px rgba(30, 215, 96, 0.16);
+}
 
 .sky-shell.is-wave .sky-body {
   overflow: hidden;
   display: flex;
   flex-direction: column;
+}
+
+.sky-shell.is-wave .sky-body > .wave-page {
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 .sky-shell.is-wave .wave-stage { flex: 1; }
@@ -79,6 +89,11 @@
   background: none;
   border: 0;
   padding: 0;
+}
+
+/* Позже kit.css: inherit иначе гасит .tab.on, и открытая вкладка не зелёная. */
+.tabbar .tab.on {
+  color: var(--color-accent);
 }
 
 .chip { cursor: pointer; }
@@ -255,12 +270,36 @@
   width: max-content;
   max-width: min(520px, calc(100% - 32px));
 }
+.sky-toast-anchor.is-shifted {
+  top: calc(92px + max(env(safe-area-inset-top, 0px), var(--safe-top)));
+}
+.yandex-notice {
+  z-index: 69;
+  width: min(520px, calc(100% - 32px));
+}
+.yandex-notice .sky-toast {
+  width: 100%;
+}
 .sky-toast {
   width: 100%;
   pointer-events: auto;
   touch-action: pan-y;
   align-items: center;
 }
+.sky-toast > div {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+}
+.sky-toast strong,
+.sky-toast .who {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.sky-toast strong { -webkit-line-clamp: 1; }
+.sky-toast .who { -webkit-line-clamp: 2; }
 .sky-toast.has-action .btn { margin-left: auto; flex-shrink: 0; }
 
 .hero-cover.round .src {

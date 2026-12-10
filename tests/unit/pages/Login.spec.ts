@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from 'pinia';
 import { flushPromises, mount } from '@vue/test-utils';
 import * as authApi from '@/api/auth';
 import * as qrApi from '@/api/qr';
+import * as identity from '@/lib/device';
 import { getSession } from '@/lib/session';
 import { ApiError } from '@/api/http';
 import { useAuthStore } from '@/stores/auth';
@@ -48,6 +49,15 @@ vi.mock('@/lib/session', () => ({
   clearSession: vi.fn(),
 }));
 
+vi.mock('@/lib/device', () => ({
+  buildDeviceInput: vi.fn(),
+  ensureDevice: vi.fn(),
+  getDevice: vi.fn(),
+  clearDevice: vi.fn(),
+}));
+
+const deviceInput = { device_uuid: 'uuid-1', name: 'Браузер', type: 'computer' as const };
+
 const loginMock = vi.mocked(authApi.login);
 const registerMock = vi.mocked(authApi.register);
 const forgotMock = vi.mocked(authApi.forgotPassword);
@@ -78,6 +88,7 @@ async function submit(wrapper: ReturnType<typeof mountLogin>) {
 describe('pages/Login', () => {
   beforeEach(() => {
     routerMocks.query = {};
+    vi.mocked(identity.buildDeviceInput).mockResolvedValue(deviceInput);
   });
 
   it('глазик переключает видимость пароля', async () => {
@@ -99,7 +110,7 @@ describe('pages/Login', () => {
     await wrapper.find('input[type="password"]').setValue('secret123');
     await submit(wrapper);
 
-    expect(loginMock).toHaveBeenCalledWith('vlad@mail.ru', 'secret123');
+    expect(loginMock).toHaveBeenCalledWith('vlad@mail.ru', 'secret123', deviceInput);
     expect(routerMocks.replace).toHaveBeenCalledWith('/home');
     expect(useAuthStore().isAuthed).toBe(true);
   });
@@ -157,6 +168,7 @@ describe('pages/Login', () => {
       email: 'vlad@mail.ru',
       password: 'secret123',
       password_confirmation: 'secret123',
+      device: deviceInput,
     });
     expect(routerMocks.replace).toHaveBeenCalledWith('/home');
   });
@@ -209,7 +221,7 @@ describe('pages/Login', () => {
     await wrapper.find('input[type="email"]').setValue('a@b.c');
     await wrapper.find('input[type="password"]').setValue('secret');
     await submit(wrapper);
-    expect(loginMock).toHaveBeenCalledWith('a@b.c', 'secret');
+    expect(loginMock).toHaveBeenCalledWith('a@b.c', 'secret', deviceInput);
   });
 
   it('офлайн: баннер, сабмит заблокирован', async () => {

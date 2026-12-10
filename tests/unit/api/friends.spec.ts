@@ -11,7 +11,6 @@ import {
   moveFriendQueueItem,
   searchUsers,
   sendFriendRequest,
-  shareWithFriend,
 } from '@/api/friends';
 import type { TrackSnapshot } from '@/types';
 
@@ -101,11 +100,9 @@ describe('api/friends', () => {
     expect(patchMock).toHaveBeenCalledWith('friends/2/queue/reorder', { item: 3, to_index: 0 });
   });
 
-  it('POST в очередь друга и шара: снапшот в теле', async () => {
+  it('POST в очередь друга: снапшот в теле', async () => {
     postMock.mockResolvedValue({} as never);
     await addToFriendQueue(2, track);
-    await shareWithFriend(2, track);
     expect(postMock).toHaveBeenCalledWith('friends/2/queue', track);
-    expect(postMock).toHaveBeenCalledWith('friends/2/share', track);
   });
 });

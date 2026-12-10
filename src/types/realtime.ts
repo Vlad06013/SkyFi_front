@@ -1,4 +1,4 @@
-import type { FriendshipPayload, PlayerStateView, PlayerStatePayload, PlayerDevice } from '@/types/api';
+import type { ChatMessage, FriendshipPayload, PlayerStateView, PlayerStatePayload, PlayerDevice } from '@/types/api';
 import type { AnySnapshot } from '@/types/snapshots';
 
 /** Payload ивентов сокетов (api.md §17, contracts.md «Сокеты»). */
@@ -12,7 +12,8 @@ export interface PlaybackStateUpdatedPayload {
 }
 
 export interface PlaybackQueueUpdatedPayload {
-  item: { title: string; artists: string[] } | null;
+  /** Полный снапшот добавленного элемента (тост «добавлено»); null при remove/reorder — очередь перечитывают целиком. */
+  item: AnySnapshot | null;
   origin_device_id: string | null;
   command_id: string | null;
 }
@@ -46,10 +47,51 @@ export interface PlaybackDeviceDisconnectedPayload {
   command_id: string | null;
 }
 
-export interface ShareSentPayload {
-  share_id: number;
-  sender: { id: number; name: string };
-  snapshot: AnySnapshot;
+/** friend.online / friend.offline (api.md §17): user_id — друг. */
+export interface FriendPresencePayload {
+  user_id: number;
+}
+
+/** friend.activity (api.md §17): друг слушает сейчас, в личный канал.
+ * Подписка на friends.{id} для этого не нужна. */
+export interface FriendActivityPayload {
+  user_id: number;
+  is_playing: boolean;
+  snapshot: AnySnapshot | null;
+}
+
+export interface ChatMessageNewPayload {
+  message: ChatMessage;
+}
+
+export interface ChatMessageEditedPayload {
+  message_id: number;
+  text: string;
+  edited_at: string;
+}
+
+export interface ChatMessageDeletedPayload {
+  message_id: number;
+}
+
+export interface ChatReactionSetPayload {
+  message_id: number;
+  user: { id: number; name: string };
+  emoji: string;
+}
+
+export interface ChatReactionRemovedPayload {
+  message_id: number;
+  user_id: number;
+}
+
+export interface ChatReadEventPayload {
+  peer_id: number;
+  last_read_message_id: number | null;
+}
+
+export interface ChatTypingPayload {
+  user_id: number;
 }
 
 /** friendship.request.sent/accepted (api.md §17). На проводе дружба

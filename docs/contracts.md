@@ -156,6 +156,18 @@ export interface AuthUser {
   avatar_url: string | null;
 }
 
+/**
+ * Профиль устройства-сессии. Обязателен в телах register, login
+ * и qr-login (api.md §3): токен выдаётся сразу привязанным к
+ * устройству, один токен = одно устройство.
+ */
+export interface DeviceInput {
+  /** Постоянный UUID клиента (= devices[].device_uuid). */
+  device_uuid: string;
+  name: string;
+  type: DeviceType;
+}
+
 export interface AuthPayload {
   user: AuthUser;
   token: string;
@@ -165,8 +177,10 @@ export interface PlayerDevice {
   device_uuid: string;
   name: string;
   type: DeviceType;
+  /** Свежесть сессии: last_used_at токена (бьётся каждым запросом). */
   last_seen_at: string | null;
-  /** Авторитетный онлайн: живой сокет (presence) или свежий heartbeat. */
+  /** Авторитетный онлайн: живой сокет (presence) или свежий
+   * запрос по токену сессии. */
   is_online: boolean;
 }
 
@@ -197,8 +211,6 @@ export interface PlayerStateView {
   context_ref: string | null;
   /** Opaque-сид детерминированного шаффла: одинаковый порядок на всех устройствах. */
   shuffle_seed: string | null;
-  /** Время последнего замера позиции (ISO 8601) — свежесть для экстраполяции. */
-  position_updated_at: string | null;
   /** device_uuid активного устройства; null — никто не воспроизводит. */
   active_device_id: string | null;
   devices: PlayerDevice[];
@@ -219,6 +231,7 @@ export interface HealthPayload {
 ## QR-вход (api.md §3)
 
 ```ts
+/** Тело POST /qr-login: профиль устройства B (обязателен). */
 /** data ответа POST /qr-login. */
 export interface QrStartPayload {
   code: string;
@@ -228,12 +241,21 @@ export interface QrStartPayload {
   qr_svg: string;
 }
 
+/** data ответа GET /qr-login/{code}/preview (auth): профиль
+ * устройства B из кода — для экрана «Войти на устройстве …?». */
+export interface QrPreviewPayload {
+  device: DeviceInput | null;
+}
+
+/** Бэк может вернуть и строку expired (код протух и удалён). */
 export type QrStatusValue = 'pending' | 'confirmed';
 
 /** data ответа GET /qr-login/{code} (поллинг ТВ). */
 export interface QrStatusPayload {
-  status: QrStatusValue;
-  /** Заполнены только при confirmed. */
+  status: QrStatusValue | 'expired';
+  /** Заполнены только при confirmed — и только один раз: с выдачей
+   * создаётся устройство-сессия, код удаляется, повторный поллинг
+   * того же кода — 404. */
   token: string | null;
   /** При confirmed — полная модель; фронту нужны id/name/email/avatar_url. */
   user: (AuthUser & Record<string, unknown>) | null;
@@ -482,9 +504,63 @@ export interface PlaylistPayload {
  * только ручной. */
 export type WaveItem = AnySnapshot & { played: boolean };
 
+/** Плитка станции волны. id — строка ротора `type:tag`
+ * (`user:onyourwave`, `activity:workout`, `diversity:reshuffle`).
+ * В плеер не кладётся. */
+export interface WaveStation {
+  id: string;
+  name: string;
+  description: string | null;
+  cover_url: string | null;
+  background_color: string | null;
+}
+
 export interface WavePayload {
+  /** Какая станция сейчас играет. */
+  station: WaveStation;
   /** Полное окно ротации в порядке следования; пустым не бывает. */
   snapshots: WaveItem[];
+}
+
+/** GET /wave/stations. */
+export interface WaveStationsPayload {
+  current_id: string;
+  reshuffle: WaveStation;
+  recommendations: WaveStation[];
+  contexts: WaveStation[];
+}
+
+export interface WaveSettingValue {
+  value: string;
+  name: string;
+}
+
+export interface WaveSettingGroup {
+  name: string;
+  values: WaveSettingValue[];
+}
+
+/** GET /wave/settings и ответ PATCH /wave/settings.
+ * language: russian | not-russian | any | without-words.
+ * diversity: favorite | discover | popular | default.
+ * mood_energy: active | fun | calm | sad | all. */
+export interface WaveSettingsPayload {
+  station_id: string;
+  settings: {
+    language: string;
+    diversity: string;
+    mood_energy: string;
+  };
+  options: {
+    language: WaveSettingGroup;
+    diversity: WaveSettingGroup;
+    mood_energy: WaveSettingGroup;
+  };
+}
+
+/** data GET /feed/new-releases. pagination — в обёртке. */
+export interface NewReleasesPayload {
+  items: AlbumSnapshot[];
 }
 
 export type WaveFeedbackType =
@@ -531,7 +607,9 @@ export interface PlaybackStateUpdatedPayload {
 }
 
 export interface PlaybackQueueUpdatedPayload {
-  item: { title: string; artists: string[] } | null;
+  /** Полный снапшот добавленного элемента (тост «добавлено»);
+   * null при remove/reorder — очередь перечитывают целиком. */
+  item: AnySnapshot | null;
   origin_device_id: string | null;
   command_id: string | null;
 }
@@ -573,6 +651,9 @@ export interface FriendshipSide {
   /** Полный URL (как в профиле), null без аватара. */
   avatar_url: string | null;
   current_snapshot: AnySnapshot | null;
+  /** Живой сокет устройства (presence). Есть у обеих сторон
+   * во всех секциях: friends, incoming, outgoing. */
+  is_online: boolean;
 }
 
 export interface FriendshipPayload {
@@ -604,10 +685,142 @@ export interface UserSearchItem {
   friendship_status: string | null;
 }
 
-export interface ShareSentPayload {
-  share_id: number;
+/** friend.online / friend.offline: мгновенный онлайн-статус
+ * друга — fanout в личный канал User.{id}. user_id — друг. */
+export interface FriendPresencePayload {
+  user_id: number;
+}
+
+/** friend.activity: «друг слушает сейчас» — fanout в личный
+ * канал User.{id}; отдельных каналов/подписок на друзей
+ * нет. Lite-версия состояния: позиция и очередь не идут. */
+export interface FriendActivityPayload {
+  /** Кто слушает (id друга). */
+  user_id: number;
+  is_playing: boolean;
+  snapshot: AnySnapshot | null;
+}
+
+/** chat.message.new (получателю + устройствам отправителя):
+ * форма Message — ниже, в разделе «Чаты». */
+export interface ChatMessageNewPayload {
+  message: ChatMessage;
+}
+
+export interface ChatMessageEditedPayload {
+  message_id: number;
+  text: string;
+  edited_at: string;
+}
+
+export interface ChatMessageDeletedPayload {
+  message_id: number;
+}
+
+export interface ChatReactionSetPayload {
+  message_id: number;
+  user: { id: number; name: string };
+  emoji: string;
+}
+
+export interface ChatReactionRemovedPayload {
+  message_id: number;
+  user_id: number;
+}
+
+/** chat.read (тихое): собеседник поднял вотермарку прочтения —
+ * две галочки на сообщениях не новее границы. */
+export interface ChatReadPayload {
+  peer_id: number;
+  last_read_message_id: number | null;
+}
+
+/** chat.typing (тихое): серверного состояния нет, шлём при
+ * наборе не чаще раза в ~3 с; у собеседника гаснет по
+ * таймауту без повтора. */
+export interface ChatTypingPayload {
+  user_id: number;
+}
+```
+
+## Чаты (api.md §13)
+
+```ts
+/** Врезка цитаты (ответ на сообщение, Telegram-стиль).
+ * Исходное удалено — reply_to приходит null. */
+export interface ChatMessageReplyTo {
+  id: number;
+  sender_id: number;
+  text: string | null;
+  snapshot: AnySnapshot | null;
+}
+
+/** Одна реакция на сообщение; на пользователя — максимум
+ * одна (повторный PUT заменяет, DELETE снимает). */
+export interface ChatReaction {
+  user: { id: number; name: string };
+  emoji: string;
+}
+
+/** Форма Message: текст и/или снапшот (шаринг с подписью).
+ * edited_at !== null — «изменено». client_uuid — idempotency
+ * отправки (ретрай с тем же uuid не плодит дубликаты).
+ * is_read — прочитано собеседником; только на моих исходящих
+ * и только в истории (GET /chats/{user}/messages). Доставка
+ * отдельно не флагуется: сообщение в истории = принято
+ * сервером; is_read — вторая галка. */
+export interface ChatMessage {
+  id: number;
   sender: { id: number; name: string };
-  snapshot: AnySnapshot;
+  text: string | null;
+  snapshot: AnySnapshot | null;
+  reply_to: ChatMessageReplyTo | null;
+  reactions: ChatReaction[];
+  edited_at: string | null;
+  created_at: string | null;
+  client_uuid: string | null;
+  is_read: boolean;
+}
+
+/** Элемент списка переписок (GET /chats), свежие сверху. */
+export interface ChatConversation {
+  peer: {
+    id: number;
+    name: string;
+    avatar_url: string | null;
+    is_online: boolean;
+    /** Момент последнего запроса любого устройства пира
+     * (null — у пира не было запросов). */
+    last_seen_at: string | null;
+  };
+  last_message: ChatMessage | null;
+  unread_count: number;
+}
+
+/** Ответ POST /chats/{user}/read. */
+export interface ChatReadResult {
+  peer_id: number;
+  last_read_message_id: number | null;
+}
+
+/** Ответ POST /player/devices/push-token (api.md §4). */
+export interface RegisterPushTokenResult {
+  message: string;
+  push_enabled: boolean;
+}
+
+/** data FCM-пушей (api.md §13 «Пуши»): пуши приходят только
+ * когда получатель офлайн; каналы нотификаций — «chat»
+ * (сообщения) и «friends» (заявки). */
+export interface ChatPushData {
+  type: 'chat.message';
+  peer_id: string;
+  message_id: string;
+}
+
+export interface FriendRequestPushData {
+  type: 'friend.request';
+  user_id: string;
 }
 ```
 
@@ -675,7 +888,6 @@ export const mockPlayerState: PlayerStatePayload = {
     previous_play_source_snapshot: null,
     context_ref: null,
     shuffle_seed: null,
-    position_updated_at: new Date().toISOString(),
     active_device_id: '9f1c7a2e-4b3d-4c8a-9e5f-2d6b0a1c4f77',
     devices: [
       { device_uuid: '9f1c7a2e-4b3d-4c8a-9e5f-2d6b0a1c4f77', name: 'Pixel 7', type: 'phone', last_seen_at: new Date().toISOString(), is_online: true },

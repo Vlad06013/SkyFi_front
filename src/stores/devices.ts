@@ -2,44 +2,26 @@ import { defineStore } from 'pinia';
 import { ref, watch } from 'vue';
 import { App } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
-import { Device } from '@capacitor/device';
 import * as devicesApi from '@/api/devices';
-import { ApiError } from '@/api/http';
 import * as identity from '@/lib/device';
-import { deviceTypeForLayout } from '@/lib/layout-profile';
 import { useAuthStore } from '@/stores/auth';
-import { useLayoutStore } from '@/stores/layout';
 import { useOnlineStore } from '@/stores/online';
 import type { PlayerDevice } from '@/types';
 
-async function resolveDeviceName(): Promise<string> {
-  try {
-    const info = await Device.getInfo();
-    if (info.model && !['web', 'unknown'].includes(info.model.toLowerCase())) return info.model;
-  } catch {
-    /* плагин недоступен — фолбэк ниже */
-  }
-  return Capacitor.isNativePlatform() ? 'Android-устройство' : 'Браузер';
-}
-
-function deviceType(): PlayerDevice['type'] {
-  return deviceTypeForLayout(useLayoutStore().profile);
-}
-
-/** 404 «устройство не найдено»: uuid есть локально, на сервере presence уже нет. */
-export function isUnknownDevice(cause: unknown): boolean {
-  return cause instanceof ApiError && cause.status === 404 && /устройств/i.test(cause.message);
-}
-
 export const useDevicesStore = defineStore('devices', () => {
-  /** Presence-список: только онлайн-устройства пользователя (api.md §4). */
+  /** Все устройства-сессии пользователя: офлайн помечается is_online (api.md §4). */
   const devices = ref<PlayerDevice[]>([]);
-  /** Presence-список хоть раз успешно загружен (сид/шит) — до этого «новое устройство» по сокету не отличить. */
+  /** Список хоть раз успешно загружен (сид) — до этого «новое устройство» по сокету не отличить. */
   const loaded = ref(false);
   /** Постоянный uuid этого устройства — единственный его идентификатор на проводе:
-   *  подпись команд (origin_device_id) и эхо-глушение (api.md §1.6). */
+   *  подпись команд (origin_device_id) и эхо-глушение (api.md §1.6). Локальный,
+   *  сервер узнаёт его из тела device при login/register/QR. */
   const myDeviceUuid = ref<string | null>(null);
-  /** POST /player/devices для текущего uuid прошёл. Локальный uuid сам по себе сервер не знает. */
+  /**
+   * Устройство-сессия известна серверу: токен выдан привязанным к устройству
+   * (login/register/QR, api.md §3), значит пока мы залогинены — сессия есть.
+   * Регистрировать нечего: роута создания устройства больше нет.
+   */
   const registered = ref(false);
 
   /** Ленивый первичный GET списка для шита устройств. */
@@ -49,9 +31,9 @@ export const useDevicesStore = defineStore('devices', () => {
   }
 
   /**
-   * Форс-рефетч presence-списка: открытие шита устройств, сид после
-   * регистрации. Потеря presence сокетом не вещается (api.md §17),
-   * поэтому свежесть — только GET'ом.
+   * Форс-рефетч списка сессий: открытие шита устройств, старт сессии,
+   * сверка после playback.device.disconnected. Свежесть — только GET'ом:
+   * автопротухания списка на бэке нет.
    */
   async function refresh() {
     try {
@@ -66,62 +48,56 @@ export const useDevicesStore = defineStore('devices', () => {
   // Признака «активности» у устройства нет (api.md §4): активное определяется
   // только state.active_device_id плеера (stores/player.applyActiveDevice).
 
+  /**
+   * Сид без запроса: тот же список сессий приезжает в state.devices ответа
+   * GET /player и каждого broadcast'а (api.md §5/§17) — плеер применяет его
+   * сюда. Отдельный GET нужен только странице/шиту устройств (refresh).
+   */
+  function applyServerDevices(list: PlayerDevice[]) {
+    devices.value = list;
+    loaded.value = true;
+  }
+
   function applyConnected(device: PlayerDevice) {
     const index = devices.value.findIndex((item) => item.device_uuid === device.device_uuid);
     if (index >= 0) devices.value[index] = device;
     else devices.value = [...devices.value, device];
   }
 
-  function applyDisconnected(deviceUuid: string) {
-    devices.value = devices.value.filter((device) => device.device_uuid !== deviceUuid);
-  }
-
-  // --- Presence: регистрация (онлайн держит сокет, не heartbeat —
-  // optimizations.md «Presence устройств на сокетах»; api.md §4/§17)
-
-  let registerPromise: Promise<boolean> | null = null;
-
   /**
-   * Регистрация устройства. Идемпотентна: повторный вызов по тому же
-   * uuid на бэке обновляет профиль. Ошибки глушим — presence не критична
-   * для UI. true — устройство зарегистрировано (uuid известен серверу,
-   * realtime подпишется на device.{uuid}).
+   * playback.device.disconnected (api.md §17) шлётся и при logout/удалении
+   * сессии, и при офлайне по сокету — по пейлоаду их не отличить. Помечаем
+   * устройство офлайн и сверяем список с бэком: удалённая сессия пропадёт,
+   * флап сокета останется с серверным is_online.
    */
-  async function registerPresence(): Promise<boolean> {
-    registerPromise ??= (async () => {
-      try {
-        const stored = await identity.ensureDevice();
-        myDeviceUuid.value = stored.uuid;
-        const device = await devicesApi.registerDevice({
-          name: await resolveDeviceName(),
-          type: deviceType(),
-          origin_device_id: stored.uuid,
-          command_id: crypto.randomUUID(),
-        });
-        applyConnected(device);
-        registered.value = true;
-        // Сид presence-списка: без него «новое устройство» по сокету не
-        // отличить от известного, а шит открывался бы со старым снимком.
-        void refresh();
-        return true;
-      } catch {
-        registered.value = false;
-        /* офлайн/бэк недоступен — регистрация повторится при коннекте */
-        return false;
-      }
-    })().finally(() => {
-      registerPromise = null;
-    });
-    return registerPromise;
+  function applyDisconnected(deviceUuid: string) {
+    devices.value = devices.value.map((device) =>
+      device.device_uuid === deviceUuid ? { ...device, is_online: false } : device,
+    );
+    void refresh();
+  }
+
+  // --- Сессия: устройство привязано к токену при выдаче (api.md §3/§4).
+  // Онлайн держит подписка realtime на device.{uuid} (presence, api.md §17);
+  // heartbeat-роута и POST-регистрации больше нет.
+
+  async function ensureMyDevice(): Promise<string | null> {
+    if (myDeviceUuid.value) return myDeviceUuid.value;
+    const stored = await identity.ensureDevice();
+    myDeviceUuid.value = stored.uuid;
+    return stored.uuid;
   }
 
   /**
-   * Устройство известно серверу. Повторный вызов, пока регистрация жива,
-   * сеть не трогает: POST идемпотентен, но лимит 30/мин.
+   * Команды плеера идут только с известным uuid. uuid — локальный (генерим
+   * сами), сессия создана логином: сети здесь нет, только гидратация uuid.
+   * false — разлогинены: команда не уйдёт (devices неизвестно серверу).
    */
   async function ensurePresence(): Promise<boolean> {
-    if (registered.value && myDeviceUuid.value) return true;
-    return registerPresence();
+    if (!useAuthStore().isAuthed) return false;
+    await ensureMyDevice();
+    registered.value = true;
+    return true;
   }
 
   /** Выход из сессии: чистим состояние, локальный uuid остаётся в Preferences. */
@@ -133,22 +109,22 @@ export const useDevicesStore = defineStore('devices', () => {
   }
 
   /**
-   * Привязка к сессии и сети. Онлайн устройства держит сокет: подписка
-   * realtime на `device.{uuid}` = presence (api.md §17). Регистрация
-   * нужна один раз и после потерь; в фоне интервалов нет — процесс убит,
-   * сокет мёртв, офлайн честный; процесс жив — ConnectionService держит
-   * сокет. Возврат на экран перепроверяет регистрацию (идемпотентный
-   * POST): пока приложение спало, отметка могла не доехать.
+   * Привязка к сессии и сети. Залогинены + онлайн → uuid гидрируется, сессия
+   * помечается живой; список сессий приезжает с плеерным стейтом, отдельного
+   * запроса нет. Разлогин → reset. Возврат приложения на экран перечитывает
+   * список (пока спали, сессии могли измениться).
    */
   function bindPresence() {
     const auth = useAuthStore();
     const online = useOnlineStore();
-    const layout = useLayoutStore();
     watch(
-      [() => auth.isAuthed, () => online.isOnline, () => layout.profile],
+      [() => auth.isAuthed, () => online.isOnline],
       ([authed, isOnline]) => {
         if (authed && isOnline === true) {
-          void registerPresence();
+          registered.value = true;
+          void ensureMyDevice();
+          // Список сессий НЕ рефетчим: тот же список приезжает в state.devices
+          // ответа GET /player (resync рядом) — applyServerDevices сидит его.
         } else if (!authed) {
           reset();
         }
@@ -161,7 +137,7 @@ export const useDevicesStore = defineStore('devices', () => {
     void App.addListener('appStateChange', ({ isActive }) => {
       if (!isActive) return;
       if (!useAuthStore().isAuthed || useOnlineStore().isOnline !== true) return;
-      void registerPresence();
+      void refresh();
     });
   }
 
@@ -175,7 +151,7 @@ export const useDevicesStore = defineStore('devices', () => {
     refresh,
     applyConnected,
     applyDisconnected,
-    registerPresence,
+    applyServerDevices,
     reset,
     bindPresence,
   };

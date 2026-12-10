@@ -1,6 +1,6 @@
 <template>
   <div class="friends-page">
-    <AppBar title="Друзья" badge />
+    <AppBar title="Друзья" />
 
     <div class="field" :class="{ 'is-focus': focused }">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
@@ -18,13 +18,19 @@
       <template v-if="incoming.length">
         <div class="sec-label">Заявки <span>{{ incoming.length }}</span></div>
         <div v-for="entry in incoming" :key="entry.user.id" class="friend-row">
-          <div class="avatar ini" :class="friendTone(entry.user.id)">
-            <img v-if="entry.user.avatar_url" :src="resolveUrl(entry.user.avatar_url)" alt="">
-            <template v-else>{{ friendInitial(entry.user.name) }}</template>
-          </div>
+          <span class="avatar-wrap">
+            <span class="avatar ini" :class="friendTone(entry.user.id)">
+              <img v-if="entry.user.avatar_url" :src="resolveUrl(entry.user.avatar_url)" alt="">
+              <template v-else>{{ friendInitial(entry.user.name) }}</template>
+            </span>
+            <i v-if="isOnline(entry.user.id)" class="presence-dot" aria-hidden="true" />
+          </span>
           <div class="track-meta">
             <div class="track-title">{{ entry.user.name }}</div>
             <div class="idle">хочет в друзья</div>
+            <div class="f-online" :class="{ online: isOnline(entry.user.id) }">
+              {{ isOnline(entry.user.id) ? 'В сети' : 'Не в сети' }}
+            </div>
           </div>
           <div class="n-actions">
             <button class="icon-btn ghost ok" type="button" aria-label="принять" @click="accept(entry.user.id)">
@@ -45,20 +51,18 @@
         type="button"
         @click="openFriend(entry.user.id)"
       >
-        <div class="avatar ini" :class="friendTone(entry.user.id)">
-          <img v-if="entry.user.avatar_url" :src="resolveUrl(entry.user.avatar_url)" alt="">
-          <template v-else>{{ friendInitial(entry.user.name) }}</template>
-        </div>
+        <span class="avatar-wrap">
+          <span class="avatar ini" :class="friendTone(entry.user.id)">
+            <img v-if="entry.user.avatar_url" :src="resolveUrl(entry.user.avatar_url)" alt="">
+            <template v-else>{{ friendInitial(entry.user.name) }}</template>
+          </span>
+          <i v-if="isOnline(entry.user.id)" class="presence-dot" aria-hidden="true" />
+        </span>
         <div class="track-meta">
           <div class="track-title">{{ entry.user.name }}</div>
-          <div
-              v-if="entry.user.is_online !== undefined"
-              class="f-online"
-              :class="{ online: entry.user.is_online }"
-          >
-            {{ entry.user.is_online ? 'В сети' : 'Не в сети' }}
+          <div class="f-online" :class="{ online: isOnline(entry.user.id) }">
+            {{ isOnline(entry.user.id) ? 'В сети' : 'Не в сети' }}
           </div>
-          <div v-else class="f-online">Не в сети</div>
           <div v-if="entry.live" class="live">{{ entry.live }}</div>
         </div>
         <div
@@ -79,13 +83,19 @@
       <template v-if="outgoing.length">
         <div class="sec-label">Отправлено <span>{{ outgoing.length }}</span></div>
         <div v-for="entry in outgoing" :key="entry.user.id" class="friend-row">
-          <div class="avatar ini" :class="friendTone(entry.user.id)">
-            <img v-if="entry.user.avatar_url" :src="resolveUrl(entry.user.avatar_url)" alt="">
-            <template v-else>{{ friendInitial(entry.user.name) }}</template>
-          </div>
+          <span class="avatar-wrap">
+            <span class="avatar ini" :class="friendTone(entry.user.id)">
+              <img v-if="entry.user.avatar_url" :src="resolveUrl(entry.user.avatar_url)" alt="">
+              <template v-else>{{ friendInitial(entry.user.name) }}</template>
+            </span>
+            <i v-if="isOnline(entry.user.id)" class="presence-dot" aria-hidden="true" />
+          </span>
           <div class="track-meta">
             <div class="track-title">{{ entry.user.name }}</div>
             <div class="idle">заявка отправлена</div>
+            <div class="f-online" :class="{ online: isOnline(entry.user.id) }">
+              {{ isOnline(entry.user.id) ? 'В сети' : 'Не в сети' }}
+            </div>
           </div>
           <button class="btn btn-ghost sm" type="button" @click="cancelOutgoing(entry.user.id)">Отменить</button>
         </div>
@@ -101,13 +111,19 @@
       <template v-if="requestUsers.length">
         <div class="sec-label">Заявки <span>{{ requestUsers.length }}</span></div>
         <div v-for="user in requestUsers" :key="user.user_id" class="friend-row">
-          <div class="avatar ini" :class="friendTone(user.user_id)">
-            <img v-if="user.avatar_url" :src="resolveUrl(user.avatar_url)" alt="">
-            <template v-else>{{ friendInitial(user.name) }}</template>
-          </div>
+          <span class="avatar-wrap">
+            <span class="avatar ini" :class="friendTone(user.user_id)">
+              <img v-if="user.avatar_url" :src="resolveUrl(user.avatar_url)" alt="">
+              <template v-else>{{ friendInitial(user.name) }}</template>
+            </span>
+            <i v-if="isOnline(user.user_id)" class="presence-dot" aria-hidden="true" />
+          </span>
           <div class="track-meta">
             <div class="track-title">{{ user.name }}</div>
             <div class="idle">{{ statusKind(user) === 'incoming' ? 'хочет в друзья' : 'заявка отправлена' }}</div>
+            <div class="f-online" :class="{ online: isOnline(user.user_id) }">
+              {{ isOnline(user.user_id) ? 'В сети' : 'Не в сети' }}
+            </div>
           </div>
           <div v-if="statusKind(user) === 'incoming'" class="n-actions">
             <button class="icon-btn ghost ok" type="button" aria-label="принять" @click="acceptRequest(user)">
@@ -130,24 +146,36 @@
           type="button"
           @click="openFriend(user.user_id)"
         >
-          <div class="avatar ini" :class="friendTone(user.user_id)">
-            <img v-if="user.avatar_url" :src="resolveUrl(user.avatar_url)" alt="">
-            <template v-else>{{ friendInitial(user.name) }}</template>
-          </div>
+          <span class="avatar-wrap">
+            <span class="avatar ini" :class="friendTone(user.user_id)">
+              <img v-if="user.avatar_url" :src="resolveUrl(user.avatar_url)" alt="">
+              <template v-else>{{ friendInitial(user.name) }}</template>
+            </span>
+            <i v-if="isOnline(user.user_id)" class="presence-dot" aria-hidden="true" />
+          </span>
           <div class="track-meta">
             <div class="track-title">{{ user.name }}</div>
             <div class="idle">{{ user.email }}</div>
+            <div class="f-online" :class="{ online: isOnline(user.user_id) }">
+              {{ isOnline(user.user_id) ? 'В сети' : 'Не в сети' }}
+            </div>
           </div>
           <span class="muted-pill">Друзья</span>
         </button>
         <div v-for="user in restUsers.filter((item) => statusKind(item) !== 'friends')" :key="user.user_id" class="friend-row">
-          <div class="avatar ini" :class="friendTone(user.user_id)">
-            <img v-if="user.avatar_url" :src="resolveUrl(user.avatar_url)" alt="">
-            <template v-else>{{ friendInitial(user.name) }}</template>
-          </div>
+          <span class="avatar-wrap">
+            <span class="avatar ini" :class="friendTone(user.user_id)">
+              <img v-if="user.avatar_url" :src="resolveUrl(user.avatar_url)" alt="">
+              <template v-else>{{ friendInitial(user.name) }}</template>
+            </span>
+            <i v-if="isOnline(user.user_id)" class="presence-dot" aria-hidden="true" />
+          </span>
           <div class="track-meta">
             <div class="track-title">{{ user.name }}</div>
             <div class="idle">{{ user.email }}</div>
+            <div class="f-online" :class="{ online: isOnline(user.user_id) }">
+              {{ isOnline(user.user_id) ? 'В сети' : 'Не в сети' }}
+            </div>
           </div>
           <button class="btn btn-primary sm" type="button" @click="addUser(user)">Добавить</button>
         </div>

@@ -40,7 +40,7 @@ async function mountLayout() {
     {
       global: {
         plugins: [router, createPinia()],
-        stubs: { MiniPlayer: true, TabBar: true, NotificationPanel: true, NowPlaying: true },
+        stubs: { MiniPlayer: true, TabBar: true, NowPlaying: true },
       },
     },
   );

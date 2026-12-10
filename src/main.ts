@@ -18,7 +18,7 @@ import { useAppStore } from '@/stores/app';
 import { useDevicesStore } from '@/stores/devices';
 import { useOnlineStore } from '@/stores/online';
 import { bindImageRetry } from '@/lib/image-retry';
-import { initSocialNotifications } from '@/lib/notify';
+import { initPushNotifications } from '@/lib/push';
 import { endpointReady } from '@/lib/endpoints';
 import { hydrateStreamCache } from '@/lib/stream-url-cache';
 import { useDownloadsStore } from '@/stores/downloads';
@@ -47,7 +47,7 @@ if (Capacitor.isNativePlatform()) {
 }
 
 if (Capacitor.getPlatform() === 'android') {
-  // Пока нативный инсет не доехал, колокольчик не должен сидеть на батарее.
+  // Пока нативный инсет не доехал, верхний край не должен сидеть на батарее.
   // Точное значение потом пишет MainActivity в те же переменные.
   document.documentElement.style.setProperty('--safe-top', '32px');
   document.documentElement.style.setProperty('--safe-bottom', '24px');
@@ -82,13 +82,10 @@ void useLayoutStore(pinia)
         useDevicesStore(pinia).bindPresence();
         bindSessionRealtime();
         online.setReconnectHandler(restartRealtime);
-        // Свежесть сессии проверяем первым коннектом сокета (здоровье бэка не зондируем).
-        let sessionRefreshed = false;
-        online.onOnline(() => {
-          if (sessionRefreshed) return;
-          sessionRefreshed = true;
-          void useAuthStore(pinia).restoreSession({ refresh: true });
-        });
+        // Свежесть сессии отдельно не проверяем: handshake сокета идёт с
+        // токеном, а любой запрос с протухшим токеном → 401 → onUnauthorized
+        // выше сносит сессию. Профиль свежим делаем лениво — при входе
+        // на страницу «Профиль» (restoreSession({refresh: true}) там).
         // Ссылки get-url из прошлой сессии — до движка, иначе он запросит текущий трек заново.
         await hydrateStreamCache();
         await useDownloadsStore(pinia).hydrate();
@@ -103,8 +100,8 @@ void useLayoutStore(pinia)
         useStreamPrefetch();
         // Картинки, упавшие в офлайне, догружаем на возврате сети.
         bindImageRetry();
-        // Соц-уведомления: канал и разрешение на нативе (баг 26).
-        initSocialNotifications(router);
+        // FCM: каналы chat/friends, токен на бэк, тап в чат или профиль заявки.
+        initPushNotifications(router);
         // DEV-диагностика: доступ из консоли (window.__player/__devices/__clipVideo).
         if (import.meta.env.DEV) {
           (window as unknown as { __player: ReturnType<typeof usePlayerStore> }).__player = usePlayerStore(pinia);

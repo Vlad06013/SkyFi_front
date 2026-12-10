@@ -1,4 +1,9 @@
 import { Preferences } from '@capacitor/preferences';
+import { Capacitor } from '@capacitor/core';
+import { Device } from '@capacitor/device';
+import { deviceTypeForLayout } from '@/lib/layout-profile';
+import { useLayoutStore } from '@/stores/layout';
+import type { DeviceInput } from '@/types';
 
 const DEVICE_KEY = 'skyfi.device';
 
@@ -34,4 +39,29 @@ export async function ensureDevice(): Promise<StoredDevice> {
 
 export async function clearDevice(): Promise<void> {
   await Preferences.remove({ key: DEVICE_KEY });
+}
+
+async function resolveDeviceName(): Promise<string> {
+  try {
+    const info = await Device.getInfo();
+    if (info.model && !['web', 'unknown'].includes(info.model.toLowerCase())) return info.model;
+  } catch {
+    /* плагин недоступен — фолбэк ниже */
+  }
+  return Capacitor.isNativePlatform() ? 'Android-устройство' : 'Браузер';
+}
+
+/**
+ * Профиль устройства-сессии для тел register/login/qr-login (api.md §3).
+ * Роута создания устройства нет: сервер привязывает устройство к токену
+ * при выдаче. Повторный вход с тем же device_uuid перепривязывает
+ * устройство к новому токену.
+ */
+export async function buildDeviceInput(): Promise<DeviceInput> {
+  const stored = await ensureDevice();
+  return {
+    device_uuid: stored.uuid,
+    name: await resolveDeviceName(),
+    type: deviceTypeForLayout(useLayoutStore().profile),
+  };
 }

@@ -1,0 +1,127 @@
+.wave-arc {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  touch-action: none;
+}
+
+.wave-arc.is-busy {
+  pointer-events: none;
+}
+
+.wave-arc-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  max-width: calc(100% - 12px);
+  margin: 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: #fff;
+  font: inherit;
+  text-align: left;
+  cursor: grab;
+}
+
+.wave-arc.is-ready .wave-arc-item {
+  position: absolute;
+  left: 0;
+  top: 0;
+}
+
+.wave-arc.is-settle .wave-arc-item {
+  transition: transform 180ms ease;
+}
+
+.wave-arc.is-drag .wave-arc-item,
+.wave-arc:active .wave-arc-item {
+  cursor: grabbing;
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wave-arc.is-ready .wave-arc-item {
+    transition: none;
+  }
+}
+
+.wave-arc-mark {
+  position: relative;
+  flex: none;
+  width: var(--arc-icon, 48px);
+  height: var(--arc-icon, 48px);
+}
+
+.wave-arc-icon {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background: #000;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+
+.wave-arc-spin {
+  position: absolute;
+  inset: -5px;
+  width: auto;
+  height: auto;
+  color: var(--color-accent);
+  pointer-events: none;
+  animation: spin .8s linear infinite;
+}
+
+.wave-arc-icon img {
+  width: 68%;
+  height: 68%;
+  object-fit: cover;
+  border-radius: 50%;
+}
+
+.wave-arc-glyph {
+  width: 58%;
+  height: 58%;
+  color: #fff;
+}
+
+.wave-arc-item.is-on .wave-arc-icon {
+  box-shadow: inset 0 0 0 2px var(--color-accent);
+}
+
+.wave-arc-item.is-on .wave-arc-name {
+  color: var(--color-accent);
+}
+
+.wave-arc.is-stack .wave-arc-item {
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 4px;
+  box-sizing: border-box;
+  width: var(--arc-step, 25%);
+  max-width: var(--arc-step, 25%);
+  padding-inline: 4px;
+  text-align: center;
+}
+
+.wave-arc.is-stack .wave-arc-name {
+  max-width: 100%;
+  font-size: 11px;
+  text-align: center;
+}
+
+.wave-arc-name {
+  min-width: 0;
+  max-width: var(--arc-name, 140px);
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

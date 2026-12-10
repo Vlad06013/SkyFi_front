@@ -12,11 +12,11 @@ export function handlePlaybackStateUpdated(payload: PlaybackStateUpdatedPayload)
   usePlayerStore().applySocketState({ state: payload.state, queue: payload.queue ?? [] });
 }
 
-/** playback.queue.updated (api.md §17): add (item заполнен — тост «добавлено»), remove/reorder (null). */
+/** playback.queue.updated (api.md §17): add (item — полный снапшот, тост «добавлено»), remove/reorder (null). */
 export function handlePlaybackQueueUpdated(payload: PlaybackQueueUpdatedPayload) {
   const player = usePlayerStore();
   if (payload?.item) {
-    const artists = payload.item.artists.join(', ');
+    const artists = payload.item.artists.map((artist) => artist.name).join(', ');
     useToastStore().show(payload.item.title, artists ? `${artists} · добавлено в очередь` : 'добавлено в очередь');
   }
   void player.refreshQueue();

@@ -4,6 +4,8 @@ import { nextTick } from 'vue';
 import { flushPromises } from '@vue/test-utils';
 import { ApiError } from '@/api/http';
 import * as devicesApi from '@/api/devices';
+import * as favoritesApi from '@/api/favorites';
+import * as identity from '@/lib/device';
 import * as playerApi from '@/api/player';
 import * as queueApi from '@/api/queue';
 import * as searchApi from '@/api/search';
@@ -30,6 +32,17 @@ vi.mock('@/api/search', () => ({
   fetchSearchV2: vi.fn(),
 }));
 
+// Сети в тестах нет: дефолт — отказ (как реальный запрос в jsdom),
+// конкретные ответы задают тесты.
+vi.mock('@/api/favorites', () => ({
+  fetchFavorites: vi.fn(async () => {
+    throw new Error('network disabled in tests');
+  }),
+  addFavorite: vi.fn(),
+  removeFavorite: vi.fn(),
+  moveFavorite: vi.fn(),
+}));
+
 vi.mock('@/api/player', () => ({
   fetchPlayerState: vi.fn(),
   playSnapshot: vi.fn(),
@@ -41,10 +54,15 @@ vi.mock('@/api/player', () => ({
 
 vi.mock('@/api/devices', () => ({
   fetchDevices: vi.fn(),
-  registerDevice: vi.fn(),
   activateDevice: vi.fn(),
   removeDevice: vi.fn(),
-  sendHeartbeat: vi.fn(),
+}));
+
+vi.mock('@/lib/device', () => ({
+  buildDeviceInput: vi.fn(),
+  ensureDevice: vi.fn(),
+  getDevice: vi.fn(),
+  clearDevice: vi.fn(),
 }));
 
 const fetchQueueMock = vi.mocked(queueApi.fetchQueue);
@@ -58,6 +76,7 @@ const pausePlaybackMock = vi.mocked(playerApi.pausePlayback);
 const playSnapshotMock = vi.mocked(playerApi.playSnapshot);
 const resumePlaybackMock = vi.mocked(playerApi.resumePlayback);
 const activateDeviceMock = vi.mocked(devicesApi.activateDevice);
+const ensureDeviceMock = vi.mocked(identity.ensureDevice);
 
 const track: TrackSnapshot = {
   type: 'track',
@@ -570,14 +589,21 @@ describe('stores/player: активация устройства', () => {
     expect(useToastStore().toast?.error).toBe(true);
   });
 
-  it('activateDevice: регистрация не удалась — API активации не зовём', async () => {
+  it('activateDevice: uuid ещё не гидрирован — ensurePresence поднимает его локально, команда уходит', async () => {
     const devices = useDevicesStore();
     devices.myDeviceUuid = null;
-    vi.mocked(devicesApi.registerDevice).mockRejectedValue(new Error('down'));
+    ensureDeviceMock.mockResolvedValue({ uuid: 'uuid-1' });
     const player = playerWith(null);
+    activateDeviceMock.mockResolvedValue({
+      state: { ...player.state, active_device_id: 'uuid-2' },
+      queue: [],
+    } as never);
 
-    await expect(player.activateDevice('uuid-2')).resolves.toBe(false);
-    expect(activateDeviceMock).not.toHaveBeenCalled();
+    await expect(player.activateDevice('uuid-2')).resolves.toBe(true);
+    expect(activateDeviceMock).toHaveBeenCalledWith('uuid-2', {
+      origin_device_id: 'uuid-1',
+      command_id: expect.any(String),
+    });
   });
 
   it('playSnapshot: я активен — ни resync, ни активации', async () => {
@@ -731,7 +757,6 @@ describe('stores/player: realtime-синхронизация', () => {
             current_snapshot: track,
             is_playing: true,
             position_seconds: 100,
-            position_updated_at: new Date(Date.now() - 5_000).toISOString(),
             active_device_id: 'uuid-2',
             devices: [other],
             ...over,
@@ -758,7 +783,6 @@ describe('stores/player: realtime-синхронизация', () => {
 
     it('возраст штампа не влияет: позиция не схлопывается и не раздувается', () => {
       const player = remoteMirror({
-        position_updated_at: new Date(Date.now() - 300_000).toISOString(),
       });
       expect(player.positionSeconds).toBe(100);
     });
@@ -772,7 +796,6 @@ describe('stores/player: realtime-синхронизация', () => {
         state: {
           ...player.state,
           position_seconds: Math.round(before),
-          position_updated_at: new Date().toISOString(),
           version: player.state.version + 1,
         },
         queue: [],
@@ -824,7 +847,6 @@ describe('stores/player: realtime-синхронизация', () => {
               current_snapshot: track,
               is_playing: true,
               position_seconds: 10,
-              position_updated_at: new Date().toISOString(),
               active_device_id: 'uuid-1',
               devices: [me],
             },
@@ -868,7 +890,6 @@ describe('stores/player: realtime-синхронизация', () => {
               current_snapshot: track,
               is_playing: true,
               position_seconds: 30,
-              position_updated_at: new Date(Date.now() - 20_000).toISOString(),
               active_device_id: 'uuid-1',
               devices: [me],
             },
@@ -1395,7 +1416,6 @@ describe('stores/player: позиционный репорт', () => {
             current_snapshot: track,
             is_playing: true,
             position_seconds: 0,
-            position_updated_at: new Date().toISOString(),
             active_device_id: 'uuid-1',
             devices: [me],
           },
@@ -1436,7 +1456,6 @@ describe('stores/player: позиционный репорт', () => {
             current_snapshot: track,
             is_playing: true,
             position_seconds: 0,
-            position_updated_at: new Date().toISOString(),
             active_device_id: 'uuid-1',
             devices: [me],
           },
@@ -1468,7 +1487,6 @@ describe('stores/player: позиционный репорт', () => {
         state: {
           ...player.state,
           position_seconds: reported,
-          position_updated_at: new Date(Date.now() + 60_000).toISOString(),
           version: player.state.version + 1,
         },
         queue: [],
@@ -1494,7 +1512,6 @@ describe('stores/player: позиционный репорт', () => {
             current_snapshot: track,
             is_playing: true,
             position_seconds: 0,
-            position_updated_at: new Date().toISOString(),
             active_device_id: 'uuid-1',
             devices: [me],
           },
@@ -1545,7 +1562,6 @@ describe('stores/player: позиционный репорт', () => {
             current_snapshot: track,
             is_playing: true,
             position_seconds: 0,
-            position_updated_at: new Date().toISOString(),
             active_device_id: 'uuid-1',
             devices: [me],
           },
@@ -1605,7 +1621,6 @@ describe('stores/player: позиционный репорт', () => {
             current_snapshot: track,
             is_playing: true,
             position_seconds: 0,
-            position_updated_at: new Date().toISOString(),
             active_device_id: 'uuid-1',
             devices: [me],
           },
@@ -1626,7 +1641,6 @@ describe('stores/player: позиционный репорт', () => {
         state: {
           ...player.state,
           position_seconds: 42,
-          position_updated_at: new Date().toISOString(),
           version: player.state.version + 1,
         },
         queue: [],
@@ -1649,7 +1663,6 @@ describe('stores/player: позиционный репорт', () => {
             current_snapshot: track,
             is_playing: true,
             position_seconds: 10,
-            position_updated_at: new Date().toISOString(),
             active_device_id: 'uuid-1',
             devices: [me],
           },
@@ -1686,7 +1699,6 @@ describe('stores/player: позиционный репорт', () => {
             current_snapshot: track,
             is_playing: true,
             position_seconds: 0,
-            position_updated_at: new Date().toISOString(),
             active_device_id: 'uuid-2',
             devices: [me, { device_uuid: 'uuid-2', name: 'ТВ', type: 'tv', last_seen_at: null }],
           },
@@ -1720,7 +1732,6 @@ describe('stores/player: позиционный репорт', () => {
             current_snapshot: track,
             is_playing: true,
             position_seconds: 0,
-            position_updated_at: new Date().toISOString(),
             active_device_id: 'uuid-2',
             devices: [me],
           },
@@ -1751,7 +1762,6 @@ describe('stores/player: позиционный репорт', () => {
             current_snapshot: track,
             is_playing: true,
             position_seconds: 0,
-            position_updated_at: new Date().toISOString(),
             active_device_id: 'uuid-2',
             devices: [me],
           },
@@ -1779,7 +1789,6 @@ describe('stores/player: позиционный репорт', () => {
             current_snapshot: track,
             is_playing: true,
             position_seconds: 0,
-            position_updated_at: new Date().toISOString(),
             active_device_id: 'uuid-1',
             devices: [me],
           },
@@ -1815,19 +1824,20 @@ describe('stores/player: позиционный репорт', () => {
   });
 });
 
-describe('stores/player: регистрация устройства при команде', () => {
+describe('stores/player: сессия устройства при команде', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
     pausePlaybackMock.mockReset();
   });
 
-  function playingWithUnknownDevice() {
-    const auth = useAuthStore();
-    auth.user = { id: 1 } as never;
+  function playingWithoutHydratedUuid(authed = true) {
+    if (authed) {
+      const auth = useAuthStore();
+      auth.user = { id: 1 } as never;
+    }
     const devices = useDevicesStore();
-    // uuid ещё нет: команда пойдёт через регистрацию (ensurePresence).
+    // uuid ещё не гидрирован: ensurePresence поднимет его локально (сети нет).
     devices.myDeviceUuid = null;
-    devices.registered = false;
     const player = usePlayerStore();
     player.state = {
       ...player.state,
@@ -1839,27 +1849,31 @@ describe('stores/player: регистрация устройства при ко
     return player;
   }
 
-  it('регистрация не прошла: человеческий тост, команда на бэк не уходит', async () => {
-    const player = playingWithUnknownDevice();
-    vi.mocked(devicesApi.registerDevice).mockRejectedValue(new Error('boom'));
+  it('uuid гидрируется локально при первой команде — запрос уходит', async () => {
+    const player = playingWithoutHydratedUuid();
+    ensureDeviceMock.mockResolvedValue({ uuid: 'uuid-1' });
+    pausePlaybackMock.mockResolvedValue({
+      state: { ...player.state, is_playing: false, position_seconds: 0 },
+      queue: [],
+    } as never);
 
     await player.togglePlay();
 
-    expect(pausePlaybackMock).not.toHaveBeenCalled();
-    expect(useToastStore().toast?.title).toBe('Нет соединения с сервером');
-    // Откат оптимистичной паузы: серверное «играем» не тронули.
-    expect(player.state.is_playing).toBe(true);
+    expect(ensureDeviceMock).toHaveBeenCalledTimes(1);
+    expect(pausePlaybackMock).toHaveBeenCalledTimes(1);
+    expect(pausePlaybackMock.mock.calls[0]?.[0]).toEqual({
+      origin_device_id: 'uuid-1',
+      command_id: expect.any(String),
+    });
+    expect(useToastStore().toast).toBeNull();
   });
 
-  it('регистрация упала вместе с сетью (офлайн-флаг уже встал) — молчим', async () => {
-    const player = playingWithUnknownDevice();
-    vi.mocked(devicesApi.registerDevice).mockImplementation(async () => {
-      useOnlineStore().isOnline = false;
-      throw new Error('network');
-    });
+  it('разлогинен — команда не уходит, тоста нет (локальный транспорт)', async () => {
+    const player = playingWithoutHydratedUuid(false);
 
     await player.togglePlay();
 
+    expect(ensureDeviceMock).not.toHaveBeenCalled();
     expect(pausePlaybackMock).not.toHaveBeenCalled();
     expect(useToastStore().toast).toBeNull();
   });
@@ -2003,6 +2017,65 @@ describe('stores/player: восстановление соединения по�
     expect(player.state.current_snapshot?.source_id).toBe('t2');
     expect(player.state.is_playing).toBe(false);
     expect(player.state.position_seconds).toBeLessThan(5);
+  });
+
+  it('reconnect после офлайн-фолбэка волны пересобирает контекст по полному избранному', async () => {
+    const player = usePlayerStore();
+    // Сервер помнит волну: не-скачанный трек играет на этом устройстве.
+    fetchPlayerStateMock.mockResolvedValue({
+      state: {
+        ...player.state,
+        current_snapshot: track,
+        is_playing: true,
+        play_source: 'wave',
+        repeat_mode: 'all',
+        active_device_id: 'uuid-1',
+        version: 10,
+        devices: [me],
+      },
+      queue: [],
+    } as never);
+    player.bindServerPlayback();
+    await flushPromises();
+    expect(player.state.play_source).toBe('wave');
+
+    // Полное избранное: track (не скачан) + trackB (скачан).
+    vi.mocked(favoritesApi.fetchFavorites).mockResolvedValue({
+      tracks: [track, trackB],
+      videos: [],
+      albums: [],
+      artists: [],
+      playlists: [],
+    } as never);
+    const favorites = useFavoritesStore();
+    await favorites.fetchAll();
+    expect(favorites.tracks).toHaveLength(2);
+
+    // Офлайн: буфер волны кончился — включается скачанное избранное.
+    vi.spyOn(useDownloadsStore(), 'isDownloaded').mockImplementation(
+      (snap: { source_id?: string }) => snap?.source_id === 't2',
+    );
+    useOnlineStore().isOnline = false;
+    await player.continueOfflineDownloads({ force: true });
+    expect(player.state.current_snapshot?.source_id).toBe('t2');
+    expect(player.state.play_source).toBe('favorites');
+
+    // Сеть вернулась: текущий (скачанный) трек доигрывает (баг 36)...
+    playSnapshotMock.mockResolvedValue({ state: { ...player.state, position_seconds: 0 }, queue: [] } as never);
+    useOnlineStore().isOnline = true;
+    await flushPromises();
+    expect(player.state.current_snapshot?.source_id).toBe('t2');
+
+    // ...но контекст — уже полное избранное: ручной next идёт на НЕскачанный трек.
+    player.skipNext();
+    await flushPromises();
+    expect(playSnapshotMock).toHaveBeenCalledWith(
+      expect.objectContaining({ source_id: 't1' }),
+      'favorites',
+      expect.anything(),
+      expect.anything(),
+      expect.anything(),
+    );
   });
 
   it('reconnect без офлайн-сессии (пульт): стейт подменяется серверным', async () => {
@@ -2185,14 +2258,29 @@ describe('stores/player: офлайн-очередь (баг 24)', () => {
     expect(player.queue[0].status).toBe('pending');
     expect(player.queue[0].snapshot?.source_id).toBe('t1');
 
-    // Коннект: добавка уходит на сервер, очередь перечитывается.
+    // Коннект: добавка уходит на сервер, очередь берём из его ответа —
+    // отдельного GET /player/queue не нужно (api.md §6).
     addToQueueMock.mockResolvedValue([makeItem(5, 1)] as never);
-    fetchQueueMock.mockResolvedValue([makeItem(5, 1)] as never);
     useOnlineStore().isOnline = true;
     await flushPromises();
 
     expect(addToQueueMock).toHaveBeenCalledTimes(1);
+    expect(fetchQueueMock).not.toHaveBeenCalled();
     expect(player.queue.map((item) => item.id)).toEqual([5]);
+  });
+
+  it('коннект без офлайн-добавок не дёргает очередь: она уже в ответе GET /player', async () => {
+    const player = usePlayerStore();
+    player.bindServerPlayback();
+    await flushPromises();
+
+    useOnlineStore().isOnline = false;
+    await flushPromises();
+    useOnlineStore().isOnline = true;
+    await flushPromises();
+
+    expect(addToQueueMock).not.toHaveBeenCalled();
+    expect(fetchQueueMock).not.toHaveBeenCalled();
   });
 
   it('сыгранная офлайн добавка из буфера выпадает — на сервер не уходит', async () => {
@@ -2463,5 +2551,111 @@ describe('stores/player: офлайн после конца буфера', () =>
     expect(player.state.current_snapshot?.source_id).toBe('dl-1');
     expect(player.state.is_playing).toBe(true);
     expect(player.state.play_source).toBe('favorites');
+  });
+
+  it('обрыв буфера на паузе сам скачанное не включает', () => {
+    const player = usePlayerStore();
+    player.state = { ...player.state, current_snapshot: track, is_playing: false, play_source: 'wave' };
+
+    player.continueOfflineDownloads();
+
+    expect(player.state.current_snapshot?.source_id).toBe('t1');
+    expect(player.state.is_playing).toBe(false);
+  });
+
+  it('обрыв буфера без скачанного ставит паузу', async () => {
+    const downloaded = useDownloadsStore().isDownloaded as ReturnType<typeof vi.fn>;
+    downloaded.mockReturnValue(false);
+    const player = usePlayerStore();
+    player.state = { ...player.state, current_snapshot: track, is_playing: true, play_source: 'wave' };
+
+    player.continueOfflineDownloads();
+    await flushPromises();
+
+    expect(player.state.current_snapshot?.source_id).toBe('t1');
+    expect(player.state.play_source).toBe('wave');
+    expect(player.state.is_playing).toBe(false);
+  });
+
+  it('пока буфер волны звучит, play ставит паузу и не уходит в скачанное', async () => {
+    const player = usePlayerStore();
+    player.state = { ...player.state, current_snapshot: track, is_playing: true, play_source: 'wave' };
+    player.setAudioPlaying(true);
+
+    await player.togglePlay();
+
+    expect(player.state.current_snapshot?.source_id).toBe('t1');
+    expect(player.state.play_source).toBe('wave');
+    expect(player.state.is_playing).toBe(false);
+  });
+
+  it('залипший «играет» на оборванном буфере включает скачанное', async () => {
+    const player = usePlayerStore();
+    player.state = { ...player.state, current_snapshot: track, is_playing: true, play_source: 'wave' };
+    player.setAudioPlaying(true);
+    player.setPlaybackStalled(true, 40);
+
+    await player.togglePlay();
+
+    expect(player.state.current_snapshot?.source_id).toBe('dl-1');
+    expect(player.state.play_source).toBe('favorites');
+    expect(player.state.is_playing).toBe(true);
+  });
+});
+
+describe('stores/player: станции волны', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    playSnapshotMock.mockReset();
+    useAuthStore().user = { id: 1 } as never;
+    useDevicesStore().myDeviceUuid = 'uuid-1';
+    useOnlineStore().isOnline = true;
+  });
+
+  afterEach(() => {
+    vi.mocked(waveApi.postWaveStation).mockRestore();
+  });
+
+  function readyPlayer() {
+    const player = usePlayerStore();
+    player.state = { ...player.state, active_device_id: 'uuid-1' };
+    playSnapshotMock.mockResolvedValue({ state: { ...player.state }, queue: [] } as never);
+    return player;
+  }
+
+  it('играет первый непрослушанный трек нового окна', async () => {
+    const player = readyPlayer();
+    const heard = { ...track, source_id: 'old', played: true };
+    const fresh = { ...track, source_id: 'fresh', played: false };
+    vi.spyOn(waveApi, 'postWaveStation').mockResolvedValue([heard, fresh] as never);
+
+    const ok = await player.selectWaveStation('activity:workout');
+
+    expect(ok).toBe(true);
+    expect(waveApi.postWaveStation).toHaveBeenCalledWith('activity:workout', expect.any(Object));
+    expect(playSnapshotMock).toHaveBeenCalledTimes(1);
+    expect(playSnapshotMock.mock.calls[0]?.[0]).toMatchObject({ source_id: 'fresh' });
+    expect(playSnapshotMock.mock.calls[0]?.[1]).toBe('wave');
+  });
+
+  it('окно без непрослушанных не запускает трек, станция всё равно включена', async () => {
+    const player = readyPlayer();
+    vi.spyOn(waveApi, 'postWaveStation').mockResolvedValue([{ ...track, played: true }] as never);
+
+    const ok = await player.selectWaveStation('diversity:reshuffle');
+
+    expect(ok).toBe(true);
+    expect(playSnapshotMock).not.toHaveBeenCalled();
+  });
+
+  it('ошибка станции не играет и тостит', async () => {
+    const player = readyPlayer();
+    vi.spyOn(waveApi, 'postWaveStation').mockRejectedValue(new Error('Неизвестная станция.'));
+
+    const ok = await player.selectWaveStation('nope');
+
+    expect(ok).toBe(false);
+    expect(playSnapshotMock).not.toHaveBeenCalled();
+    expect(useToastStore().toast?.title).toBe('Неизвестная станция.');
   });
 });

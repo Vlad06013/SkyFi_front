@@ -1,10 +1,10 @@
-import { defineComponent, ref } from 'vue';
+import { defineComponent, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ApiError } from '@/api/http';
-import { confirmQrLogin } from '@/api/qr';
+import { confirmQrLogin, fetchQrPreview } from '@/api/qr';
 import { useToastStore } from '@/stores/toast';
 
-type State = 'ready' | 'done' | 'invalid';
+type State = 'loading' | 'ready' | 'done' | 'invalid';
 
 export default defineComponent({
   name: 'QrConfirmPage',
@@ -14,11 +14,30 @@ export default defineComponent({
     const toast = useToastStore();
 
     const code = typeof route.query.code === 'string' ? route.query.code : '';
-    const state = ref<State>(code ? 'ready' : 'invalid');
+    const state = ref<State>(code ? 'loading' : 'invalid');
+    /** Профиль устройства B из кода — имя показываем перед подтверждением (api.md §3). */
+    const deviceName = ref<string | null>(null);
     const pending = ref(false);
 
     // Без кода подтверждать нечего — сразу домой (по плану этапа).
     if (!code) void router.replace('/home');
+
+    onMounted(async () => {
+      if (!code) return;
+      try {
+        const preview = await fetchQrPreview(code);
+        deviceName.value = preview.device?.name ?? null;
+        state.value = 'ready';
+      } catch (error) {
+        // Несуществующий/просроченный код — просим свежий.
+        if (error instanceof ApiError && error.status === 404) {
+          state.value = 'invalid';
+          return;
+        }
+        // Сеть/5xx — показываем подтверждение без имени: confirm сам скажет.
+        state.value = 'ready';
+      }
+    });
 
     async function confirm() {
       if (pending.value || !code) return;
@@ -43,6 +62,6 @@ export default defineComponent({
       void router.back();
     }
 
-    return { state, pending, confirm, goBack };
+    return { state, deviceName, pending, confirm, goBack };
   },
 });

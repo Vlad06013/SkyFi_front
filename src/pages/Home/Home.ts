@@ -2,7 +2,6 @@ import { computed, defineComponent, nextTick, onActivated, onBeforeUnmount, onDe
 import { usePageRefresh } from '@/composables/usePageRefresh';
 import { storeToRefs } from 'pinia';
 import { usePlayerStore } from '@/stores/player';
-import { useNotificationsStore } from '@/stores/notifications';
 import { useOnlineStore } from '@/stores/online';
 import { useLayoutStore } from '@/stores/layout';
 import { useFavoritesStore } from '@/stores/favorites';
@@ -17,14 +16,18 @@ import { useRevealTimer } from '@/composables/useRevealTimer';
 import { useCoverFallback } from '@/composables/useCoverFallback';
 import { useResolvedClip } from '@/composables/useResolvedClip';
 import { clipBuffering, clipBufferPercent, clipFrameReady, clipSurface, resyncClipAttachment, setHomeClipHost } from '@/composables/useVideoPlayback';
-import { artistsLine, coverVar, sourceTitle, trackCover } from '@/lib/cover';
+import { artistsLine, coverForContext, coverVar, sourceTitle, trackCover } from '@/lib/cover';
+import { flashPress } from '@/lib/press-flash';
+import { WAVE_STATION_DEFAULT, waveStationId, waveStationName } from '@/api/wave';
 import { resolveUrl } from '@/lib/endpoints';
 import SourceBadge from '@/components/SourceBadge/SourceBadge.vue';
+import WavePlasma from '@/components/WavePlasma/WavePlasma.vue';
+import WaveStations from '@/components/WaveStations/WaveStations.vue';
 import type { TrackSnapshot } from '@/types';
 
 export default defineComponent({
   name: 'HomePage',
-  components: { ClipLikeMenu, ClipSpinner, ClipStrip, ClipVideosIcon, CoverMark, CoverSlot, SourceBadge },
+  components: { ClipLikeMenu, ClipSpinner, ClipStrip, ClipVideosIcon, CoverMark, CoverSlot, SourceBadge, WavePlasma, WaveStations },
   setup() {
     const player = usePlayerStore();
     const online = useOnlineStore();
@@ -33,6 +36,14 @@ export default defineComponent({
     const isTv = computed(() => useLayoutStore().profile === 'tv');
     /** Фактическое воспроизведение (не мнение сервера) — для иконки и пламени. */
     const playing = computed(() => player.isPlaying);
+    const stationCustom = computed(
+      () => waveStationId.value !== WAVE_STATION_DEFAULT && waveStationName.value !== 'Моя волна',
+    );
+
+    function resetStation() {
+      if (!stationCustom.value) return;
+      void player.selectWaveStation(WAVE_STATION_DEFAULT);
+    }
     const { togglePlay, openExpanded, skipNext, skipPrevious } = player;
     const { pair, trackLine, videoLine, trackLiked, videoLiked, liked, likeMenu, onHeart, closeLikeMenu, likeSide } =
       useResolvedClip();
@@ -148,7 +159,7 @@ export default defineComponent({
     const discCover = computed(() => {
       const snap = current.value;
       if (!snap || snap.type !== 'track') return coverSrc.value;
-      return trackCover(snap, 600);
+      return coverForContext(snap, 600, useOnlineStore().isOnline === false);
     });
     function onHomeClipHost(el: unknown) {
       setHomeClipHost(el instanceof HTMLElement ? el : null);
@@ -269,14 +280,76 @@ export default defineComponent({
       if (player.state.play_source === 'wave') player.invalidateWave();
     });
 
-    const notifications = useNotificationsStore();
-    const { hasUnread } = storeToRefs(notifications);
-    const { toggle: toggleBell } = notifications;
+    const pillText = ref<HTMLElement | null>(null);
+    const titleRuns = ref(false);
+    const titleDuration = ref('12s');
+    const lineRuns = ref<[boolean, boolean]>([false, false]);
+    const lineDuration = ref<[string, string]>(['12s', '12s']);
+    const reduceTitles = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let titleObserver: ResizeObserver | null = null;
+
+    function readTitleRun(sample: Element | null) {
+      if (!(sample instanceof HTMLElement)) return null;
+      const host = sample.parentElement?.parentElement;
+      if (!(host instanceof HTMLElement)) return null;
+      const wide = sample.scrollWidth;
+      const run = wide > host.clientWidth + 1;
+      return { run, duration: `${Math.max(8, Math.round(wide / 36))}s` };
+    }
+
+    function measureTitles() {
+      const root = pillText.value;
+      if (!root || reduceTitles) {
+        titleRuns.value = false;
+        lineRuns.value = [false, false];
+        return;
+      }
+      const samples = Array.from(root.querySelectorAll('.wave-pill-sample'));
+      if (!pair.value) {
+        const fit = readTitleRun(samples[0] ?? null);
+        titleRuns.value = Boolean(fit?.run);
+        if (fit?.run) titleDuration.value = fit.duration;
+        return;
+      }
+      const next: [boolean, boolean] = [false, false];
+      const dur: [string, string] = [...lineDuration.value];
+      samples.slice(0, 2).forEach((sample, index) => {
+        const fit = readTitleRun(sample);
+        if (!fit) return;
+        next[index] = fit.run;
+        if (fit.run) dur[index] = fit.duration;
+      });
+      lineRuns.value = next;
+      lineDuration.value = dur;
+    }
+
+    watch([artist, title, trackLine, videoLine, pair], () => {
+      void nextTick(measureTitles);
+    });
+
+    onMounted(() => {
+      void nextTick(measureTitles);
+      if (typeof ResizeObserver === 'function') {
+        titleObserver = new ResizeObserver(() => measureTitles());
+        if (pillText.value) titleObserver.observe(pillText.value);
+      }
+    });
+    onBeforeUnmount(() => titleObserver?.disconnect());
+    watch(pillText, (el) => {
+      titleObserver?.disconnect();
+      if (el && titleObserver) titleObserver.observe(el);
+      void nextTick(measureTitles);
+    });
 
     return {
       current,
       title,
       artist,
+      pillText,
+      titleRuns,
+      titleDuration,
+      lineRuns,
+      lineDuration,
       pair,
       trackLine,
       videoLine,
@@ -292,6 +365,9 @@ export default defineComponent({
       progressSmooth,
       audioLoading,
       clipActive,
+      stationName: waveStationName,
+      stationCustom,
+      resetStation,
       clipMode,
       clipChoices,
       clipChoiceId,
@@ -328,8 +404,7 @@ export default defineComponent({
       openExpanded,
       skipNext,
       skipPrevious,
-      hasUnread,
-      toggleBell,
+      flashPress,
       coverVar,
     };
   },

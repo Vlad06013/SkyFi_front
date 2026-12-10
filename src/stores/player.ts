@@ -8,7 +8,7 @@ import * as waveApi from '@/api/wave';
 import type { VideoHls, VideoStream } from '@/api/videos';
 import type { ClipAudioTrack } from '@/lib/hls-engine';
 import { fetchFavorites } from '@/api/favorites';
-import { warmCoverImages } from '@/lib/cover';
+import { trackCover, warmCoverImages } from '@/lib/cover';
 import { fetchContextPage, resolveContext } from '@/lib/context-resolver';
 import {
   orderedContext,
@@ -31,12 +31,12 @@ import { clearPlayerCache, loadPlayerCache, savePlayerCache } from '@/lib/librar
 import { readPlayerDevicePrefs, writePlayerDevicePrefs } from '@/lib/player-prefs';
 import { onRealtimeReconnect } from '@/realtime';
 import { useAuthStore } from '@/stores/auth';
-import { isUnknownDevice, useDevicesStore } from '@/stores/devices';
+import { useDevicesStore } from '@/stores/devices';
 import { useDownloadsStore } from '@/stores/downloads';
 import { useFavoritesStore } from '@/stores/favorites';
 import { useOnlineStore } from '@/stores/online';
 import { useToastStore } from '@/stores/toast';
-import type { AnySnapshot, EchoFields, PlaySource, PlayerStatePayload, PlayerStateView, QueueItem, RepeatMode, TrackSnapshot, VideoSnapshot } from '@/types';
+import type { AnySnapshot, EchoFields, PlaySource, PlayerStatePayload, PlayerStateView, QueueItem, RepeatMode, TrackSnapshot, VideoSnapshot, WaveItem } from '@/types';
 
 const repeatCycle: RepeatMode[] = ['off', 'all', 'one'];
 
@@ -66,7 +66,6 @@ export const usePlayerStore = defineStore('player', () => {
       context_ref: null,
       clips_enabled: false,
       shuffle_seed: null,
-      position_updated_at: null,
       active_device_id: null,
       devices: [],
     };
@@ -180,9 +179,9 @@ export const usePlayerStore = defineStore('player', () => {
   }
 
   /**
-   * Команда с устройством. Если uuid ещё не зарегистрирован — регистрируем.
-   * Если сервер устройство уже забыл (404) — регистрируем ещё раз и повторяем.
-   * null — зарегистрироваться не вышло.
+   * Команда с устройством. uuid берём локальный (генерится на устройстве,
+   * api.md §4); сессия уже создана логином — регистрировать нечего.
+   * null — разлогинены: команда не уйдёт (этот клиент серверу неизвестен).
    */
   async function withDevice<T>(run: (fields: EchoFields) => Promise<T>): Promise<T | null> {
     const devices = useDevicesStore();
@@ -192,16 +191,7 @@ export const usePlayerStore = defineStore('player', () => {
       fields = echo();
       if (!fields) return null;
     }
-    try {
-      return await run(fields);
-    } catch (cause) {
-      if (!isUnknownDevice(cause)) throw cause;
-      devices.registered = false;
-      if (!(await devices.registerPresence())) throw cause;
-      const again = echo();
-      if (!again) throw cause;
-      return await run(again);
-    }
+    return run(fields);
   }
 
   /** Тост ошибки сети/бэка; офлайн-ошибки молчат (optimizations.md «Офлайн-гейт»). */
@@ -250,6 +240,15 @@ export const usePlayerStore = defineStore('player', () => {
       const offlineLocal = offlineSession && mine != null && canCommand.value;
       if (stillActive || playingHere || offlineLocal) applyServerStateMerged(payload);
       else applyServerState(payload, { force: true });
+      // Офлайн-фолбэк (волна оборвалась → играет скачанное избранное)
+      // доигрывает текущий трек, но контекст у него — скачанное
+      // подмножество. Сеть вернулась: пересобираем контекст по полному
+      // избранному, иначе дальше играло бы только скачанное и нескачанное
+      // не вернулось бы в плеер. Текущий трек не трогаем (баг 36).
+      if (resumeWaveAfterCurrent && !offlinePlayback() && state.value.play_source === 'favorites') {
+        const full = useFavoritesStore().tracks;
+        if (full.length) contextItems.value = full;
+      }
     } catch {
       /* resync — лучшее, что могли */
     }
@@ -290,6 +289,7 @@ export const usePlayerStore = defineStore('player', () => {
     applyClipsEnabled(payload.state.clips_enabled);
     queue.value = sortQueue(payload.queue ?? []);
     queueLoaded.value = true;
+    useDevicesStore().applyServerDevices(payload.state.devices);
     queueMicrotask(() => {
       applyingServer = false;
     });
@@ -363,9 +363,9 @@ export const usePlayerStore = defineStore('player', () => {
   // --- reconnect (пульт — подмена, активное — слияние по владению)
 
   /**
-   * Потолок доверия к `position_updated_at` убран: бэк штампует его свежим
-   * временем в каждом broadcast'е, и экстраполяция от штампа дёргала
-   * прогресс. Позиция — целые секунды, тикают таймером (1 с).
+   * Позиция — целые секунды, тикают таймером (1 с). Штампа свежести замера
+   * у стейта нет (api.md §5): экстраполяция от своего anchor'а, отличник
+   * чужого обновления — совпадение позиции с нашей последней отправкой.
    */
 
   function anchorPosition() {
@@ -380,6 +380,7 @@ export const usePlayerStore = defineStore('player', () => {
     serverStateApplied = true;
     applyingServer = true;
     state.value = payload.state;
+    useDevicesStore().applyServerDevices(payload.state.devices);
     // Полная подмена — серверный стейт теперь локальная правда: офлайн-
     // расхождение (если было) закрыто, resync снова может подменять.
     offlineSession = false;
@@ -508,16 +509,39 @@ export const usePlayerStore = defineStore('player', () => {
    * непрослушанный (played=false). Прослушанное остаётся в списке —
    * вернуться к нему можно только вручную.
    */
+  /** Первый непрослушанный трек окна. Прослушанное в списке остаётся — назад только вручную. */
+  async function playWaveWindow(items: WaveItem[]) {
+    const start = items.find((item) => !item.played);
+    if (!start) return;
+    await playSnapshot(waveApi.waveSnapshot(start), 'wave', {
+      contextItems: items.map(waveApi.waveSnapshot),
+    });
+  }
+
   async function joinWave() {
     try {
-      const window = await waveApi.fetchWaveWindow();
-      const start = window.find((item) => !item.played);
-      if (!start) return;
-      await playSnapshot(waveApi.waveSnapshot(start), 'wave', {
-        contextItems: window.map(waveApi.waveSnapshot),
-      });
+      await playWaveWindow(await waveApi.fetchWaveWindow());
     } catch (cause) {
       toastError(cause, 'Не удалось включить волну');
+    }
+  }
+
+  /**
+   * Плитка или «Встряхнуть». Сервер заменяет цепочку; играем её так же,
+   * как вход в волну. false — команда не прошла, подсветку плитки надо вернуть.
+   */
+  async function selectWaveStation(stationId: string): Promise<boolean> {
+    try {
+      const items = await withDevice((fields) => waveApi.postWaveStation(stationId, fields));
+      if (!items) {
+        toastUnregistered();
+        return false;
+      }
+      await playWaveWindow(items);
+      return true;
+    } catch (cause) {
+      toastError(cause, 'Не удалось включить станцию');
+      return false;
     }
   }
 
@@ -775,25 +799,44 @@ export const usePlayerStore = defineStore('player', () => {
   let offlineFallback: Promise<void> | null = null;
 
   function continueOfflineDownloads(opts: { force?: boolean; manual?: boolean } = {}) {
-    if (!offlinePlayback() || resumeWaveAfterCurrent) return;
+    if (!offlinePlayback()) return;
+    if (offlineFallback) return;
+    const current = state.value.current_snapshot;
+    if (current && offlinePlayable(current) && state.value.play_source === 'favorites') return;
+    // Флаг ставим только после удачной смены трека. Если прошлый переход
+    // его зажёг и трек не сменил, next/prev/play молча выходят навсегда.
+    if (resumeWaveAfterCurrent) resumeWaveAfterCurrent = false;
     // Срыв буфера посреди паузы сам ничего не включает. Конец трека и
     // ручной play/next — включают: ended уже успел снять is_playing
     // паузой элемента.
     if (!opts.force && !state.value.is_playing) return;
-    if (offlineFallback) return;
-    const current = state.value.current_snapshot;
-    if (current && offlinePlayable(current) && state.value.play_source === 'favorites') return;
     const manual = opts.manual === true;
     offlineFallback = (async () => {
       const downloaded = useFavoritesStore().tracks.filter(
         (track) => track.type === 'track' && offlinePlayable(track),
       );
-      if (!downloaded.length || !offlinePlayback() || resumeWaveAfterCurrent) {
+      if (!downloaded.length || !offlinePlayback()) {
         if (manual) toast.show('Трек не скачан', 'в офлайне играет только скачанное', true);
+        else if (
+          state.value.is_playing &&
+          state.value.current_snapshot &&
+          !offlinePlayable(state.value.current_snapshot)
+        ) {
+          // Буфер кончился, скачанного нет: ползунок замер, а значок
+          // остаётся «играет», пока is_playing не снять.
+          state.value = { ...state.value, is_playing: false };
+        }
         return;
       }
-      resumeWaveAfterCurrent = true;
       await playSnapshot(downloaded[0], 'favorites', { contextItems: downloaded, rollSeed: false });
+      const landed = state.value.current_snapshot;
+      if (
+        landed &&
+        snapshotKey(landed) === snapshotKey(downloaded[0]) &&
+        state.value.play_source === 'favorites'
+      ) {
+        resumeWaveAfterCurrent = true;
+      }
     })().finally(() => {
       offlineFallback = null;
     });
@@ -1055,8 +1098,9 @@ export const usePlayerStore = defineStore('player', () => {
       const current = state.value.current_snapshot;
       const playable = current != null && offlinePlayable(current);
       // Буфер ещё звучит — тап это пауза. Иначе нескачанный поток
-      // включать нечем: стартуем скачанное избранное.
-      if (!playable && !(state.value.is_playing && audioPlaying.value)) {
+      // включать нечем: стартуем скачанное избранное. Залипший
+      // «играет» на оборванном буфере — тот же случай, не пауза.
+      if (!playable && !(state.value.is_playing && audioPlaying.value && !playbackStalled.value)) {
         void continueOfflineDownloads({ force: true, manual: true });
         return;
       }
@@ -1277,9 +1321,8 @@ export const usePlayerStore = defineStore('player', () => {
   let lastReportedSeconds = 0;
   /**
    * Последняя позиция, которую мы сами отправили на сервер (периодический
-   * репорт, seek, пауза с позицией, /play). Бэк свежит position_updated_at
-   * в каждом broadcast'е (регистрация устройства, presence-планировщик),
-   * а позиция в нём — последний репорт: по одному штампу такой ивент
+   * репорт, seek, пауза с позицией, /play). Штампа времени у стейта нет,
+   * а позиция в нём — последний наш репорт: по одной позиции такой ивент
    * не отличить от seek'а с пульта. Отличник — совпадение позиции
    * с нашей последней отправкой.
    */
@@ -1616,16 +1659,30 @@ export const usePlayerStore = defineStore('player', () => {
    * Сыгранные/убранные офлайн из буфера уже выпали (dropFromQueue),
    * на сервер они не возвращаются.
    */
+  /**
+   * Коннект: дошиваем буфер офлайн-добавок. Без буфера ничего не делаем —
+   * свежая очередь уже приехала в ответе GET /player (resync идёт рядом,
+   * api.md §5), отдельный GET /player/queue — лишний запрос.
+   */
   async function syncQueueAfterConnect() {
     const pending = offlineQueueAdds.splice(0);
+    if (!pending.length) return;
+    let last: QueueItem[] | null = null;
     for (const snapshot of pending) {
       try {
-        await queueApi.addToQueue(snapshot);
+        // Эндпоинты очереди возвращают очередь целиком (api.md §6) —
+        // последний ответ и есть итоговая очередь, рефетч не нужен.
+        last = await queueApi.addToQueue(snapshot);
       } catch {
-        /* недошедшая добавка не критична — очередь всё равно рефетчится */
+        /* недошедшая добавка не критична — ниже очередь перечитаем GET'ом */
       }
     }
-    await refreshQueue();
+    if (last) {
+      queue.value = sortQueue(last);
+      queueLoaded.value = true;
+    } else {
+      await refreshQueue();
+    }
   }
 
   function dropFromQueue(sourceId: string | null) {
@@ -1698,6 +1755,16 @@ export const usePlayerStore = defineStore('player', () => {
       : resolvePrevious(engineContext(), SKIP_RESTART_AFTER);
     return action.action === 'play' ? action.snapshot : null;
   });
+  // Крупная обложка развёртки не в DOM, пока её не откроешь. Качаем её
+  // вместе с треком, пока сеть есть: иначе офлайн встречает пустой кадр.
+  watch(
+    () => [current.value, useOnlineStore().isOnline] as const,
+    ([snap, online]) => {
+      if (online !== true || snap?.type !== 'track') return;
+      warmCoverImages([trackCover(snap, 1000), trackCover(snap, 600)]);
+    },
+    { immediate: true },
+  );
   const album = computed(() => {
     const snap = current.value;
     if (snap?.type === 'track') return snap.album?.title ?? '';
@@ -2284,6 +2351,7 @@ export const usePlayerStore = defineStore('player', () => {
     mediaSeek,
     positionSeconds,
     audioPlaying,
+    playbackStalled,
     engineKick,
     engineLoading,
     streamWarming,
@@ -2324,6 +2392,7 @@ export const usePlayerStore = defineStore('player', () => {
     resync,
     invalidateWave,
     joinWave,
+    selectWaveStation,
     noteWaveFavorite,
     bindServerPlayback,
   };

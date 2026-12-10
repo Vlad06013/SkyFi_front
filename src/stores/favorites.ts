@@ -241,21 +241,32 @@ export const useFavoritesStore = defineStore('favorites', () => {
     void clearFavoritesCache();
   }
 
-  /** Вкладки целиком с сервера (api.md §10). Успех перезаписывает базу. */
-  async function fetchAll() {
-    const payload = await fetchFavorites();
-    applyPayload(payload);
-    // Неотправленные офлайн-удаления не даём ресинку воскресить:
-    // сервер ещё не знает, буфер ещё не ушёл.
-    if (removalBuffer.value.length) {
-      for (const section of Object.values(sections)) {
-        section.value = section.value.filter(
-          (item) => !removalBuffer.value.some((entry) => sameIdentity(entry.snapshot, item)),
-        );
+  let fetchAllPromise: Promise<void> | null = null;
+
+  /**
+   * Вкладки целиком с сервера (api.md §10). Успех перезаписывает базу.
+   * Дедуп: вотчер может перефired, пока первый запрос в полёте (флап
+   * онлайна на старте) — повторный fetchAll той же промис ждёт.
+   */
+  async function fetchAll(): Promise<void> {
+    fetchAllPromise ??= (async () => {
+      const payload = await fetchFavorites();
+      applyPayload(payload);
+      // Неотправленные офлайн-удаления не даём ресинку воскресить:
+      // сервер ещё не знает, буфер ещё не ушёл.
+      if (removalBuffer.value.length) {
+        for (const section of Object.values(sections)) {
+          section.value = section.value.filter(
+            (item) => !removalBuffer.value.some((entry) => sameIdentity(entry.snapshot, item)),
+          );
+        }
       }
-    }
-    loaded.value = true;
-    persist();
+      loaded.value = true;
+      persist();
+    })().finally(() => {
+      fetchAllPromise = null;
+    });
+    return fetchAllPromise;
   }
 
   async function add(snapshot: AnySnapshot) {

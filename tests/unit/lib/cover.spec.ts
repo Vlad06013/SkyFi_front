@@ -1,6 +1,19 @@
 import { describe, expect, it, vi } from 'vitest';
-import { coverSize, warmCoverImages } from '@/lib/cover';
+import { clearLocalCover, coverForContext, coverSize, setLocalCover, warmCoverImages } from '@/lib/cover';
 import { resolveUrl } from '@/lib/endpoints';
+import type { TrackSnapshot } from '@/types';
+
+const track = {
+  type: 'track',
+  source_type: 'yandex_music',
+  source_id: '1',
+  title: 't',
+  artists: [],
+  duration_ms: 1,
+  cover_url: 'https://music-avatars.music.yandex.net/get-music-content/1/abc/200x200',
+  album: null,
+  stream_url: null,
+} as TrackSnapshot;
 
 describe('lib/cover: coverSize', () => {
   it('переписывает размер яндекс-обложки под контекст', () => {
@@ -57,6 +70,40 @@ describe('lib/cover: warmCoverImages', () => {
 
     warmCoverImages([thumb]);
     expect(srcs).toEqual([thumb, resolveUrl(relative)]);
+    vi.unstubAllGlobals();
+  });
+});
+
+describe('lib/cover: coverForContext', () => {
+  it('офлайн без прогретого крупного размера берёт ссылку мини-плеера', () => {
+    expect(coverForContext(track, 1000, true)).toBe(track.cover_url);
+    expect(coverForContext(track, 1000, false)).toBe(coverSize(track.cover_url!, 1000));
+  });
+
+  it('скачанная обложка и офлайн, и онлайн — локальный файл', () => {
+    setLocalCover('track:yandex_music:1', 'blob:local-cover');
+    expect(coverForContext(track, 1000, true)).toBe('blob:local-cover');
+    expect(coverForContext(track, 1000, false)).toBe('blob:local-cover');
+    clearLocalCover('track:yandex_music:1');
+  });
+
+  it('прогретый крупный размер остаётся и в офлайне', () => {
+    let loaded: (() => void) | null = null;
+    vi.stubGlobal(
+      'Image',
+      class {
+        decoding = '';
+        onload: (() => void) | null = null;
+        set src(_value: string) {
+          loaded = this.onload;
+        }
+      },
+    );
+    const large = coverSize(track.cover_url!, 1000);
+    warmCoverImages([large]);
+    expect(coverForContext(track, 1000, true)).toBe(track.cover_url);
+    loaded?.();
+    expect(coverForContext(track, 1000, true)).toBe(large);
     vi.unstubAllGlobals();
   });
 });

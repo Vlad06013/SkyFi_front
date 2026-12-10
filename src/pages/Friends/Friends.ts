@@ -67,12 +67,18 @@ export default defineComponent({
     function searchNow(q: string) {
       const gen = ++generation;
       const tick = friendsStore.overviewTick;
+      const stamp = friendsStore.presenceStamp();
       searchingUsers.value = true;
       searchUsers(q)
         .then((items) => {
           if (gen !== generation) return;
           foundUsers.value = items;
           foundTick.value = tick;
+          for (const item of items) {
+            if (typeof item.is_online === 'boolean') {
+              friendsStore.setOnlineFromHttp(item.user_id, item.is_online, stamp);
+            }
+          }
         })
         .catch(() => undefined)
         .finally(() => {
@@ -156,6 +162,7 @@ export default defineComponent({
       statusKind,
       friendInitial,
       friendTone,
+      isOnline: (userId: number) => friendsStore.isUserOnline(userId),
       resolveUrl,
       openFriend,
       addUser,

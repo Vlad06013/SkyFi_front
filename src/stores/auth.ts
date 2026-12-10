@@ -4,6 +4,7 @@ import type { AuthPayload, AuthUser } from '@/types';
 import { ApiError } from '@/api/http';
 import * as authApi from '@/api/auth';
 import * as session from '@/lib/session';
+import { buildDeviceInput } from '@/lib/device';
 import { clearStreamCache } from '@/lib/stream-url-cache';
 
 export const useAuthStore = defineStore('auth', () => {
@@ -20,12 +21,18 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   async function login(email: string, password: string) {
-    await applyAuth(await authApi.login(email, password));
+    await applyAuth(await authApi.login(email, password, await buildDeviceInput()));
   }
 
   async function register(name: string, email: string, password: string, passwordConfirmation: string) {
     await applyAuth(
-      await authApi.register({ name, email, password, password_confirmation: passwordConfirmation }),
+      await authApi.register({
+        name,
+        email,
+        password,
+        password_confirmation: passwordConfirmation,
+        device: await buildDeviceInput(),
+      }),
     );
   }
 

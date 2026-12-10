@@ -32,7 +32,6 @@ vi.mock('@/api/friends', () => ({
   fetchFriendQueue: vi.fn(),
   moveFriendQueueItem: vi.fn(),
   addToFriendQueue: vi.fn(),
-  shareWithFriend: vi.fn(),
 }));
 
 const profileMock = vi.mocked(friendsApi.fetchFriendProfile);

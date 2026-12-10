@@ -19,10 +19,24 @@ export const useUploadsStore = defineStore('uploads', () => {
     void saveUploadsCache(userId, items.value);
   }
 
+  let fetchAllPromise: Promise<void> | null = null;
+
+  /** Форс-рефетч списка (свайп на «Моём»). Дедуп: повторный вызов в полёте той же промис ждёт. */
   async function fetchAll() {
-    items.value = await fetchUploads();
-    loaded.value = true;
-    persist();
+    fetchAllPromise ??= (async () => {
+      items.value = await fetchUploads();
+      loaded.value = true;
+      persist();
+    })().finally(() => {
+      fetchAllPromise = null;
+    });
+    return fetchAllPromise;
+  }
+
+  /** Ленивый первичный GET: только когда «Моём» реально показали. */
+  async function ensure() {
+    if (loaded.value) return;
+    await fetchAll();
   }
 
   /** Готовый трек из «извлечь аудио»: встаёт в загрузки, повтор того же ролика не дублирует. */
@@ -91,20 +105,18 @@ export const useUploadsStore = defineStore('uploads', () => {
     }
   }
 
-  // Автозагрузка: кеш из базы сразу (офлайн-витрина, как у избранного),
-  // сервер — когда есть сеть. Выход чистит чужие данные.
+  // Кеш из базы поднимаем сразу (офлайн-витрина, как у избранного).
+  // Сервер НЕ грузим на старте: загрузки нужны только вкладке «Моём» —
+  // она зовёт ensure() при входе (свайп — форс-рефетч fetchAll). Выход чистит.
   const auth = useAuthStore();
   watch(
     () => [auth.isAuthed, auth.user?.id ?? null, useOnlineStore().isOnline] as const,
-    ([authed, userId, online]) => {
+    ([authed, userId]) => {
       if (authed && userId && !loaded.value) {
         void loadUploadsCache(userId).then((cached) => {
           if (!cached || loaded.value || useAuthStore().user?.id !== userId) return;
           items.value = cached;
         });
-      }
-      if (authed && online && !loaded.value) {
-        void fetchAll().catch(() => undefined);
       }
       if (!authed && (loaded.value || items.value.length)) {
         items.value = [];
@@ -115,5 +127,5 @@ export const useUploadsStore = defineStore('uploads', () => {
     { immediate: true },
   );
 
-  return { items, loaded, fetchAll, add, update, remove, noteExtracted };
+  return { items, loaded, fetchAll, ensure, add, update, remove, noteExtracted };
 });

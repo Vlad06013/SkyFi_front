@@ -1,0 +1,264 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createPinia, setActivePinia } from 'pinia';
+import { flushPromises } from '@vue/test-utils';
+import { fetchAudioUrl } from '@/api/audio';
+import { getAudioElement, useAudioPlayback } from '@/composables/useAudioPlayback';
+import { useAuthStore } from '@/stores/auth';
+import { useDevicesStore } from '@/stores/devices';
+import { useOnlineStore } from '@/stores/online';
+import { usePlayerStore } from '@/stores/player';
+
+vi.mock('@/api/audio', () => ({
+  fetchAudioUrl: vi.fn(),
+}));
+
+vi.mock('@/lib/session', () => ({
+  getSession: vi.fn(async () => null),
+}));
+
+// Файлов нет: всё играет потоком.
+vi.mock('@/stores/downloads', () => ({
+  useDownloadsStore: () => ({
+    isDownloaded: () => false,
+    localUrl: vi.fn(async () => null),
+  }),
+}));
+
+vi.mock('@/lib/stream-url-cache', () => ({
+  getCachedStream: () => null,
+  cacheAudioUrl: vi.fn(),
+  invalidateStream: vi.fn(),
+}));
+
+const fetchAudioUrlMock = vi.mocked(fetchAudioUrl);
+
+const trackA = {
+  type: 'track',
+  source_type: 'yandex_music',
+  source_id: 'a1',
+  title: 'A',
+  artists: [{ name: 'x' }],
+  duration_ms: 1000,
+  cover_url: null,
+  album: null,
+  stream_url: null,
+} as const;
+
+const trackB = { ...trackA, source_id: 'b2', title: 'B' } as const;
+
+describe('composables/useAudioPlayback', () => {
+  let pauseSpy: ReturnType<typeof vi.spyOn>;
+  let loadSpy: ReturnType<typeof vi.spyOn>;
+  let playSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    const auth = useAuthStore();
+    auth.user = { id: 1 } as never;
+    auth.token = 't';
+    useOnlineStore().isOnline = true;
+    useDevicesStore().myDeviceUuid = 'uuid-1';
+    fetchAudioUrlMock.mockImplementation(async (snapshot) => ({
+      url: `http://stream.example/${snapshot.source_id}.mp3`,
+      ttlSec: 600,
+    }));
+    // jsdom не умеет медиа-методы — глушим шум и следим за вызовами.
+    pauseSpy = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => undefined);
+    loadSpy = vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => undefined);
+    playSpy = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+  });
+
+  it('смена трека: предыдущий элемент глушится, новый поток идёт в свежий', async () => {
+    const player = usePlayerStore();
+    useAudioPlayback();
+
+    // Трек A: уходит get-url, поток встаёт в элемент.
+    player.state = {
+      ...player.state,
+      current_snapshot: trackA,
+      is_playing: true,
+      active_device_id: 'uuid-1',
+    };
+    await flushPromises();
+
+    const first = getAudioElement()!;
+    expect(fetchAudioUrlMock).toHaveBeenCalledTimes(1);
+    expect(first.src).toBe('http://stream.example/a1.mp3');
+    expect(loadSpy).not.toHaveBeenCalled();
+    expect(playSpy).toHaveBeenCalled();
+    expect(first.muted).toBe(false);
+
+    // Трек B: тот же элемент на Android WebView отдаёт хвост декодера.
+    // Старый глушим и снимаем, новый src — в свежем элементе.
+    player.state = { ...player.state, current_snapshot: trackB };
+    await flushPromises();
+
+    const second = getAudioElement()!;
+    expect(fetchAudioUrlMock).toHaveBeenCalledTimes(2);
+    expect(second).not.toBe(first);
+    expect(second.src).toBe('http://stream.example/b2.mp3');
+    expect(second.muted).toBe(false);
+    expect(first.muted).toBe(true);
+    expect(first.volume).toBe(0);
+    expect(first.hasAttribute('src')).toBe(false);
+    expect(loadSpy).toHaveBeenCalledTimes(1);
+    expect(pauseSpy).toHaveBeenCalled();
+
+    // Хвост событий старого элемента не рулит новым треком.
+    const ended = vi.spyOn(player, 'handleTrackEnded').mockImplementation(() => undefined);
+    player.setAudioPlaying(true);
+    first.dispatchEvent(new Event('ended'));
+    first.dispatchEvent(new Event('pause'));
+    expect(ended).not.toHaveBeenCalled();
+    expect(player.audioPlaying).toBe(true);
+  });
+
+  it('offline-гейт: в офлайне без файла элемент глушится и ссылка не просится', async () => {
+    const player = usePlayerStore();
+    useAudioPlayback();
+
+    player.state = {
+      ...player.state,
+      current_snapshot: trackA,
+      is_playing: true,
+      active_device_id: 'uuid-1',
+    };
+    await flushPromises();
+    expect(fetchAudioUrlMock).toHaveBeenCalledTimes(1);
+
+    // Офлайн + другой трек без файла: глушим, get-url не просим.
+    useOnlineStore().isOnline = false;
+    player.state = { ...player.state, current_snapshot: trackB };
+    await flushPromises();
+
+    expect(fetchAudioUrlMock).toHaveBeenCalledTimes(1);
+    const el = getAudioElement()!;
+    expect(el.hasAttribute('src')).toBe(false);
+  });
+
+  it('упор в край буфера офлайн-волны уходит в скачанное, пауза элемента play не снимает', async () => {
+    const player = usePlayerStore();
+    useAudioPlayback();
+    player.state = {
+      ...player.state,
+      current_snapshot: trackA,
+      is_playing: true,
+      active_device_id: 'uuid-1',
+      play_source: 'wave',
+    };
+    await flushPromises();
+
+    const el = getAudioElement()!;
+    // Уход в офлайн с запасом буфера трек не срывает — мрёт именно край.
+    stubBuffered(el, { duration: 180, currentTime: 10, bufferedEnd: 40 });
+    useOnlineStore().isOnline = false;
+    await flushPromises();
+    stubBuffered(el, { duration: 180, currentTime: 30, bufferedEnd: 30 });
+    const fallback = vi.spyOn(player, 'continueOfflineDownloads').mockImplementation(() => undefined);
+    const hardware = vi.spyOn(player, 'hardwareTransport').mockResolvedValue(undefined);
+
+    el.dispatchEvent(new Event('waiting'));
+    expect(fallback).toHaveBeenCalledTimes(1);
+    expect(player.playbackStalled).toBe(true);
+
+    el.dispatchEvent(new Event('pause'));
+    expect(hardware).not.toHaveBeenCalled();
+    expect(player.state.is_playing).toBe(true);
+    expect(fallback).toHaveBeenCalledTimes(2);
+  });
+
+  it('дырка буфера у конца файла — не конец трека: waiting включает скачанное', async () => {
+    const player = usePlayerStore();
+    useAudioPlayback();
+    player.state = {
+      ...player.state,
+      current_snapshot: trackA,
+      is_playing: true,
+      active_device_id: 'uuid-1',
+      play_source: 'wave',
+    };
+    await flushPromises();
+
+    const el = getAudioElement()!;
+    stubBuffered(el, { duration: 180, currentTime: 10, bufferedEnd: 40 });
+    useOnlineStore().isOnline = false;
+    await flushPromises();
+    // До длительности 1 с, но последней секунды в буфере нет — ended не придёт.
+    stubBuffered(el, { duration: 180, currentTime: 179, bufferedEnd: 179 });
+    const fallback = vi.spyOn(player, 'continueOfflineDownloads').mockImplementation(() => undefined);
+
+    el.dispatchEvent(new Event('waiting'));
+    expect(fallback).toHaveBeenCalledTimes(1);
+  });
+
+  it('файл добуферизован до конца: waiting у края не срывает ended', async () => {
+    const player = usePlayerStore();
+    useAudioPlayback();
+    player.state = {
+      ...player.state,
+      current_snapshot: trackA,
+      is_playing: true,
+      active_device_id: 'uuid-1',
+      play_source: 'wave',
+    };
+    await flushPromises();
+
+    const el = getAudioElement()!;
+    stubBuffered(el, { duration: 180, currentTime: 10, bufferedEnd: 40 });
+    useOnlineStore().isOnline = false;
+    await flushPromises();
+    stubBuffered(el, { duration: 180, currentTime: 179, bufferedEnd: 179.9 });
+    const fallback = vi.spyOn(player, 'continueOfflineDownloads').mockImplementation(() => undefined);
+
+    el.dispatchEvent(new Event('waiting'));
+    expect(fallback).not.toHaveBeenCalled();
+  });
+
+  it('seek на край буфера офлайн-волны уходит в скачанное', async () => {
+    const player = usePlayerStore();
+    useAudioPlayback();
+    player.state = {
+      ...player.state,
+      current_snapshot: trackA,
+      is_playing: true,
+      active_device_id: 'uuid-1',
+      play_source: 'wave',
+      position_seconds: 10,
+    };
+    await flushPromises();
+
+    const el = getAudioElement()!;
+    stubBuffered(el, { duration: 180, currentTime: 10, bufferedEnd: 30 });
+    useOnlineStore().isOnline = false;
+    await flushPromises();
+    const fallback = vi.spyOn(player, 'continueOfflineDownloads').mockImplementation(() => undefined);
+
+    player.state = { ...player.state, position_seconds: 30 };
+    player.mediaSeek += 1;
+    await flushPromises();
+
+    expect(fallback).toHaveBeenCalledTimes(1);
+  });
+});
+
+function stubBuffered(
+  el: HTMLAudioElement,
+  state: { duration: number; currentTime: number; bufferedEnd: number },
+) {
+  Object.defineProperty(el, 'duration', { configurable: true, get: () => state.duration });
+  Object.defineProperty(el, 'currentTime', {
+    configurable: true,
+    get: () => state.currentTime,
+    set: (value: number) => {
+      state.currentTime = value;
+    },
+  });
+  Object.defineProperty(el, 'buffered', {
+    configurable: true,
+    get: () => ({
+      length: 1,
+      start: () => 0,
+      end: () => state.bufferedEnd,
+    }),
+  });
+}

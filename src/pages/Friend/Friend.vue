@@ -14,16 +14,20 @@
 
     <template v-else>
       <div class="f-head">
-        <div class="avatar ini lg" :class="friendTone(userId)">
-          <img v-if="profile?.avatar_url" :src="resolveUrl(profile.avatar_url)" alt="">
-          <template v-else-if="profile">{{ friendInitial(profile.name) }}</template>
-        </div>
+        <span class="avatar-wrap lg">
+          <span class="avatar ini lg" :class="friendTone(userId)">
+            <img v-if="profile?.avatar_url" :src="resolveUrl(profile.avatar_url)" alt="">
+            <template v-else-if="profile">{{ friendInitial(profile.name) }}</template>
+          </span>
+          <i v-if="friendOnline" class="presence-dot" aria-hidden="true" />
+        </span>
         <div class="f-name">{{ profile?.name ?? '' }}</div>
         <div class="f-mail">{{ profile?.email }}</div>
-        <div class="f-online" :class="{ online: profile?.is_online === true }">
-          {{ profile?.is_online === true ? 'В сети' : 'Не в сети' }}
+        <div class="f-online" :class="{ online: friendOnline }">
+          {{ friendOnline ? 'В сети' : 'Не в сети' }}
         </div>
-        <div style="margin-top:10px">
+        <div class="f-actions">
+          <button class="btn btn-primary sm" type="button" @click="openChat">Чат</button>
           <button class="btn btn-danger sm" type="button" @click="askRemoveFriend">Удалить из друзей</button>
         </div>
       </div>
@@ -48,7 +52,7 @@
                   <rect x="3" y="6" width="18" height="12" rx="2" />
                   <path d="M10.2 9.6v4.8l4.2-2.4z" fill="currentColor" stroke="none" />
                 </svg>
-                смотрит сейчас
+                {{ listenLabel }}
               </div>
             </div>
             <button class="fab small" type="button" aria-label="смотреть у себя" @click="playNow">
@@ -64,7 +68,7 @@
           <div class="track-meta">
             <div class="track-title">{{ snapshot.title }}</div>
             <div class="track-artist">{{ artistsLine(snapshot.artists) }}</div>
-            <div class="live">слушает сейчас</div>
+            <div class="live">{{ listenLabel }}</div>
           </div>
           <button class="fab small" type="button" aria-label="включить у себя" @click="playNow">
             <svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5z" /></svg>

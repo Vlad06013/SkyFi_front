@@ -38,11 +38,13 @@
   width: 100%;
   max-width: var(--app-max);
   margin-inline: auto;
+  padding-top: 8px;
   padding-inline: var(--app-pad-x);
   padding-bottom: max(var(--app-pad-bottom), env(safe-area-inset-bottom, 0px), var(--safe-bottom));
   box-sizing: border-box;
   position: relative;
-  z-index: 2;
+  z-index: 4;
+  background: transparent;
 }
 
 .sky-shell.is-wave .wave-blobs {
@@ -52,29 +54,18 @@
 }
 
 .sky-shell.is-wave .wave-page .appbar,
-.sky-shell.is-wave .wave-stage > :not(.wave-blobs):not(.wave-return) {
+.sky-shell.is-wave .wave-stage > :not(.wave-blobs):not(.wave-return):not(.wave-station) {
   position: relative;
   z-index: 1;
 }
 
-/* Кнопка «В волну» — над диском и огненной аурой (z-index из kit.css). */
-.sky-shell.is-wave .wave-stage > .wave-return {
+/* Над диском и плазмой: кнопка «В волну» и название станции. */
+.sky-shell.is-wave .wave-stage > .wave-return,
+.sky-shell.is-wave .wave-stage > .wave-station {
   position: relative;
   z-index: 2;
 }
 
-.sky-shell .n-pop {
-  left: 0;
-  right: 0;
-  top: 44px;
-  z-index: 20;
-}
-
-.sky-shell.is-wave .n-pop {
-  left: var(--app-pad-x);
-  right: var(--app-pad-x);
-  top: calc(max(var(--app-pad-top), env(safe-area-inset-top, 0px), var(--safe-top)) + 40px);
-}
 
 .thumb,
 .pl-row .cover,

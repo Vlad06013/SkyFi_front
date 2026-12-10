@@ -1,43 +1,6 @@
 <template>
   <div>
-    <AppBar title="Настройки" />
-    <div v-if="user" class="friend-row" style="padding:12px 2px 16px">
-      <div
-        class="pic-plus round sm"
-        :class="{ 'is-disabled': isOffline }"
-        role="button"
-        tabindex="0"
-        aria-label="загрузить фото"
-        :aria-disabled="isOffline"
-        @click="pickAvatar"
-        @keydown.enter.prevent="pickAvatar"
-      >
-        <div class="avatar ini">
-          <img v-if="user.avatar_url" :src="resolveUrl(user.avatar_url)" alt="">
-          <template v-else>{{ user.name.slice(0, 1) }}</template>
-        </div>
-        <span class="plus" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
-            <path d="M12 5v14M5 12h14" />
-          </svg>
-        </span>
-      </div>
-      <input ref="avatarInput" type="file" accept="image/*" hidden @change="onAvatarPicked">
-      <div class="track-meta">
-        <div class="track-title" style="font-size:16px">{{ user.name }}</div>
-        <div class="idle">{{ user.email }}</div>
-      </div>
-      <button class="icon-btn ghost" type="button" aria-label="изменить имя" :disabled="isOffline" @click.stop="openName">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M12 20h9" />
-          <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4z" />
-        </svg>
-      </button>
-    </div>
-
-    <div class="sec-label">Сервисы</div>
-    <YandexCard />
-    <YoutubeCard />
+    <AppBar title="Приложение" back />
 
     <div class="sec-label">Звук</div>
     <div class="vol-row">
@@ -70,21 +33,6 @@
     </div>
 
     <div class="sec-label">Приложение</div>
-    <SettingRow title="Сканировать QR" idle="вход на ТВ или магнитолу" :class="{ 'is-disabled': isOffline }" clickable @open="openScanner">
-      <template #icon>
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-          <rect x="3" y="3" width="7" height="7" rx="1" />
-          <rect x="14" y="3" width="7" height="7" rx="1" />
-          <rect x="3" y="14" width="7" height="7" rx="1" />
-          <path d="M14 14h3v3h4v4h-7z" />
-        </svg>
-      </template>
-      <span class="go" aria-hidden="true">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M9 6.5 15 12l-6 5.5" />
-        </svg>
-      </span>
-    </SettingRow>
     <SettingRow v-if="inApk" :title="updateReady ? 'Обновить приложение' : 'Приложение'" :idle="updateIdle">
       <template #icon>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -135,21 +83,8 @@
       </span>
     </SettingRow>
 
-    <div class="logout-wrap">
-      <button class="btn btn-danger" type="button" @click="logout">Выйти</button>
-    </div>
-
-    <AppSheet :open="Boolean(sheet)" :title="sheetTitle" @close="sheet = null">
-      <form v-if="sheet === 'name'" class="up-form" @submit.prevent="saveName">
-        <label>Как к вам обращаться</label>
-        <div class="field is-focus">
-          <input v-model="draft">
-        </div>
-        <button class="btn btn-primary" type="submit" style="width:100%;justify-content:center;margin-top:4px">
-          Сохранить
-        </button>
-      </form>
-      <template v-else-if="sheet === 'netlog'">
+    <AppSheet :open="sheet !== null" :title="sheet === 'netlog' ? 'Диагностика сети' : 'Скачать SkyFi'" @close="sheet = null">
+      <template v-if="sheet === 'netlog'">
         <div class="netlog-actions">
           <button class="btn btn-ghost sm" type="button" :disabled="!netlog.length" @click="copyNetlog">Копировать</button>
           <button class="btn btn-ghost sm" type="button" :disabled="!netlog.length" @click="clearNetlog">Очистить</button>
@@ -204,10 +139,9 @@
       @confirm="clearDownloads"
       @close="confirmClear = false"
     />
-
-    <QrScannerSheet :open="scanOpen" @close="scanOpen = false" @scanned="onScanned" />
   </div>
 </template>
 
-<script src="./Settings.ts" lang="ts"></script>
-<style scoped src="./Settings.css"></style>
+<script src="./SettingsApp.ts" lang="ts"></script>
+
+<style scoped src="../settings-shared.css"></style>

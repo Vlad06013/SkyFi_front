@@ -21,7 +21,7 @@ import { useCoverFallback } from '@/composables/useCoverFallback';
 import { extractJobs, extractStatusLabel, extractVideoKey } from '@/realtime/handlers/extract';
 import { useResolvedClip } from '@/composables/useResolvedClip';
 import { aheadRanges } from '@/lib/buffer-ranges';
-import { coverVar, artistsLine, trackCover } from '@/lib/cover';
+import { coverForContext, coverVar, artistsLine, trackCover } from '@/lib/cover';
 import { isLocalPlaybackUrl } from '@/lib/download-files';
 import { resolveUrl } from '@/lib/endpoints';
 import { sortRowStyle, startListSort, type ListSortState } from '@/lib/list-sort';
@@ -29,9 +29,11 @@ import { entityFromSnapshot } from '@/lib/media-menu';
 import { PLAY_SOURCE_QUEUE } from '@/lib/play-sources';
 import { ackQueueReveal, queueReveal, queueRevealPending } from '@/lib/player-reveal';
 import { pushBackOverlay } from '@/lib/hardware-back';
+import { flashPress } from '@/lib/press-flash';
 import { trackPointer } from '@/lib/pointer-drag';
 import { formatTime } from '@/lib/time';
 import { usePlayerStore } from '@/stores/player';
+import { useOnlineStore } from '@/stores/online';
 import { useLayoutStore } from '@/stores/layout';
 import { useToastStore } from '@/stores/toast';
 
@@ -89,13 +91,14 @@ export default defineComponent({
     } = storeToRefs(player);
     /** Фактическое воспроизведение (не мнение сервера) — для иконки и эквалайзера. */
     const playing = computed(() => player.isPlaying);
+    const offline = computed(() => useOnlineStore().isOnline === false);
     /** Фон клип-режима — обложка видео-снапшота. У трека это резолвнутый клип, не обложка аудио. */
     const clipPoster = computed(() => {
       const videoCover = clipPlaybackVideo.value?.cover_url;
       if (videoCover) return resolveUrl(videoCover);
       const snap = current.value;
       if (!snap) return '';
-      if (snap.type === 'track') return trackCover(snap, 600);
+      if (snap.type === 'track') return coverForContext(snap, 600, offline.value);
       return resolveUrl(snap.cover_url);
     });
     const { pair, trackLine, videoLine, trackLiked, videoLiked, liked, likeMenu, onHeart, closeLikeMenu, likeSide } =
@@ -119,7 +122,7 @@ export default defineComponent({
     const stageCover = computed(() => {
       const snap = current.value;
       if (!snap) return '';
-      if (snap.type === 'track') return trackCover(snap, 1000);
+      if (snap.type === 'track') return coverForContext(snap, 1000, offline.value);
       return resolveUrl(snap.cover_url);
     });
     const repeatLabel = computed(() => {
@@ -748,6 +751,7 @@ export default defineComponent({
       toggleRepeat,
       skipNext,
       skipPrevious,
+      flashPress,
       playFromQueue,
       seekRatio,
       toggleClips,

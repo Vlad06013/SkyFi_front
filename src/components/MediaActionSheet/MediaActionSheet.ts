@@ -3,12 +3,14 @@ import AppSheet from '@/components/AppSheet/AppSheet.vue';
 import CoverSlot from '@/components/CoverSlot/CoverSlot.vue';
 import SnapshotRow from '@/components/SnapshotRow/SnapshotRow.vue';
 import SourceBadge from '@/components/SourceBadge/SourceBadge.vue';
-import { addToFriendQueue, shareWithFriend } from '@/api/friends';
+import { sendChatMessage } from '@/api/chats';
+import { addToFriendQueue } from '@/api/friends';
 import { isOfflineError } from '@/api/http';
 import { fetchShareUrl } from '@/api/shares';
 import { coverVar, trackCover } from '@/lib/cover';
 import { resolveUrl } from '@/lib/endpoints';
 import { friendInitial, friendTone } from '@/lib/friends';
+import { useChatsStore } from '@/stores/chats';
 import { useDevicesStore } from '@/stores/devices';
 import { useFavoritesStore } from '@/stores/favorites';
 import { useFriendsStore, type FriendEntry } from '@/stores/friends';
@@ -125,9 +127,22 @@ export default defineComponent({
 
     async function pickShare(friend: FriendEntry) {
       if (!props.entity.snapshot) return;
+      const uuid = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
       try {
-        await shareWithFriend(friend.user.id, props.entity.snapshot);
-        toast.show(`${props.entity.title} — ${props.entity.artist}`, `поделились с ${friend.user.name}`);
+        const message = await sendChatMessage(friend.user.id, {
+          snapshot: props.entity.snapshot,
+          client_uuid: uuid,
+        });
+        useChatsStore().noteSent({
+          id: friend.user.id,
+          name: friend.user.name,
+          avatar_url: friend.user.avatar_url,
+          is_online: friend.user.is_online === true,
+          last_seen_at: null,
+        }, message);
+        toast.show(`${props.entity.title} — ${props.entity.artist}`, `в чат · ${friend.user.name}`);
         close();
       } catch (cause) {
         if (isOfflineError(cause)) return;
@@ -171,9 +186,9 @@ export default defineComponent({
     const myDeviceUuid = computed(() => devicesStore.myDeviceUuid);
 
     function deviceCaption(device: PlayerDevice) {
-      if (device.device_uuid === myDeviceUuid.value) return 'это устройство';
-      if (device.device_uuid === activeDeviceUuid.value) return '';
-      return 'не активен';
+      const net = device.is_online ? 'онлайн' : 'офлайн';
+      if (device.device_uuid === myDeviceUuid.value) return `это устройство · ${net}`;
+      return net;
     }
 
     async function pickDevice(deviceUuid: string) {

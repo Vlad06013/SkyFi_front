@@ -1,6 +1,6 @@
 <template>
   <Teleport to="body">
-    <div v-if="toast" class="sky-toast-anchor">
+    <div v-if="toast" class="sky-toast-anchor" :class="{ 'is-shifted': noticeOpen }">
       <div
         class="sky-toast toast"
         :class="{ 'is-error': toast.error, 'has-action': toast.action }"

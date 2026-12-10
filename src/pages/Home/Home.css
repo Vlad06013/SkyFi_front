@@ -6,6 +6,144 @@
   min-height: 0;
 }
 
+/* Телефон: дуга снизу, поверх клипа, без прыжка при смене режима. */
+.wave-page > .wave-arc {
+  position: relative;
+  z-index: 3;
+  flex: 0 0 176px;
+  height: 176px;
+  margin-inline: calc(-1 * var(--app-pad-x));
+  width: calc(100% + 2 * var(--app-pad-x));
+}
+
+.wave-page > .wave-arc.is-stack {
+  flex-basis: 124px;
+  height: 124px;
+}
+
+/* Альбомный телефон: колесо делит высоту с плеером и сжимается вместе с экраном. */
+@media (orientation: landscape) and (max-height: 500px) {
+  html[data-layout='phone'] .wave-page .wave-screen {
+    flex: 1 1 auto;
+    height: auto;
+    min-height: 0;
+  }
+
+  html[data-layout='phone'] .wave-page > .wave-arc.is-stack {
+    flex: 0 0 auto;
+    height: clamp(64px, 22dvh, 96px);
+  }
+
+  html[data-layout='phone'] .wave-page .wave-disc {
+    --wave-cover: clamp(56px, 20dvh, 112px);
+  }
+}
+
+@media (orientation: landscape) and (max-height: 500px) and (max-width: 1000px) {
+  html:not([data-layout='car']):not([data-layout='tv']) .wave-page .wave-screen {
+    flex: 1 1 auto;
+    height: auto;
+    min-height: 0;
+  }
+
+  html:not([data-layout='car']):not([data-layout='tv']) .wave-page > .wave-arc {
+    flex: 0 0 auto;
+    height: clamp(64px, 22dvh, 96px);
+  }
+
+  html:not([data-layout='car']):not([data-layout='tv']) .wave-page .wave-disc {
+    --wave-cover: clamp(56px, 20dvh, 112px);
+  }
+}
+
+/* Магнитола, как в лаборатории: карточка на весь экран, плитки справа. */
+html[data-layout='car'] .sky-shell.is-wave .wave-page {
+  padding: 0;
+}
+
+html[data-layout='car'] .wave-page .wave-screen {
+  position: relative;
+  height: 100%;
+}
+
+html[data-layout='car'] .wave-page .wave-stage {
+  padding: 0;
+}
+
+html[data-layout='car'] .wave-page .appbar,
+html[data-layout='car'] .sky-shell.is-wave .wave-page:has(.wave-stage.is-video) .appbar {
+  position: absolute;
+  z-index: 4;
+  top: max(var(--app-pad-top), env(safe-area-inset-top, 0px), var(--safe-top));
+  right: calc(20% + 12px);
+  left: auto;
+}
+
+html[data-layout='car'] .wave-page > .wave-arc {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: auto;
+  width: 20%;
+  height: auto;
+  margin: 0;
+  flex: none;
+}
+
+/* Десктоп: карточка по центру всего экрана, станции поверх справа. */
+@media (min-width: 1051px) {
+  html:not([data-layout='phone']):not([data-layout='car']) .sky-shell.is-wave .wave-page {
+    padding: 0;
+  }
+
+  html:not([data-layout='phone']):not([data-layout='car']) .wave-page .wave-screen {
+    position: relative;
+    height: 100%;
+  }
+
+  html:not([data-layout='phone']):not([data-layout='car']) .wave-page .wave-stage {
+    padding: 0;
+  }
+
+  html:not([data-layout='phone']):not([data-layout='car']) .wave-page .appbar,
+  html:not([data-layout='phone']):not([data-layout='car']) .sky-shell.is-wave .wave-page:has(.wave-stage.is-video) .appbar {
+    position: absolute;
+    z-index: 4;
+    top: max(var(--app-pad-top), env(safe-area-inset-top, 0px), var(--safe-top));
+    right: calc(20% + 12px);
+    left: auto;
+  }
+
+  html:not([data-layout='phone']):not([data-layout='car']) .wave-page > .wave-arc {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 20%;
+    height: auto;
+    margin: 0;
+    flex: none;
+  }
+
+  html:not([data-layout='phone']):not([data-layout='car']) .wave-page .wave-disc {
+    --wave-cover: 186px;
+  }
+}
+
+.tv-home > .wave-arc {
+  flex: 0 0 32%;
+  min-height: 0;
+}
+
+.wave-screen {
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 .wave-disc,
 .wave-pill {
   cursor: pointer;
@@ -48,10 +186,10 @@
   z-index: 4;
 }
 
-/* Видео на всю высоту сцены: от колокольчика до низа, без квадрата обложки.
-   Иначе на альбомном телефоне и на ТВ остаётся широкая узкая полоска. */
+/* Клип на весь экран, как в лаборатории: кадр до краёв и под меню. */
 .sky-shell.is-wave .wave-page:has(.wave-stage.is-video) {
-  padding-top: max(env(safe-area-inset-top, 0px), var(--safe-top));
+  padding-top: 0;
+  padding-inline: 0;
 }
 
 .sky-shell.is-wave .wave-page:has(.wave-stage.is-video) .appbar {
@@ -68,21 +206,37 @@
   pointer-events: auto;
 }
 
-.sky-shell.is-wave .wave-stage.is-video > .wave-disc {
-  --wave-aura-scale: 1.18;
-  --wave-cover: none;
-  position: absolute;
+.sky-shell.is-wave .wave-page .wave-stage.is-video > .wave-disc {
+  position: fixed;
   z-index: 1;
-  inset: 42px 8px 4px;
+  inset: 0;
   width: auto;
   height: auto;
   max-width: none;
   max-height: none;
 }
 
+.sky-shell.is-wave .wave-page .wave-stage.is-video > .wave-disc .cover {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.sky-shell.is-wave .wave-page .wave-stage.is-video > .wave-disc::after {
+  content: '';
+  position: absolute;
+  z-index: 2;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 46%;
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.72));
+  pointer-events: none;
+}
+
 .wave-stage.is-video {
   justify-content: flex-end;
-  padding: 0 8px 4px;
+  padding: 0;
 }
 
 .sky-shell.is-wave .wave-stage.is-video > .wave-return {
@@ -111,6 +265,73 @@
 .sky-shell.is-wave .wave-stage.is-video > .wave-name,
 .sky-shell.is-wave .wave-stage.is-video > .wave-controls {
   z-index: 2;
+}
+
+.wave-station {
+  position: relative;
+  z-index: 2;
+  width: min(280px, 100%);
+  margin: 0 0 8px;
+  text-align: center;
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 1.2;
+  color: var(--color-text-primary);
+  text-shadow: none;
+}
+
+.wave-station-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wave-station-name {
+  color: var(--color-accent);
+}
+
+.wave-station-x {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  padding: 0 0 1px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--color-accent);
+  color: #04140b;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.wave-stage > .wave-station,
+.wave-name .wave-station {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  max-width: min(280px, 100%);
+  margin-inline: auto;
+  padding: 4px 14px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, .88);
+}
+
+.wave-stage > .wave-station {
+  z-index: 3;
+}
+
+.wave-station:has(.wave-station-x) {
+  padding-right: 6px;
+}
+
+.wave-name .wave-station {
+  margin-bottom: 6px;
 }
 
 .wave-name {

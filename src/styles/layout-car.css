@@ -34,7 +34,7 @@ html[data-layout='car'] .tab-label {
   display: block;
 }
 
-html[data-layout='car'] .sky-dock {
+html[data-layout='car'] .sky-shell:not(.is-wave) .sky-dock {
   padding-top: 4px;
 }
 

@@ -10,7 +10,6 @@
     <!-- Медиасессия плеера: уведомление и кнопки руля/гарнитуры (API 34+ требует отдельное разрешение) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
     <!-- Уведомление медиасессии (рантайм-разрешение с API 33); без него сервис
          работает, но уведомление не показывается -->
@@ -29,10 +28,13 @@
             android:supportsRtl="true"
             android:theme="@style/AppTheme">
 
-        <service
-                android:name=".ConnectionService"
-                android:exported="false"
-                android:foregroundServiceType="dataSync" />
+        <!-- Иконка и цвет FCM, когда процесс убит и шторку рисует система. -->
+        <meta-data
+                android:name="com.google.firebase.messaging.default_notification_icon"
+                android:resource="@drawable/ic_stat_skyfi" />
+        <meta-data
+                android:name="com.google.firebase.messaging.default_notification_color"
+                android:resource="@color/skyfi_accent" />
 
         <activity
                 android:name=".MainActivity"

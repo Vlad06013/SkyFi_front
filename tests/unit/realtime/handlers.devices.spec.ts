@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
+import * as devicesApi from '@/api/devices';
 import {
   handleDeviceChanged,
   handleDeviceConnected,
@@ -12,23 +13,32 @@ import type { PlayerDevice } from '@/types';
 
 vi.mock('@/api/devices', () => ({
   fetchDevices: vi.fn(),
-  registerDevice: vi.fn(),
   activateDevice: vi.fn(),
   removeDevice: vi.fn(),
 }));
 
+const fetchDevicesMock = vi.mocked(devicesApi.fetchDevices);
+
 const uuid = (n: number) => `9f1c7a2e-4b3d-4c8a-9e5f-2d6b0a1c4f7${n}`;
 
-const device = (n: number): PlayerDevice => ({
+const device = (n: number, isOnline = true): PlayerDevice => ({
   device_uuid: uuid(n),
   name: `dev-${n}`,
   type: 'phone',
   last_seen_at: null,
+  is_online: isOnline,
 });
+
+/** Флаш микротасков под фейковыми таймерами. */
+async function flush() {
+  await vi.advanceTimersByTimeAsync(0);
+}
 
 describe('realtime/handlers/devices', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
+    vi.useFakeTimers();
+    fetchDevicesMock.mockResolvedValue([]);
   });
 
   it('connected: валидный payload → upsert в сторе', () => {
@@ -93,20 +103,48 @@ describe('realtime/handlers/devices', () => {
     expect(player.state.active_device_id).toBe(uuid(1));
   });
 
-  it('disconnected: убирает устройство из списка', () => {
+  it('disconnected: сразу помечает офлайн, сверка с бэком оставляет живую сессию', async () => {
     const store = useDevicesStore();
+    store.loaded = true;
     store.devices = [device(1), device(2)];
+    // Флап сокета: бэк сессию не удалял, но пометил её офлайн.
+    fetchDevicesMock.mockResolvedValue([device(1, false), device(2)]);
+
     handleDeviceDisconnected({
       device_uuid: uuid(1),
       device_name: 'dev-1',
       origin_device_id: null,
       command_id: null,
     });
+
+    // Мгновенная пометка — до ответа бэка.
+    expect(store.devices.find((d) => d.device_uuid === uuid(1))?.is_online).toBe(false);
+
+    await flush();
+    expect(store.devices.map((d) => d.device_uuid)).toEqual([uuid(1), uuid(2)]);
+    expect(store.devices.find((d) => d.device_uuid === uuid(1))?.is_online).toBe(false);
+  });
+
+  it('disconnected: удалённая сессия пропадает после сверки со списком', async () => {
+    const store = useDevicesStore();
+    store.loaded = true;
+    store.devices = [device(1), device(2)];
+    fetchDevicesMock.mockResolvedValue([device(2)]);
+
+    handleDeviceDisconnected({
+      device_uuid: uuid(1),
+      device_name: 'dev-1',
+      origin_device_id: null,
+      command_id: null,
+    });
+
+    await flush();
     expect(store.devices.map((d) => d.device_uuid)).toEqual([uuid(2)]);
   });
 
   it('disconnected: удалённое было активным — активного больше нет', () => {
     const store = useDevicesStore();
+    store.loaded = true;
     store.devices = [device(1), device(2)];
     const player = usePlayerStore();
     player.state = { ...player.state, active_device_id: uuid(1) };
@@ -123,6 +161,7 @@ describe('realtime/handlers/devices', () => {
 
   it('disconnected: удалённое не было активным — стейт плеера не тронут', () => {
     const store = useDevicesStore();
+    store.loaded = true;
     store.devices = [device(1), device(2)];
     const player = usePlayerStore();
     player.state = { ...player.state, active_device_id: uuid(2) };

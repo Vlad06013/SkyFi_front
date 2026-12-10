@@ -9,12 +9,18 @@ import SearchV2 from '@/pages/SearchV2/SearchV2.vue';
 import Library from '@/pages/Library/Library.vue';
 import Friends from '@/pages/Friends/Friends.vue';
 import Friend from '@/pages/Friend/Friend.vue';
-import Settings from '@/pages/Settings/Settings.vue';
+import Chats from '@/pages/Chats/Chats.vue';
+import Chat from '@/pages/Chat/Chat.vue';
+import SettingsProfile from '@/pages/SettingsProfile/SettingsProfile.vue';
+import SettingsDevices from '@/pages/SettingsDevices/SettingsDevices.vue';
+import SettingsAccounts from '@/pages/SettingsAccounts/SettingsAccounts.vue';
+import SettingsApp from '@/pages/SettingsApp/SettingsApp.vue';
 import Playlist from '@/pages/Playlist/Playlist.vue';
 import Album from '@/pages/Album/Album.vue';
 import Artist from '@/pages/Artist/Artist.vue';
 import Login from '@/pages/Login/Login.vue';
 import QrConfirm from '@/pages/QrConfirm/QrConfirm.vue';
+import WaveLab from '@/pages/WaveLab/WaveLab.vue';
 
 const routes: RouteRecordRaw[] = [
   {
@@ -40,11 +46,22 @@ const routes: RouteRecordRaw[] = [
       { path: 'library', name: 'library', component: Library },
       { path: 'friends', name: 'friends', component: Friends },
       { path: 'friends/:id', name: 'friend', component: Friend },
-      { path: 'settings', name: 'settings', component: Settings },
+      { path: 'chats', name: 'chats', component: Chats },
+      { path: 'chats/:id', name: 'chat', component: Chat },
+      { path: 'settings', redirect: '/home' },
+      { path: 'settings/profile', name: 'settings-profile', component: SettingsProfile },
+      { path: 'settings/devices', name: 'settings-devices', component: SettingsDevices },
+      { path: 'settings/accounts', name: 'settings-accounts', component: SettingsAccounts },
+      { path: 'settings/app', name: 'settings-app', component: SettingsApp },
       { path: 'playlist/:source/:id', name: 'playlist', component: Playlist },
       { path: 'album/:source/:id', name: 'album', component: Album },
       { path: 'artist/:source/:id', name: 'artist', component: Artist },
     ],
+  },
+  {
+    path: '/wave-lab',
+    name: 'wave-lab',
+    component: WaveLab,
   },
   { path: '/:pathMatch(.*)*', redirect: '/home' },
 ];

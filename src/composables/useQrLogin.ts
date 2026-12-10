@@ -2,15 +2,17 @@ import { onBeforeUnmount, ref } from 'vue';
 import type { AuthPayload } from '@/types';
 import { ApiError } from '@/api/http';
 import * as qrApi from '@/api/qr';
+import { buildDeviceInput } from '@/lib/device';
 
 export type QrLoginPhase = 'starting' | 'polling' | 'confirmed' | 'expired';
 
 const POLL_INTERVAL_MS = 2_000;
 
 /**
- * QR-вход с ТВ: старт → рендер qr_svg → поллинг статуса раз в 2 с.
- * confirmed → payload для auth.applyQrSession; 404 или локальный
- * дедлайн expires_at → expired («Обновить QR»).
+ * QR-вход с ТВ: старт (с профилем этого устройства — бэк создаст из него
+ * сессию при подтверждении) → рендер qr_svg → поллинг статуса раз в 2 с.
+ * confirmed → payload для auth.applyQrSession; expired (строка статуса),
+ * 404 или локальный дедлайн expires_at → expired («Обновить QR»).
  */
 export function useQrLogin() {
   const qrSvg = ref('');
@@ -35,6 +37,11 @@ export function useQrLogin() {
   async function poll() {
     try {
       const status = await qrApi.fetchQrStatus(code);
+      if (status.status === 'expired') {
+        stopTimers();
+        phase.value = 'expired';
+        return;
+      }
       if (status.status === 'confirmed' && status.token && status.user) {
         stopTimers();
         payload.value = { token: status.token, user: status.user };
@@ -57,7 +64,7 @@ export function useQrLogin() {
     qrSvg.value = '';
     payload.value = null;
     try {
-      const data = await qrApi.startQrLogin();
+      const data = await qrApi.startQrLogin(await buildDeviceInput());
       code = data.code;
       qrSvg.value = data.qr_svg;
       phase.value = 'polling';

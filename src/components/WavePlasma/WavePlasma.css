@@ -1,0 +1,13 @@
+.wave-plasma {
+  position: absolute;
+  z-index: 0;
+  inset: -220%;
+  pointer-events: none;
+}
+
+.wave-plasma-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  filter: blur(2px);
+}

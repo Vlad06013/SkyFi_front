@@ -215,16 +215,19 @@
   background: none; border: 0; color: var(--color-text-secondary); cursor: pointer; padding: 6px;
   display: inline-flex; transition: color .12s ease, transform .12s ease;
 }
-/* :hover только для мыши: на тачах он залипает после тапа, и кнопки
-   next/prev оставались зелёными до следующего касания (баг 23). */
-@media (hover: hover) {
+/* Зелёный :hover/:active на таче залипает после тапа (баг 23). WebView
+   часто отвечает, что умеет hover, поэтому прошлого медиа-условия мало.
+   Цвет по состоянию указателя — только у мыши. На пальце вспышка
+   классом is-pressed, она гаснет сама и не ждёт следующего касания. */
+@media (hover: hover) and (pointer: fine) {
   .p-controls .plain:hover { color: var(--color-text-primary); }
   .p-controls > .plain:hover { color: var(--color-accent-strong); }
+  .p-controls > .plain:active { color: var(--color-accent); }
 }
 .p-controls .plain:active { transform: scale(0.9); }
 .p-controls .plain.is-on { color: var(--color-accent); }
 .p-controls > .plain { color: var(--color-text-primary); }
-.p-controls > .plain:active { color: var(--color-accent); }
+.p-controls > .plain.is-pressed { color: var(--color-accent); }
 .p-controls > .plain svg { width: 30px; height: 30px; display: block; }
 .ctrl { width: 24px; height: 24px; color: var(--color-text-secondary); }
 .ctrl.is-on { color: var(--color-accent); }
@@ -622,7 +625,7 @@
 
 .tabbar {
   display: flex; justify-content: space-between; gap: 4px;
-  background: var(--color-surface); border: 1px solid var(--color-border);
+  background: var(--color-bg); border: 1px solid var(--color-border);
   border-radius: clamp(14px, 2.2dvh, 20px);
   padding: clamp(4px, 1dvh, 8px) clamp(4px, 0.8dvh, 6px) clamp(5px, 1.2dvh, 10px);
 }
@@ -631,6 +634,12 @@
 .tab.on { color: var(--color-accent); font-weight: 600; }
 .tab.is-focus { border-radius: 12px; outline: 2px solid var(--color-accent); outline-offset: 2px; color: var(--color-text-primary); }
 .tab .badge-dot { top: 0; right: calc(50% - 16px); }
+.tab .tab-count {
+  position: absolute; top: -2px; right: calc(50% - 22px);
+  min-width: 16px; height: 16px; padding: 0 4px;
+  border-radius: 8px; background: var(--color-accent); color: #04140b;
+  font-size: 10px; font-weight: 700; line-height: 16px; text-align: center;
+}
 .badge-dot {
   position: absolute; top: 6px; right: 6px;
   width: 8px; height: 8px; border-radius: 50%;
@@ -781,43 +790,20 @@
 .ctx button.danger,
 .ctx button.danger svg { color: var(--color-danger); }
 
-.n-panel {
-  background: #1c1c1c;
-  border-radius: var(--radius-l);
-  box-shadow: 0 18px 48px rgba(0,0,0,.55), inset 0 0 0 1px var(--color-border);
-  overflow: hidden;
-}
-.n-pop {
-  position: absolute;
-  left: 8px; right: 8px; top: 52px;
-  z-index: 8;
-}
-.n-head {
-  display: flex; justify-content: space-between; align-items: center;
-  padding: 14px 16px 10px;
-  font-family: var(--font-display); font-weight: 700; font-size: 15px;
-}
-.n-head span { font-size: 12px; font-weight: 500; color: var(--color-text-faint); font-family: var(--font-body); }
-.n-readall {
-  border: 0; background: transparent; cursor: pointer;
-  font: 500 12px var(--font-body); color: var(--color-accent);
-  padding: 2px 0;
-}
-.n-readall:hover { color: var(--color-accent-strong); }
-.n-row { display: flex; gap: 10px; padding: 12px 16px; align-items: center; }
-.n-row + .n-row { box-shadow: inset 0 1px 0 var(--color-border); }
-.n-row.is-unread { background: rgba(30,215,96,.06); }
-.n-row .avatar { width: 44px; height: 44px; }
-.n-body { flex: 1; min-width: 0; }
-.n-title { font-size: 13px; font-weight: 600; }
-.n-sub { font-size: 12px; color: var(--color-text-secondary); margin-top: 2px; }
 .n-actions { display: flex; gap: 2px; flex-shrink: 0; }
-.n-row.share { cursor: pointer; }
-.n-row.share:hover { background: var(--color-surface-3); }
-.n-row .thumb { width: 44px; height: 44px; }
+
+.avatar-wrap { position: relative; display: inline-flex; flex-shrink: 0; }
+.presence-dot {
+  position: absolute; right: 0; bottom: 0;
+  width: 10px; height: 10px; border-radius: 50%;
+  background: var(--color-accent);
+  box-shadow: 0 0 0 2px var(--color-bg);
+}
+.avatar-wrap.lg .presence-dot { width: 14px; height: 14px; right: 4px; bottom: 4px; }
 
 .avatar {
   width: 40px; height: 40px; border-radius: 50%; flex-shrink: 0;
+  overflow: hidden;
   background: var(--gradient-cover-2);
 }
 .avatar.ini {
@@ -1051,6 +1037,11 @@
   flex-shrink: 0;
 }
 .wave-disc.is-idle { --wave-cover: 128px; opacity: .78; }
+.wave-disc > .wave-plasma {
+  opacity: .28;
+  transition: opacity .7s ease;
+}
+.wave-disc > .wave-plasma.is-on { opacity: 1; }
 .wave-disc .cover {
   position: relative;
   z-index: 1;
@@ -1171,8 +1162,36 @@
   color: var(--color-text-primary);
   font-size: clamp(11px, 1.7dvh, 13px);
   font-weight: 700;
+  white-space: nowrap;
+}
+.wave-pill-track {
+  display: block;
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.wave-pill-sample {
+  display: inline-block;
+  white-space: nowrap;
+}
+.wave-pill-text.is-run .wave-pill-track,
+.wave-pill-line.is-run .wave-pill-track {
+  display: inline-flex;
+  gap: 32px;
+  max-width: none;
+  overflow: visible;
+  text-overflow: clip;
+  animation: wave-pill-run linear infinite;
+}
+@keyframes wave-pill-run {
+  from { transform: translateX(0); }
+  to { transform: translateX(calc(-50% - 16px)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wave-pill-text.is-run .wave-pill-track,
+  .wave-pill-line.is-run .wave-pill-track {
+    animation: none;
+  }
 }
 .wave-pill .icon-btn {
   position: relative;
@@ -1201,8 +1220,12 @@
   transition: color .12s ease, transform .12s ease;
 }
 .wave-controls .plain svg { width: clamp(20px, 4dvh, 34px); height: clamp(20px, 4dvh, 34px); display: block; }
-.wave-controls .plain:hover { color: var(--color-accent-strong); }
-.wave-controls .plain:active { color: var(--color-accent); transform: scale(0.9); }
+@media (hover: hover) and (pointer: fine) {
+  .wave-controls .plain:hover { color: var(--color-accent-strong); }
+  .wave-controls .plain:active { color: var(--color-accent); }
+}
+.wave-controls .plain:active { transform: scale(0.9); }
+.wave-controls .plain.is-pressed { color: var(--color-accent); }
 .wave-controls .fab { width: 72px; height: 72px; }
 .wave-controls .fab svg { width: clamp(16px, 3.4dvh, 28px); height: clamp(16px, 3.4dvh, 28px); }
 .wave-note {

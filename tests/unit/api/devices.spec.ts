@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { http } from '@/api/http';
-import { activateDevice, fetchDevices, registerDevice, removeDevice } from '@/api/devices';
+import { activateDevice, fetchDevices, registerPushToken, removeDevice } from '@/api/devices';
 import type { PlayerDevice } from '@/types';
 
 vi.mock('@/api/http', () => ({
@@ -32,23 +32,10 @@ describe('api/devices', () => {
     vi.clearAllMocks();
   });
 
-  it('fetchDevices разворачивает data.devices (curl 2026-11-20)', async () => {
+  it('fetchDevices разворачивает data.devices: все сессии, офлайн помечается is_online (api.md §4)', async () => {
     getMock.mockResolvedValue({ devices: [device] });
     await expect(fetchDevices()).resolves.toEqual([device]);
     expect(getMock).toHaveBeenCalledWith('player/devices');
-  });
-
-  it('registerDevice шлёт uuid и эхо-поля на player/devices', async () => {
-    postMock.mockResolvedValue(device);
-    await expect(
-      registerDevice({ name: 'Pixel 7', type: 'phone', origin_device_id: 'uuid-1', command_id: 'cmd-1' }),
-    ).resolves.toEqual(device);
-    expect(postMock).toHaveBeenCalledWith('player/devices', {
-      name: 'Pixel 7',
-      type: 'phone',
-      origin_device_id: 'uuid-1',
-      command_id: 'cmd-1',
-    });
   });
 
   it('activateDevice шлёт device_uuid в path и эхо телом', async () => {
@@ -60,7 +47,16 @@ describe('api/devices', () => {
     });
   });
 
-  it('removeDevice передаёт device_uuid в path и эхо-поля телом', async () => {
+  it('registerPushToken шлёт device_uuid и fcm_token', async () => {
+    postMock.mockResolvedValue({ message: 'ok', push_enabled: true });
+    await expect(registerPushToken(UUID, 'fcm-1')).resolves.toEqual({ message: 'ok', push_enabled: true });
+    expect(postMock).toHaveBeenCalledWith('player/devices/push-token', {
+      device_uuid: UUID,
+      fcm_token: 'fcm-1',
+    });
+  });
+
+  it('removeDevice передаёт device_uuid в path и эхо-поля телом — сессия и токен сносятся целиком', async () => {
     deleteMock.mockResolvedValue({ message: 'Устройство удалено.' });
     await removeDevice(UUID, { origin_device_id: 'uuid-1', command_id: 'cmd-3' });
     expect(deleteMock).toHaveBeenCalledWith(`player/devices/${UUID}`, {

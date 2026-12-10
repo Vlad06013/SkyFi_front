@@ -4,6 +4,7 @@
     <offline-banner />
     <app-splash v-if="app.phase !== 'ready'" />
     <app-toast />
+    <yandex-notice />
     <AppConfirm
       :open="updatePromptOpen"
       :title="updateTitle"

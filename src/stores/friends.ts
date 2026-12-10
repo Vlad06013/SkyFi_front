@@ -16,10 +16,12 @@ import type { AnySnapshot, FriendshipOverviewPayload, FriendshipPayload, Friends
 /** Друг для UI: сторона дружбы, которая не я. Дружба адресуется по id пользователя. */
 export interface FriendEntry {
   user: FriendshipSide;
-  /** «Сейчас играет» строкой для списка (null — плеер пуст). */
+  /** «Сейчас играет» строкой для списка (null — в плеере нет снапшота). */
   live: string | null;
   /** Смотрит видео (превью в списке). */
   watching: boolean;
+  /** null — ещё не приходило friend.activity, берём now-playing. */
+  playing: boolean | null;
 }
 
 function toEntry(friendship: FriendshipPayload, myId: number | undefined): FriendEntry {
@@ -29,6 +31,7 @@ function toEntry(friendship: FriendshipPayload, myId: number | undefined): Frien
     user,
     live: liveLine(user.current_snapshot),
     watching: user.current_snapshot?.type === 'video',
+    playing: null,
   };
 }
 
@@ -52,15 +55,22 @@ export const useFriendsStore = defineStore('friends', () => {
   const loaded = ref(false);
   /** Растёт на каждый успешный обзор. Поиск друзей сравнивает с ним свежесть. */
   const overviewTick = ref(0);
-  const friendQueueTicks = ref<Record<number, number>>({});
   /** Кого снял сокет friendship.removed. Поиск не должен оставлять старый PENDING. */
   const removedUserIds = ref<number[]>([]);
+  /** Единый онлайн друзей: списки, деталка и чаты читают отсюда. */
+  const onlineByUser = ref<Record<number, boolean>>({});
+  /**
+   * Сокет новее запроса, который стартовал раньше. Иначе GET /friends
+   * или GET /chats, ушедший пока друг был офлайн, затирает friend.online.
+   */
+  let presenceEpoch = 0;
+  const socketAt = new Map<number, number>();
 
   function asList(items: FriendshipPayload[] | null | undefined): FriendshipPayload[] {
     return Array.isArray(items) ? items : [];
   }
 
-  function applyOverview(payload: FriendshipOverviewPayload | null | undefined) {
+  function applyOverview(payload: FriendshipOverviewPayload | null | undefined, stamp: number) {
     const id = auth.user?.id;
     friends.value = asList(payload?.friends).map((item) => toEntry(item, id));
     incoming.value = asList(payload?.incoming).map((item) => toEntry(item, id));
@@ -68,11 +78,78 @@ export const useFriendsStore = defineStore('friends', () => {
     loaded.value = true;
     overviewTick.value += 1;
     removedUserIds.value = [];
+    for (const entry of [...friends.value, ...incoming.value, ...outgoing.value]) {
+      if (typeof entry.user.is_online === 'boolean') setOnlineFromHttp(entry.user.id, entry.user.is_online, stamp);
+    }
+    syncListsToMap();
   }
 
-  /** Первичная загрузка; неудача не поднимается — флажок не ставим, можно повторить. */
+  function paintList(list: typeof friends, userId: number, online: boolean) {
+    const next = list.value.map((entry) => (
+      entry.user.id === userId && entry.user.is_online !== online
+        ? { ...entry, user: { ...entry.user, is_online: online } }
+        : entry
+    ));
+    if (next.some((entry, index) => entry !== list.value[index])) list.value = next;
+  }
+
+  function writeOnline(userId: number, online: boolean) {
+    onlineByUser.value = { ...onlineByUser.value, [userId]: online };
+    paintList(friends, userId, online);
+    paintList(incoming, userId, online);
+    paintList(outgoing, userId, online);
+  }
+
+  function syncListsToMap() {
+    for (const list of [friends, incoming, outgoing]) {
+      const next = list.value.map((entry) => {
+        const known = onlineByUser.value[entry.user.id];
+        if (typeof known !== 'boolean' || entry.user.is_online === known) return entry;
+        return { ...entry, user: { ...entry.user, is_online: known } };
+      });
+      if (next.some((entry, index) => entry !== list.value[index])) list.value = next;
+    }
+  }
+
+  /** Момент для GET: ответ старше сокета этот онлайн не перезаписывает. */
+  function presenceStamp(): number {
+    return presenceEpoch;
+  }
+
+  /** friend.online / friend.offline и свежий payload заявки. */
+  function setOnline(userId: number, online: boolean) {
+    socketAt.set(userId, ++presenceEpoch);
+    writeOnline(userId, online);
+  }
+
+  /** is_online из GET, стартовавшего на stamp. Сокет после старта важнее. */
+  function setOnlineFromHttp(userId: number, online: boolean, stamp: number) {
+    if ((socketAt.get(userId) ?? 0) > stamp) return;
+    writeOnline(userId, online);
+  }
+
+  function isUserOnline(userId: number): boolean {
+    return onlineByUser.value[userId] === true;
+  }
+
+  let fetchAllPromise: Promise<void> | null = null;
+
+  /**
+   * Первичная загрузка; неудача не поднимается — флажок не ставим, можно повторить.
+   * Дедуп: вотчер (authed+online) может перефired, пока первый запрос в полёте.
+   */
   async function fetchAll() {
-    applyOverview(await fetchFriendshipOverview());
+    if (!fetchAllPromise) {
+      const stamp = presenceEpoch;
+      fetchAllPromise = fetchFriendshipOverview()
+        .then((overview) => {
+          applyOverview(overview, stamp);
+        })
+        .finally(() => {
+          fetchAllPromise = null;
+        });
+    }
+    return fetchAllPromise;
   }
 
   function ensure(): Promise<void> {
@@ -147,6 +224,7 @@ export const useFriendsStore = defineStore('friends', () => {
     if (!incoming.value.some((item) => item.user.id === entry.user.id)) {
       incoming.value = [entry, ...incoming.value];
     }
+    if (typeof entry.user.is_online === 'boolean') setOnline(entry.user.id, entry.user.is_online);
   }
 
   /** Сокет friendship.request.accepted: мою заявку приняли — outgoing → friends. */
@@ -157,6 +235,7 @@ export const useFriendsStore = defineStore('friends', () => {
     if (!friends.value.some((item) => item.user.id === entry.user.id)) {
       friends.value = [entry, ...friends.value];
     }
+    if (typeof entry.user.is_online === 'boolean') setOnline(entry.user.id, entry.user.is_online);
     forgetRemoved(entry.user.id);
   }
 
@@ -180,23 +259,14 @@ export const useFriendsStore = defineStore('friends', () => {
     removedUserIds.value = removedUserIds.value.filter((id) => id !== userId);
   }
 
-  function applyFriendSnapshotUpdated(
-      userId: number,
-      snapshot: AnySnapshot | null,
-  ) {
-    const entry = friends.value.find(
-        (item) => item.user.id === userId,
-    );
-
+  /** friend.activity: снапшот остаётся и на паузе. Пустой плеер — snapshot null. */
+  function applyFriendActivity(userId: number, isPlaying: boolean, snapshot: AnySnapshot | null) {
+    const entry = friends.value.find((item) => item.user.id === userId);
     if (!entry) return;
-
     entry.user.current_snapshot = snapshot;
     entry.live = liveLine(snapshot);
     entry.watching = snapshot?.type === 'video';
-  }
-
-  function applyFriendQueueUpdated(userId: number) {
-    friendQueueTicks.value[userId] = (friendQueueTicks.value[userId] ?? 0) + 1;
+    entry.playing = snapshot != null && isPlaying;
   }
 
   function clearAll() {
@@ -204,8 +274,8 @@ export const useFriendsStore = defineStore('friends', () => {
     incoming.value = [];
     outgoing.value = [];
     removedUserIds.value = [];
+    onlineByUser.value = {};
     loaded.value = false;
-    friendQueueTicks.value = {};
   }
 
   // Автозагрузка как у избранного: вход + возврат онлайна; выход чистит списки.
@@ -235,8 +305,10 @@ export const useFriendsStore = defineStore('friends', () => {
     applyRequestSent,
     applyRequestAccepted,
     applyRemoved,
-    applyFriendSnapshotUpdated,
-    friendQueueTicks,
-    applyFriendQueueUpdated,
+    applyFriendActivity,
+    setOnline,
+    setOnlineFromHttp,
+    presenceStamp,
+    isUserOnline,
   };
 });
