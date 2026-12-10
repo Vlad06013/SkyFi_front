@@ -38,11 +38,10 @@
   width: 100%;
   max-width: var(--app-max);
   margin-inline: auto;
-  padding-inline: var(--app-pad-x);
-  padding-bottom: max(var(--app-pad-bottom), env(safe-area-inset-bottom, 0px), var(--safe-bottom));
+  padding: 0;
   box-sizing: border-box;
   position: relative;
-  z-index: 2;
+  z-index: 4;
 }
 
 .sky-shell.is-wave .wave-blobs {

@@ -1,6 +1,10 @@
+import { ref } from 'vue';
 import { http } from '@/api/http';
 import { snapshotKey } from '@/lib/playback-engine';
-import type { AnySnapshot, WaveFeedbackType, WaveItem, WavePayload } from '@/types';
+import type { AnySnapshot, EchoFields, WaveFeedbackType, WaveItem, WavePayload, WaveStationsPayload } from '@/types';
+
+/** Какая станция сейчас играет. Обновляется из GET /wave и POST /wave/station. */
+export const waveStationId = ref<string | null>(null);
 
 /**
  * Окно волны целиком (api.md §14): сервер — источник истины ротации.
@@ -29,11 +33,26 @@ export function isWaveTrackPlayed(snapshot: AnySnapshot) {
   return playedTrackKeys.has(snapshotKey(snapshot));
 }
 
+function absorbWave(payload: WavePayload): WaveItem[] {
+  rememberWavePlayed(payload.snapshots);
+  if (payload.station?.id) waveStationId.value = payload.station.id;
+  return payload.snapshots;
+}
+
 export function fetchWaveWindow() {
-  return http.get<WavePayload>('wave').then((payload) => {
-    rememberWavePlayed(payload.snapshots);
-    return payload.snapshots;
-  });
+  return http.get<WavePayload>('wave').then(absorbWave);
+}
+
+/** Экран плиток (api.md §14). 422 — Яндекс не подключён, тоста нет: это решает экран. */
+export function fetchWaveStations() {
+  return http.get<WaveStationsPayload>('wave/stations');
+}
+
+/** Смена станции: чипы сбрасываются, цепочка треков заменяется. Ответ — то же окно, что GET /wave. */
+export function postWaveStation(stationId: string, fields?: EchoFields) {
+  return http
+    .post<WavePayload>('wave/station', { station_id: stationId, ...fields })
+    .then(absorbWave);
 }
 
 /** Реакция ротации (api.md §14). batch_id бэк берёт из окна сам. */

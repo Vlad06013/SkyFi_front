@@ -195,9 +195,29 @@ export interface PlaylistPayload {
  * стартует с первого played=false. */
 export type WaveItem = AnySnapshot & { played: boolean };
 
-/** data ответа GET /wave (api.md §14): полное окно ротации в порядке следования; пустым не бывает. */
+/** Плитка станции волны. id — строка ротора `type:tag`
+ * (`user:onyourwave`, `activity:workout`, `diversity:reshuffle`).
+ * В плеер не кладётся. */
+export interface WaveStation {
+  id: string;
+  name: string;
+  description: string | null;
+  cover_url: string | null;
+  background_color: string | null;
+}
+
+/** data ответа GET /wave (api.md §14): станция и полное окно ротации; пустым не бывает. */
 export interface WavePayload {
+  station: WaveStation;
   snapshots: WaveItem[];
+}
+
+/** GET /wave/stations: экран кнопок, без треков. */
+export interface WaveStationsPayload {
+  current_id: string;
+  reshuffle: WaveStation;
+  recommendations: WaveStation[];
+  contexts: WaveStation[];
 }
 
 /** Тело POST /wave/feedback (api.md §14) — реакции ротации; batch_id бэк подставляет сам. */

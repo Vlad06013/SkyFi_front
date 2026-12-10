@@ -18,6 +18,7 @@ import Album from '@/pages/Album/Album.vue';
 import Artist from '@/pages/Artist/Artist.vue';
 import Login from '@/pages/Login/Login.vue';
 import QrConfirm from '@/pages/QrConfirm/QrConfirm.vue';
+import WaveLab from '@/pages/WaveLab/WaveLab.vue';
 
 const routes: RouteRecordRaw[] = [
   {
@@ -52,6 +53,11 @@ const routes: RouteRecordRaw[] = [
       { path: 'album/:source/:id', name: 'album', component: Album },
       { path: 'artist/:source/:id', name: 'artist', component: Artist },
     ],
+  },
+  {
+    path: '/wave-lab',
+    name: 'wave-lab',
+    component: WaveLab,
   },
   { path: '/:pathMatch(.*)*', redirect: '/home' },
 ];

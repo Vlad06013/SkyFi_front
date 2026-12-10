@@ -36,7 +36,7 @@ import { useDownloadsStore } from '@/stores/downloads';
 import { useFavoritesStore } from '@/stores/favorites';
 import { useOnlineStore } from '@/stores/online';
 import { useToastStore } from '@/stores/toast';
-import type { AnySnapshot, EchoFields, PlaySource, PlayerStatePayload, PlayerStateView, QueueItem, RepeatMode, TrackSnapshot, VideoSnapshot } from '@/types';
+import type { AnySnapshot, EchoFields, PlaySource, PlayerStatePayload, PlayerStateView, QueueItem, RepeatMode, TrackSnapshot, VideoSnapshot, WaveItem } from '@/types';
 
 const repeatCycle: RepeatMode[] = ['off', 'all', 'one'];
 
@@ -509,16 +509,39 @@ export const usePlayerStore = defineStore('player', () => {
    * непрослушанный (played=false). Прослушанное остаётся в списке —
    * вернуться к нему можно только вручную.
    */
+  /** Первый непрослушанный трек окна. Прослушанное в списке остаётся — назад только вручную. */
+  async function playWaveWindow(items: WaveItem[]) {
+    const start = items.find((item) => !item.played);
+    if (!start) return;
+    await playSnapshot(waveApi.waveSnapshot(start), 'wave', {
+      contextItems: items.map(waveApi.waveSnapshot),
+    });
+  }
+
   async function joinWave() {
     try {
-      const window = await waveApi.fetchWaveWindow();
-      const start = window.find((item) => !item.played);
-      if (!start) return;
-      await playSnapshot(waveApi.waveSnapshot(start), 'wave', {
-        contextItems: window.map(waveApi.waveSnapshot),
-      });
+      await playWaveWindow(await waveApi.fetchWaveWindow());
     } catch (cause) {
       toastError(cause, 'Не удалось включить волну');
+    }
+  }
+
+  /**
+   * Плитка или «Встряхнуть». Сервер заменяет цепочку; играем её так же,
+   * как вход в волну. false — команда не прошла, подсветку плитки надо вернуть.
+   */
+  async function selectWaveStation(stationId: string): Promise<boolean> {
+    try {
+      const items = await withDevice((fields) => waveApi.postWaveStation(stationId, fields));
+      if (!items) {
+        toastUnregistered();
+        return false;
+      }
+      await playWaveWindow(items);
+      return true;
+    } catch (cause) {
+      toastError(cause, 'Не удалось включить станцию');
+      return false;
     }
   }
 
@@ -2369,6 +2392,7 @@ export const usePlayerStore = defineStore('player', () => {
     resync,
     invalidateWave,
     joinWave,
+    selectWaveStation,
     noteWaveFavorite,
     bindServerPlayback,
   };

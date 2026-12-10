@@ -2602,3 +2602,60 @@ describe('stores/player: офлайн после конца буфера', () =>
     expect(player.state.is_playing).toBe(true);
   });
 });
+
+describe('stores/player: станции волны', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    playSnapshotMock.mockReset();
+    useAuthStore().user = { id: 1 } as never;
+    useDevicesStore().myDeviceUuid = 'uuid-1';
+    useOnlineStore().isOnline = true;
+  });
+
+  afterEach(() => {
+    vi.mocked(waveApi.postWaveStation).mockRestore();
+  });
+
+  function readyPlayer() {
+    const player = usePlayerStore();
+    player.state = { ...player.state, active_device_id: 'uuid-1' };
+    playSnapshotMock.mockResolvedValue({ state: { ...player.state }, queue: [] } as never);
+    return player;
+  }
+
+  it('играет первый непрослушанный трек нового окна', async () => {
+    const player = readyPlayer();
+    const heard = { ...track, source_id: 'old', played: true };
+    const fresh = { ...track, source_id: 'fresh', played: false };
+    vi.spyOn(waveApi, 'postWaveStation').mockResolvedValue([heard, fresh] as never);
+
+    const ok = await player.selectWaveStation('activity:workout');
+
+    expect(ok).toBe(true);
+    expect(waveApi.postWaveStation).toHaveBeenCalledWith('activity:workout', expect.any(Object));
+    expect(playSnapshotMock).toHaveBeenCalledTimes(1);
+    expect(playSnapshotMock.mock.calls[0]?.[0]).toMatchObject({ source_id: 'fresh' });
+    expect(playSnapshotMock.mock.calls[0]?.[1]).toBe('wave');
+  });
+
+  it('окно без непрослушанных не запускает трек, станция всё равно включена', async () => {
+    const player = readyPlayer();
+    vi.spyOn(waveApi, 'postWaveStation').mockResolvedValue([{ ...track, played: true }] as never);
+
+    const ok = await player.selectWaveStation('diversity:reshuffle');
+
+    expect(ok).toBe(true);
+    expect(playSnapshotMock).not.toHaveBeenCalled();
+  });
+
+  it('ошибка станции не играет и тостит', async () => {
+    const player = readyPlayer();
+    vi.spyOn(waveApi, 'postWaveStation').mockRejectedValue(new Error('Неизвестная станция.'));
+
+    const ok = await player.selectWaveStation('nope');
+
+    expect(ok).toBe(false);
+    expect(playSnapshotMock).not.toHaveBeenCalled();
+    expect(useToastStore().toast?.title).toBe('Неизвестная станция.');
+  });
+});

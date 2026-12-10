@@ -1054,6 +1054,11 @@
   flex-shrink: 0;
 }
 .wave-disc.is-idle { --wave-cover: 128px; opacity: .78; }
+.wave-disc > .wave-plasma {
+  opacity: .28;
+  transition: opacity .7s ease;
+}
+.wave-disc > .wave-plasma.is-on { opacity: 1; }
 .wave-disc .cover {
   position: relative;
   z-index: 1;
@@ -1174,8 +1179,36 @@
   color: var(--color-text-primary);
   font-size: clamp(11px, 1.7dvh, 13px);
   font-weight: 700;
+  white-space: nowrap;
+}
+.wave-pill-track {
+  display: block;
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.wave-pill-sample {
+  display: inline-block;
+  white-space: nowrap;
+}
+.wave-pill-text.is-run .wave-pill-track,
+.wave-pill-line.is-run .wave-pill-track {
+  display: inline-flex;
+  gap: 32px;
+  max-width: none;
+  overflow: visible;
+  text-overflow: clip;
+  animation: wave-pill-run linear infinite;
+}
+@keyframes wave-pill-run {
+  from { transform: translateX(0); }
+  to { transform: translateX(calc(-50% - 16px)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wave-pill-text.is-run .wave-pill-track,
+  .wave-pill-line.is-run .wave-pill-track {
+    animation: none;
+  }
 }
 .wave-pill .icon-btn {
   position: relative;
