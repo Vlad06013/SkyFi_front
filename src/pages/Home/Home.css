@@ -272,20 +272,66 @@ html[data-layout='car'] .wave-page > .wave-arc {
   z-index: 2;
   width: min(280px, 100%);
   margin: 0 0 8px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   text-align: center;
   font-size: 14px;
   font-weight: 650;
   line-height: 1.2;
   color: var(--color-text-primary);
-  text-shadow: 0 1px 8px rgba(0, 0, 0, .45);
+  text-shadow: none;
+}
+
+.wave-station-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wave-station-name {
+  color: var(--color-accent);
+}
+
+.wave-station-x {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  padding: 0 0 1px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--color-accent);
+  color: #04140b;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.wave-stage > .wave-station,
+.wave-name .wave-station {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  max-width: min(280px, 100%);
+  margin-inline: auto;
+  padding: 4px 14px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, .88);
+}
+
+.wave-stage > .wave-station {
+  z-index: 3;
+}
+
+.wave-station:has(.wave-station-x) {
+  padding-right: 6px;
 }
 
 .wave-name .wave-station {
   margin-bottom: 6px;
-  text-shadow: 0 1px 10px rgba(0, 0, 0, .7);
 }
 
 .wave-name {

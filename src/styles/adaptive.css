@@ -54,13 +54,14 @@
 }
 
 .sky-shell.is-wave .wave-page .appbar,
-.sky-shell.is-wave .wave-stage > :not(.wave-blobs):not(.wave-return) {
+.sky-shell.is-wave .wave-stage > :not(.wave-blobs):not(.wave-return):not(.wave-station) {
   position: relative;
   z-index: 1;
 }
 
-/* Кнопка «В волну» — над диском и огненной аурой (z-index из kit.css). */
-.sky-shell.is-wave .wave-stage > .wave-return {
+/* Над диском и плазмой: кнопка «В волну» и название станции. */
+.sky-shell.is-wave .wave-stage > .wave-return,
+.sky-shell.is-wave .wave-stage > .wave-station {
   position: relative;
   z-index: 2;
 }

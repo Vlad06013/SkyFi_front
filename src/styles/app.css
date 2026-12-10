@@ -61,7 +61,12 @@
 }
 
 .sky-dock .mini-player { margin-bottom: clamp(4px, 0.9dvh, 8px); width: 100%; }
-.sky-dock .tabbar { margin: 0; }
+.sky-dock .tabbar {
+  margin: 0;
+  box-shadow:
+    0 0 0 1px rgba(30, 215, 96, 0.2),
+    0 0 14px rgba(30, 215, 96, 0.16);
+}
 
 .sky-shell.is-wave .sky-body {
   overflow: hidden;

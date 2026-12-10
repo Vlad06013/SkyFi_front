@@ -18,7 +18,7 @@ import { useResolvedClip } from '@/composables/useResolvedClip';
 import { clipBuffering, clipBufferPercent, clipFrameReady, clipSurface, resyncClipAttachment, setHomeClipHost } from '@/composables/useVideoPlayback';
 import { artistsLine, coverForContext, coverVar, sourceTitle, trackCover } from '@/lib/cover';
 import { flashPress } from '@/lib/press-flash';
-import { waveStationName } from '@/api/wave';
+import { WAVE_STATION_DEFAULT, waveStationId, waveStationName } from '@/api/wave';
 import { resolveUrl } from '@/lib/endpoints';
 import SourceBadge from '@/components/SourceBadge/SourceBadge.vue';
 import WavePlasma from '@/components/WavePlasma/WavePlasma.vue';
@@ -36,6 +36,14 @@ export default defineComponent({
     const isTv = computed(() => useLayoutStore().profile === 'tv');
     /** Фактическое воспроизведение (не мнение сервера) — для иконки и пламени. */
     const playing = computed(() => player.isPlaying);
+    const stationCustom = computed(
+      () => waveStationId.value !== WAVE_STATION_DEFAULT && waveStationName.value !== 'Моя волна',
+    );
+
+    function resetStation() {
+      if (!stationCustom.value) return;
+      void player.selectWaveStation(WAVE_STATION_DEFAULT);
+    }
     const { togglePlay, openExpanded, skipNext, skipPrevious } = player;
     const { pair, trackLine, videoLine, trackLiked, videoLiked, liked, likeMenu, onHeart, closeLikeMenu, likeSide } =
       useResolvedClip();
@@ -358,6 +366,8 @@ export default defineComponent({
       audioLoading,
       clipActive,
       stationName: waveStationName,
+      stationCustom,
+      resetStation,
       clipMode,
       clipChoices,
       clipChoiceId,

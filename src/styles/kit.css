@@ -625,7 +625,7 @@
 
 .tabbar {
   display: flex; justify-content: space-between; gap: 4px;
-  background: var(--color-surface); border: 1px solid var(--color-border);
+  background: var(--color-bg); border: 1px solid var(--color-border);
   border-radius: clamp(14px, 2.2dvh, 20px);
   padding: clamp(4px, 1dvh, 8px) clamp(4px, 0.8dvh, 6px) clamp(5px, 1.2dvh, 10px);
 }

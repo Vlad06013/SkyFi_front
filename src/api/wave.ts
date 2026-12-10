@@ -3,6 +3,9 @@ import { http } from '@/api/http';
 import { snapshotKey } from '@/lib/playback-engine';
 import type { AnySnapshot, EchoFields, WaveFeedbackType, WaveItem, WavePayload, WaveStationsPayload } from '@/types';
 
+/** Обычная волна, на неё возвращает крестик у названия станции. */
+export const WAVE_STATION_DEFAULT = 'user:onyourwave';
+
 /** Какая станция сейчас играет. Обновляется из GET /wave и POST /wave/station. */
 export const waveStationId = ref<string | null>(null);
 /** Название выбранной станции для подписи на главной. */
