@@ -1,6 +1,7 @@
 .chat-page > .chat-head {
   justify-content: flex-start;
   gap: 2px;
+  background: #000;
 }
 
 .chat-peer {
@@ -54,17 +55,22 @@
   inset: 0;
   display: flex;
   flex-direction: column;
-  background: var(--color-bg);
 }
 
 .chat-log {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  scrollbar-width: none;
   display: flex;
   flex-direction: column;
   gap: 8px;
   padding: 8px 12px 12px;
+}
+
+.chat-log::-webkit-scrollbar {
+  width: 0;
+  height: 0;
 }
 
 .chat-empty {
@@ -74,18 +80,105 @@
   text-align: center;
 }
 
+.bubble-row {
+  position: relative;
+  display: flex;
+  width: 100%;
+  touch-action: pan-y;
+}
+
+.bubble-row.is-mine {
+  justify-content: flex-end;
+}
+
+.bubble-row.is-swiping {
+  user-select: none;
+}
+
+.bubble-reply-hint {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 28px;
+  height: 28px;
+  margin-top: -14px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--color-surface-2);
+  color: var(--color-accent);
+  pointer-events: none;
+}
+
+.bubble-reply-hint svg {
+  width: 16px;
+  height: 16px;
+}
+
 .bubble {
-  align-self: flex-start;
+  cursor: pointer;
   max-width: min(78%, 420px);
   padding: 8px 10px 6px;
   border-radius: 16px 16px 16px 6px;
   background: var(--color-surface-2);
+  transition: transform .16s ease;
+}
+
+.bubble-row.is-swiping .bubble {
+  transition: none;
 }
 
 .bubble.is-mine {
-  align-self: flex-end;
   border-radius: 16px 16px 6px 16px;
   background: #14351f;
+}
+
+.bubble-quote {
+  margin: 0 0 6px;
+  padding: 4px 8px;
+  border-left: 2px solid var(--color-accent);
+  border-radius: 4px;
+  background: rgba(255, 255, 255, .06);
+}
+
+.bubble-quote-name,
+.chat-banner-name {
+  display: block;
+  color: var(--color-accent);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.bubble-quote-text {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+
+.bubble-reacts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.bubble-react {
+  margin: 0;
+  padding: 2px 7px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .08);
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.bubble-react.is-mine {
+  background: rgba(30, 215, 96, .18);
 }
 
 .bubble-text {
@@ -182,11 +275,115 @@
 
 .chat-compose {
   display: flex;
+  flex-direction: column;
   gap: 8px;
-  align-items: center;
   padding: 8px 12px calc(8px + var(--safe-bottom, 0px));
   border-top: 1px solid var(--color-border);
   background: var(--color-bg);
+}
+
+.chat-compose-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.chat-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-left: 2px solid var(--color-accent);
+  border-radius: 8px;
+  background: var(--color-surface-2);
+}
+
+.chat-banner-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.chat-banner-text {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+
+.chat-banner-x {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--color-text-secondary);
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.chat-menu-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: rgba(0, 0, 0, .28);
+}
+
+.chat-menu {
+  position: fixed;
+  width: 232px;
+  padding: 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 14px;
+  background: var(--color-surface);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .4);
+}
+
+.chat-menu-emojis {
+  display: flex;
+  justify-content: space-between;
+  gap: 2px;
+  margin-bottom: 4px;
+}
+
+.chat-menu-emojis button {
+  flex: 1;
+  margin: 0;
+  padding: 4px 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  font-size: 20px;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.chat-menu-emojis button.is-on {
+  background: rgba(30, 215, 96, .16);
+}
+
+.chat-menu-act {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 10px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.chat-menu-act.is-danger {
+  color: var(--color-danger);
 }
 
 .chat-compose input {

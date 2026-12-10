@@ -166,10 +166,54 @@ export const useChatsStore = defineStore('chats', () => {
   function deleted(messageId: number) {
     const next: Record<number, ChatMessage[]> = {};
     for (const [key, thread] of Object.entries(threads.value)) {
-      next[Number(key)] = thread.filter((item) => item.id !== messageId);
+      next[Number(key)] = thread
+        .filter((item) => item.id !== messageId)
+        .map((item) => (item.reply_to?.id === messageId ? { ...item, reply_to: null } : item));
     }
     threads.value = next;
     if (conversations.value.some((row) => row.last_message?.id === messageId)) void ensure(true);
+  }
+
+  function patchMessage(message: ChatMessage) {
+    const next: Record<number, ChatMessage[]> = {};
+    for (const [key, thread] of Object.entries(threads.value)) {
+      next[Number(key)] = thread.map((item) => (item.id === message.id ? message : item));
+    }
+    threads.value = next;
+    conversations.value = conversations.value.map((row) => (
+      row.last_message?.id === message.id ? { ...row, last_message: message } : row
+    ));
+  }
+
+  function reactionSet(messageId: number, user: { id: number; name: string }, emoji: string) {
+    const apply = (message: ChatMessage): ChatMessage => {
+      if (message.id !== messageId) return message;
+      const reactions = message.reactions.filter((reaction) => reaction.user.id !== user.id);
+      return { ...message, reactions: [...reactions, { user, emoji }] };
+    };
+    const next: Record<number, ChatMessage[]> = {};
+    for (const [key, thread] of Object.entries(threads.value)) {
+      next[Number(key)] = thread.map(apply);
+    }
+    threads.value = next;
+    conversations.value = conversations.value.map((row) => (
+      row.last_message ? { ...row, last_message: apply(row.last_message) } : row
+    ));
+  }
+
+  function reactionRemoved(messageId: number, userId: number) {
+    const apply = (message: ChatMessage): ChatMessage => {
+      if (message.id !== messageId) return message;
+      return { ...message, reactions: message.reactions.filter((reaction) => reaction.user.id !== userId) };
+    };
+    const next: Record<number, ChatMessage[]> = {};
+    for (const [key, thread] of Object.entries(threads.value)) {
+      next[Number(key)] = thread.map(apply);
+    }
+    threads.value = next;
+    conversations.value = conversations.value.map((row) => (
+      row.last_message ? { ...row, last_message: apply(row.last_message) } : row
+    ));
   }
 
   function peerRead(peerId: number, messageId: number | null) {
@@ -249,6 +293,9 @@ export const useChatsStore = defineStore('chats', () => {
     incoming,
     edited,
     deleted,
+    patchMessage,
+    reactionSet,
+    reactionRemoved,
     peerRead,
     setPeerOnline,
     noteTyping,

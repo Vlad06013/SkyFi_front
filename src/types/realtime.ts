@@ -74,6 +74,17 @@ export interface ChatMessageDeletedPayload {
   message_id: number;
 }
 
+export interface ChatReactionSetPayload {
+  message_id: number;
+  user: { id: number; name: string };
+  emoji: string;
+}
+
+export interface ChatReactionRemovedPayload {
+  message_id: number;
+  user_id: number;
+}
+
 export interface ChatReadEventPayload {
   peer_id: number;
   last_read_message_id: number | null;

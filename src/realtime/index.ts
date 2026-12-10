@@ -19,6 +19,8 @@ import {
   handleChatMessageDeleted,
   handleChatMessageEdited,
   handleChatMessageNew,
+  handleChatReactionRemoved,
+  handleChatReactionSet,
   handleChatRead,
   handleChatTyping,
 } from '@/realtime/handlers/chats';
@@ -43,6 +45,8 @@ import type {
   ChatMessageDeletedPayload,
   ChatMessageEditedPayload,
   ChatMessageNewPayload,
+  ChatReactionRemovedPayload,
+  ChatReactionSetPayload,
   ChatReadEventPayload,
   ChatTypingPayload,
   FriendActivityPayload,
@@ -96,6 +100,8 @@ function subscribeOwnChannel(userId: number) {
   router.listen<ChatMessageNewPayload>(channel, '.chat.message.new', {}, handleChatMessageNew);
   router.listen<ChatMessageEditedPayload>(channel, '.chat.message.edited', {}, handleChatMessageEdited);
   router.listen<ChatMessageDeletedPayload>(channel, '.chat.message.deleted', {}, handleChatMessageDeleted);
+  router.listen<ChatReactionSetPayload>(channel, '.chat.reaction.set', {}, handleChatReactionSet);
+  router.listen<ChatReactionRemovedPayload>(channel, '.chat.reaction.removed', {}, handleChatReactionRemoved);
   router.listen<ChatReadEventPayload>(channel, '.chat.read', {}, handleChatRead);
   router.listen<ChatTypingPayload>(channel, '.chat.typing', {}, handleChatTyping);
   // Плеер: стейт (version-gate в сторе), очередь (тост + рефетч), окно волны (рефетч целиком).

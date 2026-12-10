@@ -1,3 +1,7 @@
+.chats-page {
+  min-height: 100%;
+}
+
 .chat-row {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;

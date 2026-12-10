@@ -1,5 +1,5 @@
 <template>
-  <div class="chats-page">
+  <div class="chats-page chat-wallpaper">
     <AppBar title="Чаты" />
 
     <div v-if="loading && !rows.length" class="loading-line">
@@ -51,3 +51,4 @@
 
 <script src="./Chats.ts" lang="ts"></script>
 <style src="./Chats.css"></style>
+<style src="@/styles/chat-wallpaper.css"></style>

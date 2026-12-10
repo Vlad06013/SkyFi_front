@@ -40,4 +40,24 @@ export function markChatRead(userId: number, messageId: number) {
   return http.post<ChatReadResult>(`chats/${userId}/read`, { message_id: messageId });
 }
 
+/** Правка своего текста. */
+export function editChatMessage(messageId: number, text: string) {
+  return http.put<ChatMessage>(`chats/messages/${messageId}`, { text });
+}
+
+/** Удаление у обоих участников. */
+export function deleteChatMessage(messageId: number) {
+  return http.delete<ChatMessage>(`chats/messages/${messageId}`);
+}
+
+/** Своя реакция: повтор с другим emoji заменяет. */
+export function setChatReaction(messageId: number, emoji: string) {
+  return http.put<ChatMessage>(`chats/messages/${messageId}/reaction`, { emoji });
+}
+
+/** Снять свою реакцию. */
+export function clearChatReaction(messageId: number) {
+  return http.delete<ChatMessage>(`chats/messages/${messageId}/reaction`);
+}
+
 export const CHAT_PAGE = PAGE;

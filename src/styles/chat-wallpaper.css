@@ -1,0 +1,6 @@
+.chat-wallpaper {
+  background-color: #000;
+  background-image: url('../assets/chat-wallpaper.svg');
+  background-repeat: repeat;
+  background-size: 280px 280px;
+}

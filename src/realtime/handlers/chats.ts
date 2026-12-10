@@ -6,6 +6,8 @@ import type {
   ChatMessageDeletedPayload,
   ChatMessageEditedPayload,
   ChatMessageNewPayload,
+  ChatReactionRemovedPayload,
+  ChatReactionSetPayload,
   ChatReadEventPayload,
   ChatTypingPayload,
 } from '@/types/realtime';
@@ -42,6 +44,16 @@ export function handleChatMessageEdited(payload: ChatMessageEditedPayload) {
 export function handleChatMessageDeleted(payload: ChatMessageDeletedPayload) {
   if (typeof payload?.message_id !== 'number') return;
   useChatsStore().deleted(payload.message_id);
+}
+
+export function handleChatReactionSet(payload: ChatReactionSetPayload) {
+  if (typeof payload?.message_id !== 'number' || !payload.user || typeof payload.emoji !== 'string') return;
+  useChatsStore().reactionSet(payload.message_id, payload.user, payload.emoji);
+}
+
+export function handleChatReactionRemoved(payload: ChatReactionRemovedPayload) {
+  if (typeof payload?.message_id !== 'number' || typeof payload.user_id !== 'number') return;
+  useChatsStore().reactionRemoved(payload.message_id, payload.user_id);
 }
 
 /** chat.read приходит собеседнику: peer_id — кто прочитал. */

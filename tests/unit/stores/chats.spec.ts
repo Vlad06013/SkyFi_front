@@ -57,4 +57,26 @@ describe('stores/chats', () => {
     expect(readMock).not.toHaveBeenCalled();
     expect(store.threadOf(9).map((item) => item.id)).toEqual([11]);
   });
+
+  it('удаление снимает цитату, реакция заменяет свою', async () => {
+    const auth = useAuthStore();
+    auth.user = { id: 1, name: 'Я', email: 'me@skyfi.app', avatar_url: null };
+    useOnlineStore().isOnline = true;
+    const store = useChatsStore();
+    await flushPromises();
+
+    const quoted = message(10, 9);
+    const reply = message(11, 1);
+    reply.reply_to = { id: 10, sender_id: 9, text: quoted.text, snapshot: null };
+    store.setThread(9, [quoted, reply]);
+    store.deleted(10);
+    expect(store.threadOf(9).map((item) => item.id)).toEqual([11]);
+    expect(store.threadOf(9)[0]?.reply_to).toBeNull();
+
+    store.reactionSet(11, { id: 1, name: 'Я' }, '👍');
+    store.reactionSet(11, { id: 1, name: 'Я' }, '🔥');
+    expect(store.threadOf(9)[0]?.reactions).toEqual([{ user: { id: 1, name: 'Я' }, emoji: '🔥' }]);
+    store.reactionRemoved(11, 1);
+    expect(store.threadOf(9)[0]?.reactions).toEqual([]);
+  });
 });
