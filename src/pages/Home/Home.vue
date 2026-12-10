@@ -107,15 +107,6 @@
   </div>
   <div v-else class="wave-page">
     <div class="wave-screen">
-    <div class="appbar">
-      <button class="icon-btn ghost n-bell" type="button" aria-label="уведомления" @click.stop="toggleBell">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M6.5 9.5a5.5 5.5 0 1 1 11 0c0 5.5 2.5 6.5 2.5 8H4c0-1.5 2.5-2.5 2.5-8z" />
-          <path d="M10 20a2 2 0 0 0 4 0" />
-        </svg>
-        <i v-if="hasUnread" class="badge-dot" />
-      </button>
-    </div>
     <div class="wave-stage" :class="{ 'is-video': clipActive }">
       <div class="wave-blobs" aria-hidden="true">
         <span class="wave-blob wave-blob-a" />

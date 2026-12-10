@@ -1,6 +1,6 @@
 <template>
   <div>
-    <AppBar title="Моё" badge />
+    <AppBar title="Моё" />
     <div class="chip-scroll">
       <button
         class="chip chip-search"

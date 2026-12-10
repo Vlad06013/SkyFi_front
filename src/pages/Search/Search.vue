@@ -1,6 +1,6 @@
 <template>
   <div>
-    <AppBar title="Поиск" badge />
+    <AppBar title="Поиск" />
     <div class="field" :class="{ 'is-focus': focused }">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
         <circle cx="11" cy="11" r="7" />

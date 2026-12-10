@@ -9,6 +9,8 @@ import SearchV2 from '@/pages/SearchV2/SearchV2.vue';
 import Library from '@/pages/Library/Library.vue';
 import Friends from '@/pages/Friends/Friends.vue';
 import Friend from '@/pages/Friend/Friend.vue';
+import Chats from '@/pages/Chats/Chats.vue';
+import Chat from '@/pages/Chat/Chat.vue';
 import SettingsProfile from '@/pages/SettingsProfile/SettingsProfile.vue';
 import SettingsDevices from '@/pages/SettingsDevices/SettingsDevices.vue';
 import SettingsAccounts from '@/pages/SettingsAccounts/SettingsAccounts.vue';
@@ -44,6 +46,8 @@ const routes: RouteRecordRaw[] = [
       { path: 'library', name: 'library', component: Library },
       { path: 'friends', name: 'friends', component: Friends },
       { path: 'friends/:id', name: 'friend', component: Friend },
+      { path: 'chats', name: 'chats', component: Chats },
+      { path: 'chats/:id', name: 'chat', component: Chat },
       { path: 'settings', redirect: '/home' },
       { path: 'settings/profile', name: 'settings-profile', component: SettingsProfile },
       { path: 'settings/devices', name: 'settings-devices', component: SettingsDevices },

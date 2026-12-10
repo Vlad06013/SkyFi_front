@@ -38,10 +38,13 @@
   width: 100%;
   max-width: var(--app-max);
   margin-inline: auto;
-  padding: 0;
+  padding-top: 8px;
+  padding-inline: var(--app-pad-x);
+  padding-bottom: max(var(--app-pad-bottom), env(safe-area-inset-bottom, 0px), var(--safe-bottom));
   box-sizing: border-box;
   position: relative;
   z-index: 4;
+  background: transparent;
 }
 
 .sky-shell.is-wave .wave-blobs {
@@ -62,18 +65,6 @@
   z-index: 2;
 }
 
-.sky-shell .n-pop {
-  left: 0;
-  right: 0;
-  top: 44px;
-  z-index: 20;
-}
-
-.sky-shell.is-wave .n-pop {
-  left: var(--app-pad-x);
-  right: var(--app-pad-x);
-  top: calc(max(var(--app-pad-top), env(safe-area-inset-top, 0px), var(--safe-top)) + 40px);
-}
 
 .thumb,
 .pl-row .cover,

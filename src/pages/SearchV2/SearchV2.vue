@@ -1,6 +1,6 @@
 <template>
   <div class="search-page">
-    <AppBar title="Поиск" badge />
+    <AppBar title="Поиск" />
     <div class="src-rail">
       <button
         v-for="item in resources"

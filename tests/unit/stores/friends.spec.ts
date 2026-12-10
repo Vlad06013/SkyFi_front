@@ -21,7 +21,6 @@ vi.mock('@/api/friends', () => ({
   fetchFriendQueue: vi.fn(),
   moveFriendQueueItem: vi.fn(),
   addToFriendQueue: vi.fn(),
-  shareWithFriend: vi.fn(),
 }));
 
 const overviewMock = vi.mocked(friendsApi.fetchFriendshipOverview);
@@ -107,7 +106,7 @@ describe('stores/friends', () => {
     acceptMock.mockResolvedValue(accepted as never);
     authAsMe();
     const store = useFriendsStore();
-    store.incoming = [{ user: accepted.sender, live: null, watching: false }];
+    store.incoming = [{ user: accepted.sender, live: null, watching: false, playing: null }];
     await flushPromises();
 
     await store.accept(2);
@@ -122,7 +121,7 @@ describe('stores/friends', () => {
     authAsMe();
     const store = useFriendsStore();
     store.incoming = [
-      { user: { id: 2, name: 'User2', avatar_url: null, current_snapshot: null }, live: null, watching: false },
+      { user: { id: 2, name: 'User2', avatar_url: null, current_snapshot: null }, live: null, watching: false, playing: null },
     ];
 
     await store.decline(2);
@@ -153,7 +152,7 @@ describe('stores/friends', () => {
     authAsMe();
     const store = useFriendsStore();
     const friendship = makeFriendship(1, 1, 3);
-    store.friends = [{ user: friendship.receiver, live: null, watching: false }];
+    store.friends = [{ user: friendship.receiver, live: null, watching: false, playing: null }];
 
     const removed = await store.removeFriend(3);
 

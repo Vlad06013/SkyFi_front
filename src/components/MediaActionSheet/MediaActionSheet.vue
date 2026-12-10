@@ -108,6 +108,7 @@
             </div>
             <div class="track-meta">
               <div class="track-title">Другу в SkyFi</div>
+              <div class="idle">сообщением в чат</div>
             </div>
           </button>
           <button class="friend-row" type="button" style="padding:8px 4px" @click="shareExternally">

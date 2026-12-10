@@ -271,6 +271,20 @@
   touch-action: pan-y;
   align-items: center;
 }
+.sky-toast > div {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+}
+.sky-toast strong,
+.sky-toast .who {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.sky-toast strong { -webkit-line-clamp: 1; }
+.sky-toast .who { -webkit-line-clamp: 2; }
 .sky-toast.has-action .btn { margin-left: auto; flex-shrink: 0; }
 
 .hero-cover.round .src {

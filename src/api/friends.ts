@@ -72,8 +72,3 @@ export function moveFriendQueueItem(userId: number, itemId: number, toIndex: num
 export function addToFriendQueue(userId: number, snapshot: AnySnapshot) {
   return http.post<unknown>(`friends/${userId}/queue`, snapshot);
 }
-
-/** Шара другу (api.md §12). Ответ не используем. */
-export function shareWithFriend(userId: number, snapshot: AnySnapshot) {
-  return http.post<unknown>(`friends/${userId}/share`, snapshot);
-}

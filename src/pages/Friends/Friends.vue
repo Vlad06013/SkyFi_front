@@ -1,6 +1,6 @@
 <template>
   <div class="friends-page">
-    <AppBar title="Друзья" badge />
+    <AppBar title="Друзья" />
 
     <div class="field" :class="{ 'is-focus': focused }">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
@@ -45,10 +45,13 @@
         type="button"
         @click="openFriend(entry.user.id)"
       >
-        <div class="avatar ini" :class="friendTone(entry.user.id)">
-          <img v-if="entry.user.avatar_url" :src="resolveUrl(entry.user.avatar_url)" alt="">
-          <template v-else>{{ friendInitial(entry.user.name) }}</template>
-        </div>
+        <span class="avatar-wrap">
+          <span class="avatar ini" :class="friendTone(entry.user.id)">
+            <img v-if="entry.user.avatar_url" :src="resolveUrl(entry.user.avatar_url)" alt="">
+            <template v-else>{{ friendInitial(entry.user.name) }}</template>
+          </span>
+          <i v-if="entry.user.is_online" class="presence-dot" aria-hidden="true" />
+        </span>
         <div class="track-meta">
           <div class="track-title">{{ entry.user.name }}</div>
           <div

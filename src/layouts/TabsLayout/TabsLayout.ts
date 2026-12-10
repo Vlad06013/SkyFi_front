@@ -2,7 +2,6 @@ import { computed, defineComponent, onBeforeUnmount, onMounted, ref, watch } fro
 import { useRoute } from 'vue-router';
 import MiniPlayer from '@/components/MiniPlayer/MiniPlayer.vue';
 import TabBar from '@/components/TabBar/TabBar.vue';
-import NotificationPanel from '@/components/NotificationPanel/NotificationPanel.vue';
 import NowPlaying from '@/components/NowPlaying/NowPlaying.vue';
 import { refreshActivePage } from '@/composables/usePageRefresh';
 import { useAppUpdateStore } from '@/stores/app-update';
@@ -12,7 +11,7 @@ import { bindTvRemote } from '@/lib/tv-remote';
 
 export default defineComponent({
   name: 'TabsLayout',
-  components: { MiniPlayer, TabBar, NotificationPanel, NowPlaying },
+  components: { MiniPlayer, TabBar, NowPlaying },
   setup() {
     const route = useRoute();
     const isHome = computed(() => route.path === '/home');
@@ -39,7 +38,7 @@ export default defineComponent({
       const touch = event.touches[0];
       if (!el || !touch || el.scrollTop > 0) return;
       const target = event.target;
-      if (target instanceof Element && target.closest('input, textarea, .grip')) return;
+      if (target instanceof Element && target.closest('input, textarea, .grip, .chat-log')) return;
       pullStartY = touch.clientY;
       pullStartX = touch.clientX;
       pullTracking = true;

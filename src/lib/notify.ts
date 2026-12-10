@@ -1,17 +1,15 @@
 import { Capacitor } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import type { Router } from 'vue-router';
-import { openSnapshot } from '@/lib/open-snapshot';
 import { revealQueue } from '@/lib/player-reveal';
-import { useNotificationsStore } from '@/stores/notifications';
 import { usePlayerStore } from '@/stores/player';
-import type { AnySnapshot } from '@/types';
 
 /**
- * Соц-уведомления (баг 26): заявки в друзья, шары, добавки в очередь.
- * На экране — тост (шлют хендлеры) + короткий сигнал; в фоне — системное
- * уведомление со звуком канала: foreground-service медиасессии держит
- * процесс и сокет, события доезжают без FCM. В браузере — только сигнал.
+ * Соц-уведомления: заявки в друзья, сообщения чата, добавки в очередь.
+ * На экране — тост (шлют хендлеры) и короткий сигнал. Если экран погашен,
+ * а WebView ещё жив (музыка играет), то же событие уходит в шторку:
+ * сокет в этом случае живой, и пуш бэк не шлёт. Когда процесс убит,
+ * доставка — FCM, не этот слой.
  */
 
 const CHANNEL_ID = 'skyfi-social';
@@ -25,7 +23,7 @@ let listening = false;
 export type SocialTarget =
   | { to: 'friends' }
   | { to: 'queue' }
-  | { to: 'share'; shareId: number; snapshot: AnySnapshot };
+  | { to: 'chat'; peerId: number };
 
 /**
  * id обязан быть уникальным МЕЖДУ запусками процесса: счётчик с нуля
@@ -43,7 +41,6 @@ function freshNotificationId(): number {
 export function initSocialNotifications(router: Router): void {
   if (!Capacitor.isNativePlatform()) return;
   const host = window as Window & { __skyfiNotifyOpen?: (raw: unknown) => void };
-  // Нативный сокет сервиса (активити уже нет) кладёт цель сюда по тапу.
   host.__skyfiNotifyOpen = (raw: unknown) => {
     const target = readTarget(raw);
     if (!target) return;
@@ -60,7 +57,7 @@ export function initSocialNotifications(router: Router): void {
       await LocalNotifications.createChannel({
         id: CHANNEL_ID,
         name: 'Уведомления SkyFi',
-        description: 'Заявки в друзья, поделились треком, очередь',
+        description: 'Заявки в друзья, чаты, очередь',
         importance: 4,
         vibration: true,
       });
@@ -98,11 +95,10 @@ function readTarget(extra: unknown): SocialTarget | null {
   if (!extra || typeof extra !== 'object') return null;
   const to = (extra as { to?: unknown }).to;
   if (to === 'friends' || to === 'queue') return { to };
-  if (to !== 'share') return null;
-  const shareId = (extra as { shareId?: unknown }).shareId;
-  const snapshot = (extra as { snapshot?: AnySnapshot }).snapshot;
-  if (typeof shareId !== 'number' || !snapshot || typeof snapshot !== 'object' || !snapshot.type) return null;
-  return { to: 'share', shareId, snapshot };
+  if (to !== 'chat') return null;
+  const peerId = (extra as { peerId?: unknown }).peerId;
+  if (typeof peerId !== 'number') return null;
+  return { to: 'chat', peerId };
 }
 
 function go(router: Router, path: string): void {
@@ -110,19 +106,18 @@ function go(router: Router, path: string): void {
   void router.push(path);
 }
 
-/** Тап по уведомлению: друзья, объект шары или очередь плеера. */
+/** Тап по уведомлению: друзья, чат или очередь плеера. */
 export function openSocialTarget(router: Router, target: SocialTarget): void {
   if (target.to === 'friends') {
     go(router, '/friends');
     return;
   }
-  if (target.to === 'queue') {
-    revealQueue();
-    if (!usePlayerStore().current) go(router, '/home');
+  if (target.to === 'chat') {
+    go(router, `/chats/${target.peerId}`);
     return;
   }
-  useNotificationsStore().markRead(target.shareId);
-  openSnapshot(router, target.snapshot);
+  revealQueue();
+  if (!usePlayerStore().current) go(router, '/home');
 }
 
 function listenForTaps(router: Router): void {

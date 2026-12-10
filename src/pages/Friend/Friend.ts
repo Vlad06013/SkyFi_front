@@ -93,6 +93,7 @@ export default defineComponent({
         ]);
         if (gen !== generation) return;
         profile.value = nextProfile;
+        if (typeof nextProfile.is_online === 'boolean') friendsStore.setOnline(id, nextProfile.is_online);
         nowPlaying.value = nextNowPlaying;
         favoritesData.value = nextFavorites;
       } catch (cause) {
@@ -115,16 +116,6 @@ export default defineComponent({
       { immediate: true },
     );
 
-    watch(
-        () => friendsStore.friendQueueTicks[userId.value] ?? 0,
-        () => {
-          if (queueOpen.value) {
-            void loadQueue();
-          } else {
-            queueLoaded.value = false;
-          }
-        },
-    );
     const friendEntry = computed(() =>
         friendsStore.friends.find(
             (entry) => entry.user.id === userId.value,
@@ -132,16 +123,30 @@ export default defineComponent({
     );
 
     const snapshot = computed(() => {
-      //Если друг есть в Pinia — берём актуальную активность оттуда.
-      if (friendEntry.value) {
-        return friendEntry.value.user.current_snapshot;
-      }
-
-      // Пока список друзей ещё не загружен — используем API.
-      return nowPlaying.value?.snapshot ?? null;
+      const entry = friendEntry.value;
+      // Сокет уже сказал состояние: в том числе «пауза» и «плеер пуст».
+      if (entry && typeof entry.playing === 'boolean') return entry.user.current_snapshot;
+      // now-playing на паузе отдаёт snapshot: null. Трек при этом уже
+      // есть в списке друзей — его и показываем, не дожидаясь сокета.
+      return nowPlaying.value?.snapshot ?? entry?.user.current_snapshot ?? null;
     });
 
     const watching = computed(() => snapshot.value?.type === 'video');
+
+    /** Пауза не прячет снапшот: подпись меняется, пустой плеер — карточки нет. */
+    const friendPlaying = computed(() => {
+      if (!snapshot.value) return false;
+      const known = friendEntry.value?.playing;
+      if (typeof known === 'boolean') return known;
+      if (nowPlaying.value) return nowPlaying.value.is_playing === true;
+      return true;
+    });
+
+    const listenLabel = computed(() => {
+      if (!snapshot.value) return '';
+      if (!friendPlaying.value) return 'сейчас на паузе';
+      return watching.value ? 'смотрит сейчас' : 'слушает сейчас';
+    });
 
     const favoriteTracks = computed(() => favoritesData.value?.tracks ?? []);
     const playlists = computed(() => favoritesData.value?.playlists ?? []);
@@ -250,10 +255,20 @@ export default defineComponent({
       });
     }
 
+    const friendOnline = computed(() => friendsStore.isUserOnline(userId.value));
+
+    function openChat() {
+      void router.push(`/chats/${userId.value}`);
+    }
+
     return {
       userId,
+      openChat,
       profile,
+      friendOnline,
       snapshot,
+      friendPlaying,
+      listenLabel,
       watching,
       loading,
       loadError,

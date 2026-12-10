@@ -27,7 +27,6 @@
       <TabBar v-if="!isTv" />
     </div>
     </div>
-    <NotificationPanel />
     <NowPlaying />
   </div>
 </template>

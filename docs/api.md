@@ -269,6 +269,7 @@ Presence — на сокетах: устройство после коннект
 |---|---|
 | `GET /` | → `{devices: [{device_uuid, name, type, last_seen_at, is_online}]}` — все сессии; автопротухания списка нет, офлайн помечается `is_online` |
 | `PATCH /{device}/activate` (60/мин) | `{origin_device_id, command_id}` → это устройство — активное (играет); `{device}` в пути — `device_uuid` |
+| `POST /push-token` (60/мин) | `{device_uuid, fcm_token, push_enabled?}` → `{message, push_enabled}` — привязать FCM-токен к устройству (подключение пушей); `push_enabled=false` — выключить доставку на это устройство (например, ТВ); чужое/несуществующее устройство — 404 |
 | `DELETE /{device}` | тело `{origin_device_id, command_id}` → удалить сессию: устройство и его токен; если она была активной, воспроизведение останавливается; `{device}` в пути — `device_uuid` |
 
 ## 5. Плеер (`/player`)
@@ -595,31 +596,88 @@ YouTube можно вставить и с `resource=yandex_music&type=audio`,
 | `DELETE /{user}` | → снять связь: отклонить входящую / отменить исходящую / удалить из друзей |
 | `GET /?section=&q=` | → `{friends, incoming, outgoing}` — секции дружбы одним запросом (без фильтра — все три; `section` ∈ friends\|incoming\|outgoing оставляет одну, остальные пустые; `q` фильтрует по имени собеседника) |
 | `GET /search-users?q=` | → `[{user_id, name, email, avatar_url, friendship_id, friendship_status}]` — `user_id` — id пользователя, `friendship_id` — id заявки; `avatar_url` полный URL (как в профиле) |
-| `GET /{user}` | → профиль друга |
+| `GET /{user}` | → профиль друга: `{id, name, email, avatar_url, is_online, friendship}` — шапка чата берёт avatar_url/is_online отсюда (реалтайм — `friend.online`/`friend.offline`/`friend.activity`) |
 | `GET /{user}/now-playing` | → `{is_playing, snapshot\|null}` |
 | `GET /{user}/favorites` | → вкладки избранного друга |
-| `GET /{user}/queue` | → очередь друга (ожидающие) |
+| `GET /{user}/queue` | → очередь друга (ожидающие). Реалтайм-апдейтов чужой очереди нет — перечитывать при открытии экрана |
 | `PATCH /{user}/queue/reorder` | `{item: id, to_index: n (0-based)}` — перенос одного элемента, как в своей очереди; нет такого — 404 |
 | `POST /{user}/queue` (60/мин) | snapshot → добавить другу в очередь (друг получает `friend.queue.item.added`) |
-| `POST /{user}/share` (60/мин) | snapshot → шара другу (`share.sent`) |
 
 `sender` / `receiver` каждой дружбы содержат `current_snapshot` —
 текущий снапшот плеера этого пользователя (null, если состояния
-плеера нет). Отдаётся всегда, независимо от is_playing: на странице
-друзей берём сторону, которая не я. То же поле приходит в
-websocket-ивентах `friendship.request.sent` / `friendship.request.accepted`.
+плеера нет), и `is_online` — живой сокет устройства (по
+presence, §4). Отдаётся всегда и в `friends`, и в `incoming`/
+`outgoing`. То же поле приходит в websocket-ивентах
+`friendship.request.sent` / `friendship.request.accepted`.
 `DELETE /{user}` (отклонить, отозвать, удалить из друзей) шлёт
 обоим `friendship.removed`.
 Во всех пользовательских формах аватар — поле `avatar_url` (полный
 URL, null без аватара). Дружба адресуется по id пользователя — id
 записи дружбы на провод не уходит (в т.ч. accept/удаление).
 
-## 13. Шары и ссылки
+## 13. Чаты (`/chats`)
+
+Переписка 1:1 строго между друзьями. Сообщение — текст и/или
+снапшот: текст без снапшота — обычное сообщение, снапшот с
+текстом — «поделился с подписью». Шаринг юзер-ту-юзер —
+частный случай чата (заменил шары).
+
+Форма `Message`:
+
+```
+{id, sender: {id, name}, text, snapshot, reply_to: {id, sender_id, text, snapshot} | null,
+ reactions: [{user: {id, name}, emoji}], edited_at, created_at, client_uuid, is_read}
+```
+
+- `text` и `snapshot` — nullable по отдельности, но не оба сразу
+  (422). `text` ≤ 4000 симв.
+- `reply_to` — врезка цитаты; исходное сообщение удалено → `null`.
+- `reactions` — по одной на пользователя (повторный `PUT` заменяет,
+  `DELETE` снимает).
+- `edited_at` ≠ null — «изменено». Правится только текст, только
+  автором.
+- `client_uuid` — idempotency отправки: ретрай с тем же uuid не
+  плодит дубликаты.
+- `is_read` — прочитано ли **собеседником**; проставляется только
+  на моих исходящих (по его вотермарке прочтения) и только в
+  истории `GET /chats/{user}/messages` — для галочек после
+  перезагрузки. Доставка не флагуется отдельно: сообщение в
+  истории = принято сервером (одна галка), `is_read` — вторая.
+  Живые обновления — `chat.read`.
+
+Галочки прочтения: сообщение прочитано, если не новее вотермарки
+собеседника (`chat.read`).
 
 | Метод/путь | Тело → Ответ |
 |---|---|
-| `GET /shares` | → список «поделились со мной» |
-| `DELETE /shares/{share}` | → убрать из входящих |
+| `GET /chats` | → `[{peer: {id, name, avatar_url, is_online, last_seen_at}, last_message: Message\|null, unread_count, updated_at}]` — переписки по активности (page/limit как везде). `last_seen_at` — момент последнего запроса любого устройства пира (null — у пира не было запросов). Вход со списка друзей вместо этого экрана — норм |
+| `GET /chats/{user}/messages?page=&limit=` | → страница `Message` истории с другом (оба направления, свежие сверху) |
+| `POST /chats/{user}/messages` (60/мин) | `{text?\|snapshot?, reply_to_id?, client_uuid?}` → 201 `Message`. Не друзья — 404 |
+| `PUT /chats/messages/{message}` | `{text}` → `Message` (правка; автор, только текст) |
+| `DELETE /chats/messages/{message}` | → удалено у всех. Может любой из двоих участников; строка удаляется из базы (цитаты ответов и вотермарки обнуляются). Чужое сообщение — 404 |
+| `PUT /chats/messages/{message}/reaction` | `{emoji}` → `Message` (обновлённые реакции). Участник переписки |
+| `DELETE /chats/messages/{message}/reaction` | → `Message` (своя реакция снята) |
+| `POST /chats/{user}/read` | `{message_id?}` → `{peer_id, last_read_message_id}`; без `message_id` — «прочитал всё». Собеседнику уходит `chat.read` |
+| `POST /chats/{user}/typing` (30/мин) | → `{message}`; «печатает…» собеседнику (`chat.typing`). Клиент шлёт при наборе не чаще раза в ~3 с, серверного состояния нет |
+
+Доступ ко всем эндпоинтам — только друзья (иначе 404).
+`POST /chats/{user}/messages` со снапшотом — шаринг: уходит
+`chat.message.new`, как у обычного сообщения.
+
+**Пуши.** Получатель без живых устройств (presence, §4) при новом
+входящем получает FCM-пуш: заголовок — имя собеседника, тело —
+текст (обрезан) или «Поделился: «название»», `data` —
+`{type: chat.message, peer_id, message_id}`. Канал нотификаций —
+`chat`, collapse-key на пару (новые сообщения заменяют предыдущую
+нотификацию чата). Токен регистрируется через
+`POST /player/devices/push-token`; онлайн-доставка — сокетами
+(события §17, диспатч — отдельным этапом). Правки, удаления,
+реакции, typing пушами не шлются.
+
+### Публичные ссылки
+
+| Метод/путь | Тело → Ответ |
+|---|---|
 | `POST /share-url` (60/мин) | snapshot → `{url}` — публичная ссылка источника (Яндекс Музыка; YouTube — `https://www.youtube.com/watch?v={id}`) |
 
 ## 14. Волна (`/wave`)
@@ -656,10 +714,52 @@ URL, null без аватара). Дружба адресуется по id по
 Отключение Яндекса (`DELETE /yandex-music/auth`, §16) чистит
 окна волны этого источника.
 
+Окно одно. Станция и три чипа — поля этой же строки, не
+новые волны. Пока пользователь ничего не выбирал, станция —
+«Моя волна» (`user:onyourwave`).
+
+**Плитки.** `GET /wave/stations` — экран кнопок, без треков.
+`recommendations` — короткая персональная полоска.
+`contexts` — занятия (Танцую, Тренируюсь и т.д.).
+`reshuffle` — кнопка «Встряхнуть». `current_id` — какая
+плитка сейчас включена. Элемент плитки: `id`, `name`,
+`description`, `cover_url` (абсолютный https), `background_color`.
+
+**Клик по плитке или «Встряхнуть».** `POST /wave/station`
+`{station_id}`. Неизвестная плитка — 422 «Неизвестная станция.».
+Чипы сбрасываются на «любое» (язык `any`, характер `default`,
+настроение `all`). Цепочка треков заменяется. Ответ — то же
+окно, что `GET /wave`. Другие устройства узнают из
+`playback.wave.updated`.
+
+**Чипы, не слайдеры.** `GET /wave/settings` — текущие значения
+и подписи кнопок (`options.language`, `options.diversity`,
+`options.mood_energy`: `{name, values: [{value, name}]}`).
+`PATCH /wave/settings` принимает любые из трёх полей.
+Неприсланное не меняется. Чужое значение — 422. Пустое тело —
+422. Станция не меняется, цепочка треков заменяется.
+Ответ — тот же объект, что у `GET`. Новое окно треков клиент
+забирает `GET /wave` (сокет приходит и другим устройствам).
+
+`GET /wave` дополнительно отдаёт `station` — плитку, которая
+сейчас играет, чтобы после перезагрузки подсветить кнопку.
+`snapshots` те же. Фидбек станцию не принимает: бэк берёт её
+из строки окна.
+
+**Новые релизы** к волне не относятся и строку окна не пишут.
+`GET /feed/new-releases?page&limit` — альбомы-снапшоты в
+`data.items`, пагинация в обёртке. Тап по альбому —
+`POST /details`.
+
 | Метод/путь | Тело → Ответ |
 |---|---|
-| `GET /wave` (120/мин) | query `?origin_device_id&command_id` (опционально) → `{snapshots: [(Snapshot & {played: boolean})]}` — полное окно ротации в порядке следования, у элементов флаг прослушанного |
-| `POST /wave/feedback` | `{track_id, type: like\|dislike\|skip\|trackStarted\|trackFinished\|radioStarted, total_played_seconds?}` — реакции ротации; batch_id бэк подставляет сам из сохранённого окна |
+| `GET /wave` (120/мин) | query `?origin_device_id&command_id` (опционально) → `{station: плитка, snapshots: [(Snapshot & {played: boolean})]}` — полное окно ротации в порядке следования, у элементов флаг прослушанного |
+| `GET /wave/stations` (120/мин) | → `{current_id, reshuffle, recommendations, contexts}`. Кеш сервера 1 час на пользователя (дашборд Яндекса тяжёлый, ротация витрины — часы); «встряхнуть» кнопку это не блокирует |
+| `POST /wave/station` (30/мин) | `{station_id, origin_device_id?, command_id?}` → то же, что `GET /wave` |
+| `GET /wave/settings` (120/мин) | → `{station_id, settings: {language, diversity, mood_energy}, options}` |
+| `PATCH /wave/settings` (30/мин) | `{language?, diversity?, mood_energy?, origin_device_id?, command_id?}` → то же, что `GET /wave/settings` |
+| `POST /wave/feedback` | `{track_id, type: like\|dislike\|skip\|trackStarted\|trackFinished\|radioStarted, total_played_seconds?}` — реакции ротации; batch_id и станцию бэк подставляет сам из сохранённого окна |
+| `GET /feed/new-releases` (120/мин) | query `?page&limit` → `{items: [AlbumSnapshot]}`, пагинация в обёртке |
 
 ## 15. Загрузки (`/uploads`)
 
@@ -758,9 +858,9 @@ handshake `POST /broadcasting/auth` — путь на корне origin, вне
 
 **Каналы** (private):
 - `App.Models.User.{id}` — личный канал пользователя (только
-  владелец).
-- `friends.{id}` — канал пользователя для друзей (подписаться
-  может только друг; слушается для now-playing/очереди друга).
+  владелец). Всё социальное и всё своё приходит сюда: playback,
+  чат, заявки в друзья. Одна подписка на клиента — этого
+  достаточно.
 - `device.{uuid}` — персональный канал устройства (только
   владелец, `{uuid}` = `device_uuid`). Подписка на него —
   привязка сокета к устройству (presence, см. §4): подписаться
@@ -771,27 +871,35 @@ handshake `POST /broadcasting/auth` — путь на корне origin, вне
 
 | Ивент | Каналы | Payload | Когда |
 |---|---|---|---|
-| `playback.state.updated` | User.{id}, friends.{id} | `{state, queue, origin_device_id, command_id}` | любая команда плеера, начало сессии (register/login/QR-вход), logout/удаление устройства, стоп при потере активного устройства (presence, см. §4); `state`/`queue` — тот же JSON, что `GET /player` |
-| `playback.queue.updated` | User.{id}, friends.{id} | `{item: Snapshot\|null, origin_device_id, command_id}` | add (item — полный снапшот элемента — тост «добавлено»), remove/reorder (null) |
+| `playback.state.updated` | User.{id} | `{state, queue, origin_device_id, command_id}` | любая команда плеера, начало сессии (register/login/QR-вход), logout/удаление устройства, стоп при потере активного устройства (presence, см. §4); `state`/`queue` — тот же JSON, что `GET /player` |
+| `playback.queue.updated` | User.{id} | `{item: Snapshot\|null, origin_device_id, command_id}` | add (item — полный снапшот элемента — тост «добавлено»), remove/reorder (null). Реалтайм-очередь есть только у владельца: экран очереди друга перечитывается через `GET /friends/{user}/queue` при открытии |
 | `playback.wave.updated` | User.{id} | `{origin_device_id, command_id}` | окно волны выросло (холодный старт, догрузка): клиент делает `GET /wave` и заменяет локальную копию, воспроизведение не трогает. Эхо-поля информационные: глушение эха на этот ивент не распространяется — при догрузке из джобы play оба null, и инициатор play тоже обновляет копию |
 | `upload.extract.updated` | User.{id} | `{id, status, progress, message, video, snapshot}` | прогресс «вытащить звук» (§15): та же форма, что `data` у `POST /uploads/extract` и `GET /uploads/extract/{id}`. `snapshot` — трек-загрузка, когда `status=completed`, иначе `null` |
 | `friend.queue.item.added` | User.{id} очередника | `{added_by: {id, name}, item: {source_id, title, artists}}` | друг добавил в мою очередь |
+| `friend.activity` | User.{id} каждого друга (личный канал) | `{user_id, is_playing, snapshot: AnySnapshot\|null}` | друг слушает сейчас: lite-версия состояния (позиция и очередь не идут). Клиент подписан на свой канал один раз |
+| `friend.online` | User.{id} каждого друга (личный канал) | `{user_id}` | друг вошёл в онлайн (сокет/сессия). Мгновенное обновление is_online в списках и шапке чата |
+| `friend.offline` | User.{id} каждого друга (личный канал) | `{user_id}` | друг офлайн: logout, удаление сессии, потеря сокета после грейса |
 | `playback.device.connected` | User.{id} | `{device, origin_device_id}` | начало сессии (register/login/QR-вход); переход устройства в онлайн по сокету (presence) |
 | `playback.device.changed` | User.{id} | `{device_uuid, origin_device_id}` | смена активного устройства |
 | `playback.device.disconnected` | User.{id} | `{device_uuid, device_name, origin_device_id, command_id}` | logout; удаление устройства с пульта; устройство офлайн по сокету (разрыв + грейс 60 с) |
 | `friendship.request.sent` | получатель | дружба целиком `{id, sender{...}, receiver{...}, status}` | заявка |
 | `friendship.request.accepted` | отправитель | то же | принята |
 | `friendship.removed` | оба участника, каждому свой канал `User.{id}` | `{user_id, status}` | связь снята: `user_id` — собеседник, которого убрать из списка; `status` — какой она была (`ACCEPTED` — друг, `PENDING` — заявка). Приходит и тому, кто удалил (другие его устройства), и второй стороне |
-| `share.sent` | получатель | `{share_id, sender: {id, name}, snapshot}` | шара |
+| `chat.message.new` | получателю + устройствам отправителя | `{message}` (форма Message, §13) | новое сообщение |
+| `chat.message.edited` | обоим участникам, каждому свой канал `User.{id}` | `{message_id, text, edited_at}` | правка текста |
+| `chat.message.deleted` | обоим | `{message_id}` | удалено у всех |
+| `chat.reaction.set` | обоим | `{message_id, user: {id, name}, emoji}` | реакция поставлена/заменена |
+| `chat.reaction.removed` | обоим | `{message_id, user_id}` | реакция снята |
+| `chat.read` (тихое) | собеседнику | `{peer_id, last_read_message_id}` | прочтение, галочки |
+| `chat.typing` (тихое) | собеседнику | `{user_id}` | набирает текст; без серверного состояния — гаснет по таймауту у клиента |
 
 **Семантика эхо**: устройство-инициатор сравнивает
 `origin_device_id` со своим `device_uuid` — совпало,
 значит эта команда его же: применять локально повторно не надо
 (он уже применил оптимистично). `command_id` — дополнительная
-дедупликация. Playback-ивенты на канале `friends.{id}` —
-для экранов друга; эхо-поля там игнорируются. Исключение —
-`playback.wave.updated`: эхо-глушение на него не действует,
-окно обновляют все устройства, включая инициатора команды.
+дедупликация. Исключение — `playback.wave.updated`: эхо-глушение
+на него не действует, окно обновляют все устройства, включая
+инициатора команды.
 
 **Reconnect**: при восстановлении соединения фронт делает
 `GET /player` и подменяет локальное состояние серверным

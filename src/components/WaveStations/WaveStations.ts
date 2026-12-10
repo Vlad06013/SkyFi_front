@@ -117,6 +117,7 @@ export default defineComponent({
     const player = usePlayerStore();
     const catalog = ref<WaveStationsPayload | null>(null);
     const busy = ref(false);
+    const pendingId = ref<string | null>(null);
     const broken = ref<Record<string, true>>({});
     const root = ref<HTMLElement | null>(null);
     const box = ref({ w: 0, h: 0 });
@@ -286,9 +287,15 @@ export default defineComponent({
       if (busy.value) return;
       const prev = waveStationId.value;
       busy.value = true;
+      pendingId.value = tile.id;
       waveStationId.value = tile.id;
-      const ok = await player.selectWaveStation(tile.id);
-      busy.value = false;
+      let ok = false;
+      try {
+        ok = await player.selectWaveStation(tile.id);
+      } finally {
+        busy.value = false;
+        pendingId.value = null;
+      }
       if (!ok) {
         waveStationId.value = prev;
         return;
@@ -372,6 +379,7 @@ export default defineComponent({
       root,
       catalog,
       busy,
+      pendingId,
       ready,
       dragging,
       settling,

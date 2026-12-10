@@ -634,6 +634,12 @@
 .tab.on { color: var(--color-accent); font-weight: 600; }
 .tab.is-focus { border-radius: 12px; outline: 2px solid var(--color-accent); outline-offset: 2px; color: var(--color-text-primary); }
 .tab .badge-dot { top: 0; right: calc(50% - 16px); }
+.tab .tab-count {
+  position: absolute; top: -2px; right: calc(50% - 22px);
+  min-width: 16px; height: 16px; padding: 0 4px;
+  border-radius: 8px; background: var(--color-accent); color: #04140b;
+  font-size: 10px; font-weight: 700; line-height: 16px; text-align: center;
+}
 .badge-dot {
   position: absolute; top: 6px; right: 6px;
   width: 8px; height: 8px; border-radius: 50%;
@@ -784,43 +790,20 @@
 .ctx button.danger,
 .ctx button.danger svg { color: var(--color-danger); }
 
-.n-panel {
-  background: #1c1c1c;
-  border-radius: var(--radius-l);
-  box-shadow: 0 18px 48px rgba(0,0,0,.55), inset 0 0 0 1px var(--color-border);
-  overflow: hidden;
-}
-.n-pop {
-  position: absolute;
-  left: 8px; right: 8px; top: 52px;
-  z-index: 8;
-}
-.n-head {
-  display: flex; justify-content: space-between; align-items: center;
-  padding: 14px 16px 10px;
-  font-family: var(--font-display); font-weight: 700; font-size: 15px;
-}
-.n-head span { font-size: 12px; font-weight: 500; color: var(--color-text-faint); font-family: var(--font-body); }
-.n-readall {
-  border: 0; background: transparent; cursor: pointer;
-  font: 500 12px var(--font-body); color: var(--color-accent);
-  padding: 2px 0;
-}
-.n-readall:hover { color: var(--color-accent-strong); }
-.n-row { display: flex; gap: 10px; padding: 12px 16px; align-items: center; }
-.n-row + .n-row { box-shadow: inset 0 1px 0 var(--color-border); }
-.n-row.is-unread { background: rgba(30,215,96,.06); }
-.n-row .avatar { width: 44px; height: 44px; }
-.n-body { flex: 1; min-width: 0; }
-.n-title { font-size: 13px; font-weight: 600; }
-.n-sub { font-size: 12px; color: var(--color-text-secondary); margin-top: 2px; }
 .n-actions { display: flex; gap: 2px; flex-shrink: 0; }
-.n-row.share { cursor: pointer; }
-.n-row.share:hover { background: var(--color-surface-3); }
-.n-row .thumb { width: 44px; height: 44px; }
+
+.avatar-wrap { position: relative; display: inline-flex; flex-shrink: 0; }
+.presence-dot {
+  position: absolute; right: 0; bottom: 0;
+  width: 10px; height: 10px; border-radius: 50%;
+  background: var(--color-accent);
+  box-shadow: 0 0 0 2px var(--color-bg);
+}
+.avatar-wrap.lg .presence-dot { width: 14px; height: 14px; right: 4px; bottom: 4px; }
 
 .avatar {
   width: 40px; height: 40px; border-radius: 50%; flex-shrink: 0;
+  overflow: hidden;
   background: var(--gradient-cover-2);
 }
 .avatar.ini {

@@ -16,10 +16,12 @@ import type { AnySnapshot, FriendshipOverviewPayload, FriendshipPayload, Friends
 /** Друг для UI: сторона дружбы, которая не я. Дружба адресуется по id пользователя. */
 export interface FriendEntry {
   user: FriendshipSide;
-  /** «Сейчас играет» строкой для списка (null — плеер пуст). */
+  /** «Сейчас играет» строкой для списка (null — в плеере нет снапшота). */
   live: string | null;
   /** Смотрит видео (превью в списке). */
   watching: boolean;
+  /** null — ещё не приходило friend.activity, берём now-playing. */
+  playing: boolean | null;
 }
 
 function toEntry(friendship: FriendshipPayload, myId: number | undefined): FriendEntry {
@@ -29,6 +31,7 @@ function toEntry(friendship: FriendshipPayload, myId: number | undefined): Frien
     user,
     live: liveLine(user.current_snapshot),
     watching: user.current_snapshot?.type === 'video',
+    playing: null,
   };
 }
 
@@ -52,9 +55,10 @@ export const useFriendsStore = defineStore('friends', () => {
   const loaded = ref(false);
   /** Растёт на каждый успешный обзор. Поиск друзей сравнивает с ним свежесть. */
   const overviewTick = ref(0);
-  const friendQueueTicks = ref<Record<number, number>>({});
   /** Кого снял сокет friendship.removed. Поиск не должен оставлять старый PENDING. */
   const removedUserIds = ref<number[]>([]);
+  /** Единый онлайн друзей: списки, деталка и чаты читают отсюда. */
+  const onlineByUser = ref<Record<number, boolean>>({});
 
   function asList(items: FriendshipPayload[] | null | undefined): FriendshipPayload[] {
     return Array.isArray(items) ? items : [];
@@ -68,6 +72,22 @@ export const useFriendsStore = defineStore('friends', () => {
     loaded.value = true;
     overviewTick.value += 1;
     removedUserIds.value = [];
+    for (const entry of [...friends.value, ...incoming.value, ...outgoing.value]) {
+      if (typeof entry.user.is_online === 'boolean') setOnline(entry.user.id, entry.user.is_online);
+    }
+  }
+
+  function setOnline(userId: number, online: boolean) {
+    onlineByUser.value = { ...onlineByUser.value, [userId]: online };
+    for (const list of [friends, incoming, outgoing]) {
+      for (const entry of list.value) {
+        if (entry.user.id === userId) entry.user.is_online = online;
+      }
+    }
+  }
+
+  function isUserOnline(userId: number): boolean {
+    return onlineByUser.value[userId] === true;
   }
 
   let fetchAllPromise: Promise<void> | null = null;
@@ -192,23 +212,14 @@ export const useFriendsStore = defineStore('friends', () => {
     removedUserIds.value = removedUserIds.value.filter((id) => id !== userId);
   }
 
-  function applyFriendSnapshotUpdated(
-      userId: number,
-      snapshot: AnySnapshot | null,
-  ) {
-    const entry = friends.value.find(
-        (item) => item.user.id === userId,
-    );
-
+  /** friend.activity: снапшот остаётся и на паузе. Пустой плеер — snapshot null. */
+  function applyFriendActivity(userId: number, isPlaying: boolean, snapshot: AnySnapshot | null) {
+    const entry = friends.value.find((item) => item.user.id === userId);
     if (!entry) return;
-
     entry.user.current_snapshot = snapshot;
     entry.live = liveLine(snapshot);
     entry.watching = snapshot?.type === 'video';
-  }
-
-  function applyFriendQueueUpdated(userId: number) {
-    friendQueueTicks.value[userId] = (friendQueueTicks.value[userId] ?? 0) + 1;
+    entry.playing = snapshot != null && isPlaying;
   }
 
   function clearAll() {
@@ -216,8 +227,8 @@ export const useFriendsStore = defineStore('friends', () => {
     incoming.value = [];
     outgoing.value = [];
     removedUserIds.value = [];
+    onlineByUser.value = {};
     loaded.value = false;
-    friendQueueTicks.value = {};
   }
 
   // Автозагрузка как у избранного: вход + возврат онлайна; выход чистит списки.
@@ -247,8 +258,8 @@ export const useFriendsStore = defineStore('friends', () => {
     applyRequestSent,
     applyRequestAccepted,
     applyRemoved,
-    applyFriendSnapshotUpdated,
-    friendQueueTicks,
-    applyFriendQueueUpdated,
+    applyFriendActivity,
+    setOnline,
+    isUserOnline,
   };
 });

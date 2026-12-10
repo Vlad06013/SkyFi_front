@@ -11,7 +11,8 @@
         :class="{ on: isOn(item.to) }"
         :to="item.to"
       >
-        <i v-if="item.badge" class="badge-dot" />
+        <span v-if="item.count" class="tab-count">{{ item.count > 99 ? '99+' : item.count }}</span>
+        <i v-else-if="item.badge" class="badge-dot" />
         <svg v-if="item.id === 'home'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
           <path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z" />
         </svg>
@@ -23,9 +24,12 @@
           <circle cx="12" cy="12" r="8.4" />
           <path d="M12 15.4s-3.4-2-4.4-4.3c-.6-1.4.3-2.9 1.8-2.9 1 0 2.6 1 2.6 1s1.6-1 2.6-1c1.5 0 2.4 1.5 1.8 2.9-1 2.3-4.4 4.3-4.4 4.3z" fill="currentColor" stroke="none" />
         </svg>
-        <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+        <svg v-else-if="item.id === 'friends'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
           <circle cx="9" cy="8" r="3.5" />
           <path d="M3.5 19c.7-3 2.9-4.5 5.5-4.5s4.8 1.5 5.5 4.5" />
+        </svg>
+        <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M5 6.5h14a2 2 0 0 1 2 2V15a2 2 0 0 1-2 2H9l-4 3.2V8.5a2 2 0 0 1 2-2z" />
         </svg>
         <span class="tab-label">{{ item.label }}</span>
       </router-link>

@@ -425,3 +425,53 @@ export interface UserSearchItem {
   avatar_url: string | null;
   friendship_status: string | null;
 }
+
+/* Чаты (api.md §13, формы — contracts.md). Шаринг юзер-ту-юзер —
+ * сообщение со снапшотом. Публичная ссылка (POST /share-url) отдельно. */
+
+export interface ChatMessageReplyTo {
+  id: number;
+  sender_id: number;
+  text: string | null;
+  snapshot: AnySnapshot | null;
+}
+
+export interface ChatReaction {
+  user: { id: number; name: string };
+  emoji: string;
+}
+
+export interface ChatMessage {
+  id: number;
+  sender: { id: number; name: string };
+  text: string | null;
+  snapshot: AnySnapshot | null;
+  reply_to: ChatMessageReplyTo | null;
+  reactions: ChatReaction[];
+  edited_at: string | null;
+  created_at: string | null;
+  client_uuid: string | null;
+  /** Прочитано собеседником. Только на моих исходящих в истории. */
+  is_read: boolean;
+}
+
+export interface ChatPeer {
+  id: number;
+  name: string;
+  avatar_url: string | null;
+  is_online: boolean;
+  /** Последний запрос любого устройства. null — запросов не было. */
+  last_seen_at: string | null;
+}
+
+/** Элемент GET /chats, свежие сверху. */
+export interface ChatConversation {
+  peer: ChatPeer;
+  last_message: ChatMessage | null;
+  unread_count: number;
+}
+
+export interface ChatReadResult {
+  peer_id: number;
+  last_read_message_id: number | null;
+}

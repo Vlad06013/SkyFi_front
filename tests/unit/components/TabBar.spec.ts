@@ -9,6 +9,10 @@ const router = createRouter({
   history: createMemoryHistory(),
   routes: [
     { path: '/home', component: { template: '<div />' } },
+    { path: '/search', component: { template: '<div />' } },
+    { path: '/library', component: { template: '<div />' } },
+    { path: '/friends', component: { template: '<div />' } },
+    { path: '/chats', component: { template: '<div />' } },
     { path: '/settings/profile', component: { template: '<div />' } },
     { path: '/settings/devices', component: { template: '<div />' } },
     { path: '/settings/accounts', component: { template: '<div />' } },

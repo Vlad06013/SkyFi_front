@@ -5,10 +5,9 @@ import {
   handleFriendshipRemoved,
   handleFriendshipRequestAccepted,
   handleFriendshipRequestSent,
-  handleShareSent,
+  handleFriendActivity,
 } from '@/realtime/handlers/social';
 import { useFriendsStore } from '@/stores/friends';
-import { useNotificationsStore } from '@/stores/notifications';
 import { usePlayerStore } from '@/stores/player';
 import { useToastStore } from '@/stores/toast';
 import * as queueApi from '@/api/queue';
@@ -59,7 +58,7 @@ describe('realtime/handlers/social', () => {
     const store = useFriendsStore();
     const toast = useToastStore();
     store.loaded = true;
-    store.outgoing = [{ user: friendship(7, 1).sender, live: null, watching: false }];
+    store.outgoing = [{ user: friendship(7, 1).sender, live: null, watching: false, playing: null }];
 
     handleFriendshipRequestAccepted({ friendship: friendship(7, 1, 'ACCEPTED') });
 
@@ -73,10 +72,10 @@ describe('realtime/handlers/social', () => {
     const toast = useToastStore();
     store.loaded = true;
     store.friends = [
-      { user: { id: 4, name: 'Аня', avatar_url: null, current_snapshot: null }, live: null, watching: false },
+      { user: { id: 4, name: 'Аня', avatar_url: null, current_snapshot: null }, live: null, watching: false, playing: null },
     ];
     store.outgoing = [
-      { user: { id: 5, name: 'Катя', avatar_url: null, current_snapshot: null }, live: null, watching: false },
+      { user: { id: 5, name: 'Катя', avatar_url: null, current_snapshot: null }, live: null, watching: false, playing: null },
     ];
 
     handleFriendshipRemoved({ user_id: 4, status: 'ACCEPTED' });
@@ -95,7 +94,7 @@ describe('realtime/handlers/social', () => {
       {
         user: { id: 4, name: 'Аня', avatar_url: null, current_snapshot: null },
         live: null,
-        watching: false,
+        watching: false, playing: null,
       },
     ];
 
@@ -120,29 +119,39 @@ describe('realtime/handlers/social', () => {
     expect(usePlayerStore().queueLoaded).toBe(true);
   });
 
-  it('share.sent: шара в панель уведомлений + тост с именем и названием', () => {
-    const toast = useToastStore();
-    const notifications = useNotificationsStore();
-    handleShareSent({
-      share_id: 2,
-      sender: { id: 9, name: 'Никита' },
-      snapshot: {
-        type: 'track',
-        source_type: 'yandex_music',
-        source_id: '1',
-        title: 'Радиотишина',
-        artists: [{ name: 'завтра' }],
-        duration_ms: null,
-        cover_url: null,
-        album: null,
-        stream_url: null,
+  it('friend.activity оставляет снапшот на паузе и гасит пустой плеер', () => {
+    const store = useFriendsStore();
+    store.friends = [{
+      user: {
+        id: 9,
+        name: 'Никита',
+        avatar_url: null,
+        current_snapshot: null,
+        is_online: true,
       },
-    });
-
-    expect(toast.toast?.title).toBe('Радиотишина');
-    expect(toast.toast?.who).toBe('Никита поделился');
-    expect(notifications.shares).toHaveLength(1);
-    expect(notifications.shares[0]).toMatchObject({ id: 2, senderName: 'Никита', unread: true });
-    expect(notifications.unreadCount).toBe(1);
+      live: null,
+      watching: false,
+      playing: null,
+    }];
+    const snapshot = {
+      type: 'track' as const,
+      source_type: 'yandex_music' as const,
+      source_id: '1',
+      title: 'Радиотишина',
+      artists: [{ name: 'завтра' }],
+      duration_ms: null,
+      cover_url: null,
+      album: null,
+      stream_url: null,
+    };
+    handleFriendActivity({ user_id: 9, is_playing: true, snapshot });
+    expect(store.friends[0]?.user.current_snapshot).toMatchObject({ title: 'Радиотишина' });
+    handleFriendActivity({ user_id: 9, is_playing: false, snapshot });
+    expect(store.friends[0]?.user.current_snapshot).toMatchObject({ title: 'Радиотишина' });
+    expect(store.friends[0]?.playing).toBe(false);
+    expect(store.friends[0]?.live).toBe('Радиотишина · завтра');
+    handleFriendActivity({ user_id: 9, is_playing: false, snapshot: null });
+    expect(store.friends[0]?.user.current_snapshot).toBeNull();
+    expect(store.friends[0]?.live).toBeNull();
   });
 });

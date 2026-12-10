@@ -16,16 +16,10 @@ vi.mock('@capacitor/local-notifications', () => ({
   },
 }));
 
-vi.mock('@/lib/open-snapshot', () => ({ openSnapshot: vi.fn() }));
-
-import { openSnapshot } from '@/lib/open-snapshot';
 import { ackQueueReveal, queueRevealPending } from '@/lib/player-reveal';
 import { openSocialTarget } from '@/lib/notify';
-import { useNotificationsStore } from '@/stores/notifications';
 import { usePlayerStore } from '@/stores/player';
 import type { AnySnapshot } from '@/types';
-
-const openSnapshotMock = vi.mocked(openSnapshot);
 
 const track: AnySnapshot = {
   type: 'track',
@@ -51,7 +45,6 @@ function routerAt(path: string) {
 describe('lib/notify openSocialTarget', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
-    openSnapshotMock.mockClear();
     ackQueueReveal();
   });
 
@@ -67,15 +60,10 @@ describe('lib/notify openSocialTarget', () => {
     expect(push).not.toHaveBeenCalled();
   });
 
-  it('шара открывает снапшот и гасит непрочитанность', () => {
-    const { router } = routerAt('/home');
-    const notifications = useNotificationsStore();
-    notifications.prependShare({ id: 2, senderName: 'Никита', snapshot: track });
-
-    openSocialTarget(router, { to: 'share', shareId: 2, snapshot: track });
-
-    expect(openSnapshotMock).toHaveBeenCalledWith(router, track);
-    expect(notifications.shares[0]?.unread).toBe(false);
+  it('сообщение открывает чат с этим человеком', () => {
+    const { router, push } = routerAt('/home');
+    openSocialTarget(router, { to: 'chat', peerId: 9 });
+    expect(push).toHaveBeenCalledWith('/chats/9');
   });
 
   it('очередь без текущего трека ведёт на главную', () => {

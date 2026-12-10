@@ -47,7 +47,7 @@ if (Capacitor.isNativePlatform()) {
 }
 
 if (Capacitor.getPlatform() === 'android') {
-  // Пока нативный инсет не доехал, колокольчик не должен сидеть на батарее.
+  // Пока нативный инсет не доехал, верхний край не должен сидеть на батарее.
   // Точное значение потом пишет MainActivity в те же переменные.
   document.documentElement.style.setProperty('--safe-top', '32px');
   document.documentElement.style.setProperty('--safe-bottom', '24px');

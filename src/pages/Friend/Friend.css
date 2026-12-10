@@ -1,5 +1,12 @@
 /* Тогл «Очередь» внутри now-card (или standalone-блока без «играет сейчас»):
    строка по центру с пилюлей-фоном, тап растягивает блок вниз. Драга нет. */
+.f-actions {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+
 .now-card {
   flex-wrap: wrap;
 }

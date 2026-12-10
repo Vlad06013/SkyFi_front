@@ -1,14 +1,14 @@
 import { notifySocial } from '@/lib/notify';
 import { useFriendsStore } from '@/stores/friends';
-import { useNotificationsStore } from '@/stores/notifications';
 import { usePlayerStore } from '@/stores/player';
 import { useToastStore } from '@/stores/toast';
+import { useChatsStore } from '@/stores/chats';
 import type {
+  FriendActivityPayload,
+  FriendPresencePayload,
   FriendQueueItemAddedPayload,
   FriendshipEventPayload,
   FriendshipRemovedPayload,
-  PlaybackStateUpdatedPayload,
-  ShareSentPayload,
 } from '@/types/realtime';
 
 /** friendship.request.sent (api.md §17): заявка мне — incoming + тост. */
@@ -42,32 +42,15 @@ export function handleFriendQueueItemAdded(payload: FriendQueueItemAddedPayload)
   void usePlayerStore().refreshQueue();
 }
 
-/** share.sent (api.md §17): друг поделился — шара в панель + тост. */
-export function handleShareSent(payload: ShareSentPayload) {
-  if (!payload?.snapshot) return;
-  const senderName = payload.sender?.name ?? 'Друг';
-  useNotificationsStore().prependShare({
-    id: payload.share_id,
-    senderName,
-    snapshot: payload.snapshot,
-  });
-  useToastStore().show(payload.snapshot.title, `${senderName} поделился`);
-  notifySocial(payload.snapshot.title, `${senderName} поделился`, {
-    to: 'share',
-    shareId: payload.share_id,
-    snapshot: payload.snapshot,
-  });
+/** friend.online / friend.offline: один статус для списков, деталки и чатов. */
+export function handleFriendPresence(payload: FriendPresencePayload, online: boolean) {
+  if (typeof payload?.user_id !== 'number') return;
+  useFriendsStore().setOnline(payload.user_id, online);
+  useChatsStore().setPeerOnline(payload.user_id, online);
 }
 
-/** Обновление текущего трека друга. */
-export function handleFriendPlaybackUpdated(
-    friendId: number,
-    payload: PlaybackStateUpdatedPayload,
-) {
-  if (!payload?.state) return;
-
-  useFriendsStore().applyFriendSnapshotUpdated(
-      friendId,
-      payload.state.current_snapshot,
-  );
+/** friend.activity (api.md §17): что слушает друг, в личный канал. */
+export function handleFriendActivity(payload: FriendActivityPayload) {
+  if (typeof payload?.user_id !== 'number') return;
+  useFriendsStore().applyFriendActivity(payload.user_id, payload.is_playing === true, payload.snapshot ?? null);
 }

@@ -3,7 +3,6 @@ import Echo from 'laravel-echo';
 import { endpointKind } from '@/lib/endpoints';
 import { recordNetEvent } from '@/lib/net-log';
 import { createEcho } from '@/realtime/echo';
-import { clearRealtimeHandoff, publishRealtimeHandoff } from '@/realtime/handoff';
 import { createRouter } from '@/realtime/router';
 import {
   handleDeviceChanged,
@@ -17,15 +16,21 @@ import {
 } from '@/realtime/handlers/playback';
 import { applyExtractUpdate } from '@/realtime/handlers/extract';
 import {
+  handleChatMessageDeleted,
+  handleChatMessageEdited,
+  handleChatMessageNew,
+  handleChatRead,
+  handleChatTyping,
+} from '@/realtime/handlers/chats';
+import {
+  handleFriendActivity,
+  handleFriendPresence,
   handleFriendQueueItemAdded,
   handleFriendshipRemoved,
   handleFriendshipRequestAccepted,
   handleFriendshipRequestSent,
-  handleShareSent,
-  handleFriendPlaybackUpdated
 } from '@/realtime/handlers/social';
 import { useAuthStore } from '@/stores/auth';
-import { useFriendsStore } from '@/stores/friends';
 import { useDevicesStore } from '@/stores/devices';
 import { useOnlineStore } from '@/stores/online';
 import type {
@@ -35,9 +40,15 @@ import type {
   PlaybackDeviceChangedPayload,
   PlaybackDeviceConnectedPayload,
   PlaybackDeviceDisconnectedPayload,
+  ChatMessageDeletedPayload,
+  ChatMessageEditedPayload,
+  ChatMessageNewPayload,
+  ChatReadEventPayload,
+  ChatTypingPayload,
+  FriendActivityPayload,
+  FriendPresencePayload,
   PlaybackQueueUpdatedPayload,
   PlaybackStateUpdatedPayload,
-  ShareSentPayload,
   WaveUpdatedPayload,
 } from '@/types/realtime';
 import type { VideoAudioExtract } from '@/types';
@@ -53,7 +64,6 @@ let resyncOnConnect = false;
 /** Какой device.{uuid} канал уже подписан (presence-привязка, api.md §17). */
 let deviceChannelUuid: string | null = null;
 const reconnectHandlers = new Set<() => void>();
-const friendChannels = new Set<number>();
 
 export const realtimeStatus = readonly(status);
 
@@ -63,52 +73,6 @@ export function onRealtimeReconnect(handler: () => void): () => void {
   return () => reconnectHandlers.delete(handler);
 }
 
-/** Подписка на playback-события каждого друга. */
-function syncFriendChannels() {
-  if (!echo) return;
-
-  const friendsStore = useFriendsStore();
-  const devices = useDevicesStore();
-
-  const currentFriendIds = new Set(
-      friendsStore.friends.map((friend) => friend.user.id),
-  );
-
-  const router = createRouter({
-    getMyOriginIds: () => [devices.myDeviceUuid],
-  });
-
-  // Отписываемся от каналов удалённых друзей.
-  for (const friendId of friendChannels) {
-    if (!currentFriendIds.has(friendId)) {
-      echo.leave(`friends.${friendId}`);
-      friendChannels.delete(friendId);
-    }
-  }
-
-  // Подписываемся на новых друзей.
-  for (const friendId of currentFriendIds) {
-    if (friendChannels.has(friendId)) continue;
-
-    const friendsChannel = echo.private(`friends.${friendId}`);
-
-    router.listen<PlaybackStateUpdatedPayload>(
-        friendsChannel,
-        '.playback.state.updated',
-        { echo: true, dedup: true },
-        (payload) => handleFriendPlaybackUpdated(friendId, payload),
-    );
-
-    router.listen<PlaybackQueueUpdatedPayload>(
-        friendsChannel,
-        '.playback.queue.updated',
-        { echo: true, dedup: true },
-        () => friendsStore.applyFriendQueueUpdated(friendId),
-    );
-
-    friendChannels.add(friendId);
-  }
-}
 function subscribeOwnChannel(userId: number) {
   if (!echo) return;
   const channel = echo.private(`App.Models.User.${userId}`);
@@ -126,7 +90,14 @@ function subscribeOwnChannel(userId: number) {
   router.listen<FriendshipEventPayload>(channel, '.friendship.request.accepted', {}, handleFriendshipRequestAccepted);
   router.listen<FriendshipRemovedPayload>(channel, '.friendship.removed', {}, handleFriendshipRemoved);
   router.listen<FriendQueueItemAddedPayload>(channel, '.friend.queue.item.added', {}, handleFriendQueueItemAdded);
-  router.listen<ShareSentPayload>(channel, '.share.sent', {}, handleShareSent);
+  router.listen<FriendActivityPayload>(channel, '.friend.activity', {}, handleFriendActivity);
+  router.listen<FriendPresencePayload>(channel, '.friend.online', {}, (payload) => handleFriendPresence(payload, true));
+  router.listen<FriendPresencePayload>(channel, '.friend.offline', {}, (payload) => handleFriendPresence(payload, false));
+  router.listen<ChatMessageNewPayload>(channel, '.chat.message.new', {}, handleChatMessageNew);
+  router.listen<ChatMessageEditedPayload>(channel, '.chat.message.edited', {}, handleChatMessageEdited);
+  router.listen<ChatMessageDeletedPayload>(channel, '.chat.message.deleted', {}, handleChatMessageDeleted);
+  router.listen<ChatReadEventPayload>(channel, '.chat.read', {}, handleChatRead);
+  router.listen<ChatTypingPayload>(channel, '.chat.typing', {}, handleChatTyping);
   // Плеер: стейт (version-gate в сторе), очередь (тост + рефетч), окно волны (рефетч целиком).
   router.listen<PlaybackStateUpdatedPayload>(channel, '.playback.state.updated', { echo: true, dedup: true }, handlePlaybackStateUpdated);
   router.listen<PlaybackQueueUpdatedPayload>(channel, '.playback.queue.updated', { echo: true, dedup: true }, handlePlaybackQueueUpdated);
@@ -193,9 +164,7 @@ export function startRealtime(userId: number) {
   connection.bind('connected', () => {
     if (!alive()) return;
     console.info(`[realtime] соединение установлено (user ${userId})`);
-    publishRealtimeHandoff(userId);
     if (!wasConnected) subscribeOwnChannel(userId);
-    syncFriendChannels();
     subscribeDeviceChannel();
     if (wasConnected || resyncOnConnect) reconnectHandlers.forEach((handler) => handler());
     resyncOnConnect = false;
@@ -236,11 +205,6 @@ export function restartRealtime() {
 export function stopRealtime() {
   if (!echo) return;
   const dying = echo;
-  for (const friendId of friendChannels) {
-    dying.leave(`friends.${friendId}`);
-  }
-
-  friendChannels.clear();
   // Сначала отвязываем инстанс: disconnect шлёт disconnected синхронно,
   // и это событие не должно планировать офлайн (см. alive() в startRealtime).
   echo = null;
@@ -261,12 +225,6 @@ export function stopRealtime() {
  */
 export function bindSessionRealtime() {
   const auth = useAuthStore();
-  const friendsStore = useFriendsStore();
-  watch(
-      () => friendsStore.friends.map((friend) => friend.user.id),
-      () => syncFriendChannels(),
-      { immediate: true },
-  );
   watch(
     () => auth.isAuthed,
     (authed) => {
@@ -274,7 +232,6 @@ export function bindSessionRealtime() {
       if (authed && userId != null) startRealtime(userId);
       else {
         stopRealtime();
-        clearRealtimeHandoff();
         // Намеренный стоп — не обрыв: иначе логин остаётся в офлайне.
         useOnlineStore().noteSessionEnded();
       }

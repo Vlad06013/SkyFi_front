@@ -2,7 +2,6 @@ import { computed, defineComponent, nextTick, onActivated, onBeforeUnmount, onDe
 import { usePageRefresh } from '@/composables/usePageRefresh';
 import { storeToRefs } from 'pinia';
 import { usePlayerStore } from '@/stores/player';
-import { useNotificationsStore } from '@/stores/notifications';
 import { useOnlineStore } from '@/stores/online';
 import { useLayoutStore } from '@/stores/layout';
 import { useFavoritesStore } from '@/stores/favorites';
@@ -333,10 +332,6 @@ export default defineComponent({
       void nextTick(measureTitles);
     });
 
-    const notifications = useNotificationsStore();
-    const { hasUnread } = storeToRefs(notifications);
-    const { toggle: toggleBell } = notifications;
-
     return {
       current,
       title,
@@ -398,8 +393,6 @@ export default defineComponent({
       skipNext,
       skipPrevious,
       flashPress,
-      hasUnread,
-      toggleBell,
       coverVar,
     };
   },
