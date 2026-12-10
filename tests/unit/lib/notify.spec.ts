@@ -60,6 +60,12 @@ describe('lib/notify openSocialTarget', () => {
     expect(push).not.toHaveBeenCalled();
   });
 
+  it('заявка открывает профиль этого человека', () => {
+    const { router, push } = routerAt('/home');
+    openSocialTarget(router, { to: 'friend', userId: 4 });
+    expect(push).toHaveBeenCalledWith('/friends/4');
+  });
+
   it('сообщение открывает чат с этим человеком', () => {
     const { router, push } = routerAt('/home');
     openSocialTarget(router, { to: 'chat', peerId: 9 });

@@ -1,17 +1,19 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { http } from '@/api/http';
-import { activateDevice, fetchDevices, removeDevice } from '@/api/devices';
+import { activateDevice, fetchDevices, registerPushToken, removeDevice } from '@/api/devices';
 import type { PlayerDevice } from '@/types';
 
 vi.mock('@/api/http', () => ({
   http: {
     get: vi.fn(),
+    post: vi.fn(),
     patch: vi.fn(),
     delete: vi.fn(),
   },
 }));
 
 const getMock = vi.mocked(http.get);
+const postMock = vi.mocked(http.post);
 const patchMock = vi.mocked(http.patch);
 const deleteMock = vi.mocked(http.delete);
 
@@ -42,6 +44,15 @@ describe('api/devices', () => {
     expect(patchMock).toHaveBeenCalledWith(`player/devices/${UUID}/activate`, {
       origin_device_id: 'uuid-1',
       command_id: 'cmd-2',
+    });
+  });
+
+  it('registerPushToken шлёт device_uuid и fcm_token', async () => {
+    postMock.mockResolvedValue({ message: 'ok', push_enabled: true });
+    await expect(registerPushToken(UUID, 'fcm-1')).resolves.toEqual({ message: 'ok', push_enabled: true });
+    expect(postMock).toHaveBeenCalledWith('player/devices/push-token', {
+      device_uuid: UUID,
+      fcm_token: 'fcm-1',
     });
   });
 

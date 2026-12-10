@@ -22,6 +22,7 @@ let listening = false;
 /** Куда вести тап по системному уведомлению. */
 export type SocialTarget =
   | { to: 'friends' }
+  | { to: 'friend'; userId: number }
   | { to: 'queue' }
   | { to: 'chat'; peerId: number };
 
@@ -95,6 +96,11 @@ function readTarget(extra: unknown): SocialTarget | null {
   if (!extra || typeof extra !== 'object') return null;
   const to = (extra as { to?: unknown }).to;
   if (to === 'friends' || to === 'queue') return { to };
+  if (to === 'friend') {
+    const userId = (extra as { userId?: unknown }).userId;
+    if (typeof userId !== 'number') return null;
+    return { to, userId };
+  }
   if (to !== 'chat') return null;
   const peerId = (extra as { peerId?: unknown }).peerId;
   if (typeof peerId !== 'number') return null;
@@ -110,6 +116,10 @@ function go(router: Router, path: string): void {
 export function openSocialTarget(router: Router, target: SocialTarget): void {
   if (target.to === 'friends') {
     go(router, '/friends');
+    return;
+  }
+  if (target.to === 'friend') {
+    go(router, `/friends/${target.userId}`);
     return;
   }
   if (target.to === 'chat') {

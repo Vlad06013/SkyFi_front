@@ -809,14 +809,18 @@ export interface RegisterPushTokenResult {
   push_enabled: boolean;
 }
 
-/** data FCM-пуша о новом сообщении (api.md §13 «Пуши»):
- * пуш приходит только когда получатель офлайн; заголовок —
- * имя собеседника, тело — текст или «Поделился: «название»»;
- * канал нотификаций — «chat», collapse-key на пару. */
+/** data FCM-пушей (api.md §13 «Пуши»): пуши приходят только
+ * когда получатель офлайн; каналы нотификаций — «chat»
+ * (сообщения) и «friends» (заявки). */
 export interface ChatPushData {
   type: 'chat.message';
   peer_id: string;
   message_id: string;
+}
+
+export interface FriendRequestPushData {
+  type: 'friend.request';
+  user_id: string;
 }
 ```
 

@@ -475,3 +475,22 @@ export interface ChatReadResult {
   peer_id: number;
   last_read_message_id: number | null;
 }
+
+/** Ответ POST /player/devices/push-token (api.md §4). */
+export interface RegisterPushTokenResult {
+  message: string;
+  push_enabled: boolean;
+}
+
+/** data FCM-пуша сообщения (api.md §13). peer_id и message_id — строки. */
+export interface ChatPushData {
+  type: 'chat.message';
+  peer_id: string;
+  message_id: string;
+}
+
+/** data FCM-пуша заявки в друзья (api.md §13). user_id — строка. */
+export interface FriendRequestPushData {
+  type: 'friend.request';
+  user_id: string;
+}
