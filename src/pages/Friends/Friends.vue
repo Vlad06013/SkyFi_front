@@ -28,9 +28,6 @@
           <div class="track-meta">
             <div class="track-title">{{ entry.user.name }}</div>
             <div class="idle">хочет в друзья</div>
-            <div class="f-online" :class="{ online: isOnline(entry.user.id) }">
-              {{ isOnline(entry.user.id) ? 'В сети' : 'Не в сети' }}
-            </div>
           </div>
           <div class="n-actions">
             <button class="icon-btn ghost ok" type="button" aria-label="принять" @click="accept(entry.user.id)">
@@ -60,9 +57,6 @@
         </span>
         <div class="track-meta">
           <div class="track-title">{{ entry.user.name }}</div>
-          <div class="f-online" :class="{ online: isOnline(entry.user.id) }">
-            {{ isOnline(entry.user.id) ? 'В сети' : 'Не в сети' }}
-          </div>
           <div v-if="entry.live" class="live">{{ entry.live }}</div>
         </div>
         <div
@@ -93,9 +87,6 @@
           <div class="track-meta">
             <div class="track-title">{{ entry.user.name }}</div>
             <div class="idle">заявка отправлена</div>
-            <div class="f-online" :class="{ online: isOnline(entry.user.id) }">
-              {{ isOnline(entry.user.id) ? 'В сети' : 'Не в сети' }}
-            </div>
           </div>
           <button class="btn btn-ghost sm" type="button" @click="cancelOutgoing(entry.user.id)">Отменить</button>
         </div>
@@ -121,9 +112,6 @@
           <div class="track-meta">
             <div class="track-title">{{ user.name }}</div>
             <div class="idle">{{ statusKind(user) === 'incoming' ? 'хочет в друзья' : 'заявка отправлена' }}</div>
-            <div class="f-online" :class="{ online: isOnline(user.user_id) }">
-              {{ isOnline(user.user_id) ? 'В сети' : 'Не в сети' }}
-            </div>
           </div>
           <div v-if="statusKind(user) === 'incoming'" class="n-actions">
             <button class="icon-btn ghost ok" type="button" aria-label="принять" @click="acceptRequest(user)">
@@ -156,9 +144,6 @@
           <div class="track-meta">
             <div class="track-title">{{ user.name }}</div>
             <div class="idle">{{ user.email }}</div>
-            <div class="f-online" :class="{ online: isOnline(user.user_id) }">
-              {{ isOnline(user.user_id) ? 'В сети' : 'Не в сети' }}
-            </div>
           </div>
           <span class="muted-pill">Друзья</span>
         </button>
@@ -173,9 +158,6 @@
           <div class="track-meta">
             <div class="track-title">{{ user.name }}</div>
             <div class="idle">{{ user.email }}</div>
-            <div class="f-online" :class="{ online: isOnline(user.user_id) }">
-              {{ isOnline(user.user_id) ? 'В сети' : 'Не в сети' }}
-            </div>
           </div>
           <button class="btn btn-primary sm" type="button" @click="addUser(user)">Добавить</button>
         </div>
