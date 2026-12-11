@@ -231,7 +231,8 @@ describe('components/MiniPlayer — свайпы (баг 15)', () => {
     const { wrapper, el, scrollLeft, skipNext } = setup();
     await nextTick();
 
-    swipe(el, 300, 270);
+    // 80px на панели 320px — меньше порога (макс 96px): переключать не надо.
+    swipe(el, 300, 220);
 
     expect(skipNext).not.toHaveBeenCalled();
     expect(scrollLeft()).toBe(340);
@@ -317,6 +318,52 @@ describe('components/MiniPlayer — ссылка на исполнителя', (
     expect(fetchEntityDetails).not.toHaveBeenCalled();
     expect(routerPush).not.toHaveBeenCalled();
     expect(useToastStore().toast?.title).toBe('Исполнитель не найден');
+    wrapper.unmount();
+  });
+});
+
+describe('components/MiniPlayer — зона свайпа в мете', () => {
+  function pointerEvent(type: string, x: number): Event {
+    const event = new Event(type, { cancelable: true, bubbles: true });
+    Object.defineProperties(event, {
+      clientX: { value: x },
+      pointerId: { value: 1 },
+      pointerType: { value: 'touch' },
+      button: { value: 0 },
+    });
+    return event;
+  }
+
+  it('свайп, начатый по .track-meta мимо кнопок, переключает трек', async () => {
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    const player = usePlayerStore();
+    player.state = { ...player.state, current_snapshot: track('t1'), is_playing: true };
+    player.queue = [
+      { id: 1, player_state_id: 1, added_by_user_id: null, position: 1, status: 'pending', snapshot: track('t2') },
+      { id: 2, player_state_id: 1, added_by_user_id: null, position: 2, status: 'pending', snapshot: track('t3') },
+    ];
+    const skipNext = vi.spyOn(player, 'skipNext').mockImplementation(() => undefined);
+    const wrapper = mount(MiniPlayer, { global: { plugins: [pinia] }, attachTo: document.body });
+    const el = wrapper.get('.mp-track').element as HTMLElement;
+    installScroll(el, 320);
+    Object.assign(el, {
+      setPointerCapture: () => undefined,
+      releasePointerCapture: () => undefined,
+      hasPointerCapture: () => false,
+      scrollTo: (opts: { left?: number }) => {
+        if (opts.left != null) el.scrollLeft = opts.left;
+      },
+    });
+    await nextTick();
+
+    // Жест начинается по пустому месту .track-meta — не по кнопке .mp-link.
+    const meta = wrapper.get('.mp-pane:nth-child(2) .track-meta').element as HTMLElement;
+    meta.dispatchEvent(pointerEvent('pointerdown', 220));
+    window.dispatchEvent(pointerEvent('pointermove', 90));
+    window.dispatchEvent(pointerEvent('pointerup', 90));
+
+    expect(skipNext).toHaveBeenCalledTimes(1);
     wrapper.unmount();
   });
 });

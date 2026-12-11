@@ -47,9 +47,12 @@
   white-space: nowrap;
 }
 
+/* Кнопка — только по ширине текста: пустое место .track-meta остаётся
+   зоной свайпа/тапа (развёртка), а не невидимой ссылкой на альбом. */
 .mp-pane .mp-link {
   display: block;
-  width: 100%;
+  width: fit-content;
+  max-width: 100%;
   margin: 0;
   padding: 0;
   border: 0;

@@ -16,7 +16,9 @@ import type { AnySnapshot } from '@/types';
 
 const paneGap = 20;
 const tapSlop = 8;
-const swipeThreshold = 64;
+/** Коммит свайпа — от ~трети ширины панели: мелкий драг не должен переключать. */
+const swipeThresholdRatio = 0.3;
+const swipeThresholdMin = 96;
 const settleDebounceMs = 90;
 
 export default defineComponent({
@@ -204,8 +206,9 @@ export default defineComponent({
           // дебаунс settle схлопывал быстрые свайпы в один, терял коммит,
           // начатый во время нового драга, а лента, уже стоящая на краю,
           // не слала scroll-событий — свайп «не давал» переключить вовсе.
-          if (lastDx <= -swipeThreshold) commitNext();
-          else if (lastDx >= swipeThreshold) commitPrev();
+          const threshold = Math.max(swipeThresholdMin, el.clientWidth * swipeThresholdRatio);
+          if (lastDx <= -threshold) commitNext();
+          else if (lastDx >= threshold) commitPrev();
           else scrollToSlot(1);
         },
         cancel: () => {
