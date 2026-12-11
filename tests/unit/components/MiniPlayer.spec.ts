@@ -194,7 +194,19 @@ describe('components/MiniPlayer — свайпы (баг 15)', () => {
         if (opts.left != null) el.scrollLeft = opts.left;
       },
     });
-    return { player, wrapper, el, scrollLeft, skipNext };
+    // Докрутка до края идёт на rAF — кадры гоняем вручную.
+    let frame: FrameRequestCallback | null = null;
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      frame = cb;
+      return 1;
+    });
+    let now = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const pump = (ms: number) => {
+      now += ms;
+      frame?.(now);
+    };
+    return { player, wrapper, el, scrollLeft, skipNext, pump };
   }
 
   function swipe(el: HTMLElement, from: number, to: number) {
@@ -203,25 +215,29 @@ describe('components/MiniPlayer — свайпы (баг 15)', () => {
     window.dispatchEvent(pointer('pointerup', to));
   }
 
-  it('свайп влево коммитит next сразу по отпусканию, без scroll-событий и дебаунса', async () => {
-    const { wrapper, el, scrollLeft, skipNext } = setup();
+  it('свайп влево докатывает ленту до края и коммитит на месте, без дебаунса', async () => {
+    const { wrapper, el, scrollLeft, skipNext, pump } = setup();
     await nextTick();
 
     swipe(el, 300, 180);
+    // Коммит — в конце докрутки, а не мгновенно посреди драга.
+    expect(skipNext).not.toHaveBeenCalled();
 
+    pump(200);
     expect(skipNext).toHaveBeenCalledTimes(1);
-    // Лента сразу возвращена в центр (коммит не ждёт остановки smooth-скролла).
+    // Докрутилась до края (2 * 340) и пересела на центр незаметно.
     expect(scrollLeft()).toBe(340);
     wrapper.unmount();
   });
 
   it('быстрые свайпы подряд коммитят каждый, а не схлопываются в один', async () => {
-    const { wrapper, el, skipNext } = setup();
+    const { wrapper, el, skipNext, pump } = setup();
     await nextTick();
 
     swipe(el, 300, 180);
     swipe(el, 300, 180);
     swipe(el, 300, 180);
+    pump(200);
 
     expect(skipNext).toHaveBeenCalledTimes(3);
     wrapper.unmount();
@@ -236,6 +252,26 @@ describe('components/MiniPlayer — свайпы (баг 15)', () => {
 
     expect(skipNext).not.toHaveBeenCalled();
     expect(scrollLeft()).toBe(340);
+    wrapper.unmount();
+  });
+
+  it('свайп, начатый по .track-meta мимо кнопок, переключает трек', async () => {
+    const { wrapper, el, skipNext, pump } = setup();
+    await nextTick();
+
+    // Жест начинается по пустому месту .track-meta — не по кнопке .mp-link.
+    const meta = wrapper.get('.mp-pane:nth-child(2) .track-meta').element as HTMLElement;
+    const bubbled = (type: string, x: number): Event => {
+      const event = pointer(type, x);
+      event.initEvent(type, true, true);
+      return event;
+    };
+    meta.dispatchEvent(bubbled('pointerdown', 220));
+    window.dispatchEvent(bubbled('pointermove', 90));
+    window.dispatchEvent(bubbled('pointerup', 90));
+    pump(200);
+
+    expect(skipNext).toHaveBeenCalledTimes(1);
     wrapper.unmount();
   });
 });
@@ -322,48 +358,3 @@ describe('components/MiniPlayer — ссылка на исполнителя', (
   });
 });
 
-describe('components/MiniPlayer — зона свайпа в мете', () => {
-  function pointerEvent(type: string, x: number): Event {
-    const event = new Event(type, { cancelable: true, bubbles: true });
-    Object.defineProperties(event, {
-      clientX: { value: x },
-      pointerId: { value: 1 },
-      pointerType: { value: 'touch' },
-      button: { value: 0 },
-    });
-    return event;
-  }
-
-  it('свайп, начатый по .track-meta мимо кнопок, переключает трек', async () => {
-    const pinia = createPinia();
-    setActivePinia(pinia);
-    const player = usePlayerStore();
-    player.state = { ...player.state, current_snapshot: track('t1'), is_playing: true };
-    player.queue = [
-      { id: 1, player_state_id: 1, added_by_user_id: null, position: 1, status: 'pending', snapshot: track('t2') },
-      { id: 2, player_state_id: 1, added_by_user_id: null, position: 2, status: 'pending', snapshot: track('t3') },
-    ];
-    const skipNext = vi.spyOn(player, 'skipNext').mockImplementation(() => undefined);
-    const wrapper = mount(MiniPlayer, { global: { plugins: [pinia] }, attachTo: document.body });
-    const el = wrapper.get('.mp-track').element as HTMLElement;
-    installScroll(el, 320);
-    Object.assign(el, {
-      setPointerCapture: () => undefined,
-      releasePointerCapture: () => undefined,
-      hasPointerCapture: () => false,
-      scrollTo: (opts: { left?: number }) => {
-        if (opts.left != null) el.scrollLeft = opts.left;
-      },
-    });
-    await nextTick();
-
-    // Жест начинается по пустому месту .track-meta — не по кнопке .mp-link.
-    const meta = wrapper.get('.mp-pane:nth-child(2) .track-meta').element as HTMLElement;
-    meta.dispatchEvent(pointerEvent('pointerdown', 220));
-    window.dispatchEvent(pointerEvent('pointermove', 90));
-    window.dispatchEvent(pointerEvent('pointerup', 90));
-
-    expect(skipNext).toHaveBeenCalledTimes(1);
-    wrapper.unmount();
-  });
-});

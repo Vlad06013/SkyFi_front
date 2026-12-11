@@ -114,13 +114,67 @@ export default defineComponent({
       trackEl.value?.scrollTo({ left: slotOffset(index), behavior: 'smooth' });
     }
 
+    /** Докрутка до края после отпускания; cancel(flush) — прервать (flush: применить коммит сразу). */
+    let endAnim: { token: object; cancel: (flush: boolean) => void } | null = null;
+
+    /**
+     * Докатываем ленту до края и коммитим на месте. Если пересаживать
+     * контент сразу по отпусканию, панель «исчезает» и перерисовывается
+     * на месте (рывок). Пока лента едет, контент прежний; на краю
+     * соседняя панель совпадает с новым текущим — пересадка незаметна.
+     */
+    function settleToEdge(slot: number, arrive: () => void) {
+      endAnim?.cancel(false);
+      const el = trackEl.value;
+      if (!el) {
+        arrive();
+        return;
+      }
+      const target = slotOffset(slot);
+      const from = el.scrollLeft;
+      const dist = target - from;
+      if (Math.abs(dist) < 1) {
+        arrive();
+        return;
+      }
+      const token = {};
+      let raf = 0;
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        if (endAnim?.token === token) endAnim = null;
+        arrive();
+      };
+      const start = performance.now();
+      const tick = (now: number) => {
+        if (endAnim?.token !== token) return;
+        const t = Math.min(1, (now - start) / 180);
+        const eased = 1 - (1 - t) ** 3;
+        el.scrollLeft = t === 1 ? target : from + dist * eased;
+        if (t < 1) raf = requestAnimationFrame(tick);
+        else finish();
+      };
+      raf = requestAnimationFrame(tick);
+      endAnim = {
+        token,
+        cancel: (flush) => {
+          cancelAnimationFrame(raf);
+          if (flush) finish();
+          else if (endAnim?.token === token) endAnim = null;
+        },
+      };
+    }
+
     function commitNext() {
       if (!previewNext.value) {
         scrollToSlot(1);
         return;
       }
-      player.skipNext();
-      centerInstant();
+      settleToEdge(2, () => {
+        player.skipNext();
+        centerInstant();
+      });
     }
 
     function commitPrev() {
@@ -129,18 +183,23 @@ export default defineComponent({
         scrollToSlot(1);
         return;
       }
-      player.skipPrevious();
+      // Рестарт без смены панели: контент не меняется, коммитим сразу.
       if (restartOnly) {
+        player.skipPrevious();
         scrollToSlot(1);
         return;
       }
-      centerInstant();
+      settleToEdge(0, () => {
+        player.skipPrevious();
+        centerInstant();
+      });
     }
 
     function onSettled() {
       // Страховка для скроллов мимо пальца: свайп коммитится в pointerup,
       // здесь только возвращаем ленту в центр/дожимаем край.
       if (dragging.value) return;
+      if (endAnim) return;
       const el = trackEl.value;
       if (!el) return;
       const step = el.clientWidth + paneGap;
@@ -187,6 +246,8 @@ export default defineComponent({
       if (event.target instanceof Element && event.target.closest('.icon-btn, .fab, .mp-link')) return;
       const el = trackEl.value;
       if (!el) return;
+      // Новый жест посреди докрутки: коммит не теряем, применяем сразу.
+      endAnim?.cancel(true);
       startClientX = event.clientX;
       startScroll = el.scrollLeft;
       lastDx = 0;
@@ -281,6 +342,7 @@ export default defineComponent({
     onBeforeUnmount(() => {
       widthObserver?.disconnect();
       widthObserver = null;
+      endAnim?.cancel(false);
       disarmTapClick?.();
       // Хост ещё в документе: уводим video до того, как Vue снимет узел и браузер поставит паузу.
       setMiniClipHost(null);
