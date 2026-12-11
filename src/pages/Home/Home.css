@@ -6,21 +6,22 @@
   min-height: 0;
 }
 
-/* Телефон: дуга снизу, поверх клипа, без прыжка при смене режима.
+/* Телефон: дуга снизу поверх сцены (абсолют) — карточка плеера центрируется
+   по высоте экрана, а не по блоку над дугой. В клипе лежит поверх кадра
+   (z-index выше диска), прыжка при смене режима нет.
    Лента едет горизонтально — края плавно гасим слева и справа. */
 .wave-page > .wave-arc {
-  position: relative;
+  position: absolute;
   z-index: 3;
-  flex: 0 0 176px;
+  left: calc(-1 * var(--app-pad-x));
+  right: calc(-1 * var(--app-pad-x));
+  bottom: 0;
   height: 176px;
-  margin-inline: calc(-1 * var(--app-pad-x));
-  width: calc(100% + 2 * var(--app-pad-x));
   mask-image: linear-gradient(to right, transparent, #000 64px, #000 calc(100% - 64px), transparent);
   -webkit-mask-image: linear-gradient(to right, transparent, #000 64px, #000 calc(100% - 64px), transparent);
 }
 
 .wave-page > .wave-arc.is-stack {
-  flex-basis: 124px;
   height: 124px;
 }
 
@@ -248,6 +249,18 @@ html[data-layout='car'] .wave-page > .wave-arc {
 .wave-stage.is-video {
   justify-content: flex-end;
   padding: 0;
+}
+
+/* Клип на телефоне/планшете: дуга поверх сцены снизу, подпись и кнопки
+   поднимаем выше неё — иначе дуга перекроет кнопки клипа. */
+@media (max-width: 1050px) {
+  html:not([data-layout='car']):not([data-layout='tv']) .sky-shell.is-wave .wave-page:has(.wave-stage.is-video) .wave-stage.is-video {
+    padding-bottom: clamp(96px, calc(21dvh + 20px), 148px);
+  }
+
+  html:not([data-layout='car']):not([data-layout='tv']) .sky-shell.is-wave .wave-page:has(.wave-stage.is-video):has(> .wave-arc:not(.is-stack)) .wave-stage.is-video {
+    padding-bottom: 188px;
+  }
 }
 
 .sky-shell.is-wave .wave-stage.is-video > .wave-return {
