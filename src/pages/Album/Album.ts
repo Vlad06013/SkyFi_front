@@ -1,8 +1,10 @@
-import { computed, defineComponent } from 'vue';
+import { computed, defineComponent, nextTick, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
 import { storeToRefs } from 'pinia';
 import AppBar from '@/components/AppBar/AppBar.vue';
 import MediaOverlays from '@/components/MediaOverlays/MediaOverlays.vue';
 import CoverSlot from '@/components/CoverSlot/CoverSlot.vue';
+import SimilarTracks from '@/components/SimilarTracks/SimilarTracks.vue';
 import SnapshotRow from '@/components/SnapshotRow/SnapshotRow.vue';
 import SourceBadge from '@/components/SourceBadge/SourceBadge.vue';
 import { useMediaMenu } from '@/composables/useMediaMenu';
@@ -11,12 +13,13 @@ import { coverVar, artistsLine, snapshotCover, trackCover } from '@/lib/cover';
 import { PLAY_SOURCE_ALBUM } from '@/lib/play-sources';
 import { usePlayerStore } from '@/stores/player';
 import { useFavoritesStore } from '@/stores/favorites';
-import type { AlbumSnapshot } from '@/types';
+import type { AlbumSnapshot, SnapshotSource, TrackSnapshot } from '@/types';
 
 export default defineComponent({
   name: 'AlbumPage',
-  components: { AppBar, CoverSlot, MediaOverlays, SnapshotRow, SourceBadge },
+  components: { AppBar, CoverSlot, MediaOverlays, SimilarTracks, SnapshotRow, SourceBadge },
   setup() {
+    const route = useRoute();
     const player = usePlayerStore();
     const { current } = storeToRefs(player);
     const favorites = useFavoritesStore();
@@ -26,6 +29,29 @@ export default defineComponent({
 
     const { open, items, top, right, sheet, entity: menuEntity, openSnapshotMenu, closeMenu, run } =
       useMediaMenu();
+
+    /** Трек, с названия которого пришли в альбом: подсвечиваем и строим по нему «Похожие треки». */
+    const highlightTrackId = computed(() => String(route.query.track ?? ''));
+    const sourceType = computed(() => String(route.params.source ?? '') as SnapshotSource);
+    const seedTrack = computed<TrackSnapshot | null>(() => {
+      const id = highlightTrackId.value;
+      if (!id) return null;
+      const snap = current.value;
+      if (snap?.type === 'track' && snap.source_id === id && snap.source_type === sourceType.value) return snap;
+      return tracks.value.find((track) => track.source_id === id && track.source_type === sourceType.value) ?? null;
+    });
+
+    const rootEl = ref<HTMLElement | null>(null);
+    let scrolledFor = '';
+    watch([highlightTrackId, loading], async () => {
+      const id = highlightTrackId.value;
+      if (!id || loading.value || scrolledFor === id) return;
+      await nextTick();
+      const row = rootEl.value?.querySelector('.track-row.is-highlighted');
+      if (!(row instanceof HTMLElement)) return;
+      scrolledFor = id;
+      row.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    });
 
     function playAll() {
       const first = tracks.value[0];
@@ -51,6 +77,9 @@ export default defineComponent({
       player,
       playAll,
       isPlaying,
+      highlightTrackId,
+      seedTrack,
+      rootEl,
       coverVar,
       artistsLine,
       snapshotCover,

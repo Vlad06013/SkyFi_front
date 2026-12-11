@@ -70,7 +70,7 @@ describe('composables/useEntityLink', () => {
       { page: 1, limit: 1 },
     );
     expect(onNavigate).toHaveBeenCalledTimes(1);
-    expect(push).toHaveBeenCalledWith('/artist/yandex_music/a1');
+    expect(push).toHaveBeenCalledWith({ path: '/artist/yandex_music/a1' });
     expect(useToastStore().toast).toBeNull();
   });
 
@@ -113,7 +113,7 @@ describe('composables/useEntityLink', () => {
     const { openAlbum } = useEntityLink();
 
     await openAlbum(track());
-    expect(push).toHaveBeenCalledWith('/album/yandex_music/al1');
+    expect(push).toHaveBeenCalledWith({ path: '/album/yandex_music/al1' });
 
     vi.mocked(fetchEntityDetails).mockRejectedValueOnce(new ApiError(422, 'validation', 'Ошибка'));
     await openAlbum(track({ album: { title: 'Чужой', source_id: 'al2' } }));
@@ -140,6 +140,23 @@ describe('composables/useEntityLink', () => {
     vi.mocked(fetchEntityDetails).mockClear();
     await openAlbum(track());
     expect(fetchEntityDetails).not.toHaveBeenCalled();
-    expect(push).toHaveBeenCalledWith('/album/yandex_music/al1');
+    expect(push).toHaveBeenCalledWith({ path: '/album/yandex_music/al1' });
+  });
+
+  it('openTrackAlbum ведёт на альбом с выделенным треком в query', async () => {
+    vi.mocked(fetchEntityDetails).mockResolvedValue(payload('album', 'al1') as never);
+    const onNavigate = vi.fn();
+    const { openTrackAlbum } = useEntityLink(onNavigate);
+
+    await openTrackAlbum(track());
+
+    expect(push).toHaveBeenCalledWith({
+      path: '/album/yandex_music/al1',
+      query: { track: 't1' },
+    });
+    expect(onNavigate).toHaveBeenCalledTimes(1);
+
+    await openTrackAlbum(track({ type: 'video' } as never));
+    expect(push).toHaveBeenCalledTimes(1);
   });
 });

@@ -29,13 +29,17 @@ export function useEntityLink(onNavigate?: () => void) {
     sourceType: SnapshotSource | undefined,
     sourceId: string | undefined,
     notFoundTitle: string,
+    highlightTrackId?: string,
   ) {
     if (pending.value) return;
     if (!sourceType || !sourceId) {
       toast.show(notFoundTitle, '', true);
       return;
     }
-    const target = `${entityPaths[type]}/${sourceType}/${sourceId}`;
+    const target = {
+      path: `${entityPaths[type]}/${sourceType}/${sourceId}`,
+      ...(highlightTrackId ? { query: { track: highlightTrackId } } : {}),
+    };
     if (type === 'album' && downloads.savedCollectionOf('album', sourceType, sourceId)?.complete) {
       onNavigate?.();
       await router.push(target);
@@ -66,5 +70,10 @@ export function useEntityLink(onNavigate?: () => void) {
     return openEntity('album', snapshot.source_type, snapshot.album?.source_id, 'Альбом не найден');
   }
 
-  return { entityLinkPending: pending, openArtist, openAlbum };
+  function openTrackAlbum(snapshot: AnySnapshot | null | undefined) {
+    if (!snapshot || snapshot.type !== 'track') return Promise.resolve();
+    return openEntity('album', snapshot.source_type, snapshot.album?.source_id, 'Альбом не найден', snapshot.source_id);
+  }
+
+  return { entityLinkPending: pending, openArtist, openAlbum, openTrackAlbum };
 }

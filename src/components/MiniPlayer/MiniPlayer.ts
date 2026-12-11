@@ -33,7 +33,7 @@ export default defineComponent({
     const { togglePlay, openExpanded, skipRestartAfter } = player;
     const { pair, trackLine, videoLine, trackLiked, videoLiked, liked, likeMenu, onHeart, closeLikeMenu, likeSide } =
       useResolvedClip();
-    const { entityLinkPending, openArtist } = useEntityLink();
+    const { entityLinkPending, openArtist, openTrackAlbum } = useEntityLink();
 
     /** Хост клипа в центральной панели: сворачивание переносит видео сюда. */
     const clipHostEl = ref<HTMLElement | null>(null);
@@ -153,11 +153,36 @@ export default defineComponent({
       settleTimer = setTimeout(onSettled, settleDebounceMs);
     }
 
+    let disarmTapClick: (() => void) | null = null;
+
+    /** Тап по бару открывает развёртку, но хвостовой click этого же жеста не должен
+     *  доставаться кнопкам уже открытого плеера (название трека/артист в футере). */
+    function openExpandedGuarded() {
+      disarmTapClick?.();
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const disarm = () => {
+        if (timer) clearTimeout(timer);
+        window.removeEventListener('click', swallow, true);
+        window.removeEventListener('pointerdown', disarm, true);
+        if (disarmTapClick === disarm) disarmTapClick = null;
+      };
+      const swallow = (event: MouseEvent) => {
+        event.stopPropagation();
+        event.preventDefault();
+        disarm();
+      };
+      disarmTapClick = disarm;
+      window.addEventListener('click', swallow, { capture: true, once: true });
+      window.addEventListener('pointerdown', disarm, { capture: true, once: true });
+      timer = setTimeout(disarm, 500);
+      openExpanded();
+    }
+
     function onDragStart(event: PointerEvent) {
       if (event.pointerType === 'mouse' && event.button !== 0) return;
-      // Лайк, play и исполнитель — свои кнопки. Картинка клипа тоже разворачивает
-      // плеер, а не ставит паузу: иначе тап по нижнему плееру в видео — ещё и тогл.
-      if (event.target instanceof Element && event.target.closest('.icon-btn, .fab, .mp-artist-link')) return;
+      // Лайк, play, название и исполнитель — свои кнопки. Тап по остальному
+      // бару (обложка, отступы, прогресс) разворачивает плеер.
+      if (event.target instanceof Element && event.target.closest('.icon-btn, .fab, .mp-link')) return;
       const el = trackEl.value;
       if (!el) return;
       startClientX = event.clientX;
@@ -172,12 +197,7 @@ export default defineComponent({
         up: () => {
           dragging.value = false;
           if (Math.abs(lastDx) < tapSlop) {
-            // Click этого же жеста диспатчится после pointerup по координатам
-            // пальца (preventDefault на pointerdown глушит mousedown/mouseup,
-            // но не click). Открываем слой макротаском позже: click достаётся
-            // мини-бару без обработчиков, а не кнопке play уже открытого
-            // плеера — она визуально «нажималась», а раньше ещё и тоглилась.
-            setTimeout(() => openExpanded(), 0);
+            openExpandedGuarded();
             return;
           }
           // Коммит — сразу по пальцу, не по остановке smooth-скролла (баг 15):
@@ -258,6 +278,7 @@ export default defineComponent({
     onBeforeUnmount(() => {
       widthObserver?.disconnect();
       widthObserver = null;
+      disarmTapClick?.();
       // Хост ещё в документе: уводим video до того, как Vue снимет узел и браузер поставит паузу.
       setMiniClipHost(null);
       if (settleTimer) clearTimeout(settleTimer);
@@ -269,6 +290,7 @@ export default defineComponent({
       pair,
       entityLinkPending,
       openArtist,
+      openTrackAlbum,
       liked,
       trackLiked,
       videoLiked,

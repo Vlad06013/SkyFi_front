@@ -1,6 +1,6 @@
 <template>
   <div
-    :class="[rootClass, { 'is-playing': isPlayable && playing, 'is-drag': dragging, offline: unavailable }]"
+    :class="[rootClass, { 'is-playing': isPlayable && playing, 'is-highlighted': highlighted, 'is-drag': dragging, offline: unavailable }]"
     :style="dragStyle"
     role="button"
     tabindex="0"

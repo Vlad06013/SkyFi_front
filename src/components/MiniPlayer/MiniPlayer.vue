@@ -45,10 +45,18 @@
             </template>
           </div>
           <div class="track-meta">
-            <div class="track-title">{{ pane.title }}</div>
+            <button
+              v-if="index === 1 && !pair"
+              class="track-title mp-link"
+              type="button"
+              :disabled="entityLinkPending"
+              @pointerdown.stop
+              @click.stop="openTrackAlbum(pane.snapshot)"
+            >{{ pane.title }}</button>
+            <div v-else class="track-title">{{ pane.title }}</div>
             <button
               v-if="index === 1 && !pair && pane.artist"
-              class="track-artist mp-artist-link"
+              class="track-artist mp-link"
               type="button"
               :disabled="entityLinkPending"
               @pointerdown.stop

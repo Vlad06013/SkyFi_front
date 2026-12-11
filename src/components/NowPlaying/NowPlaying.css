@@ -224,6 +224,30 @@
   font-size: clamp(11px, 1.7dvh, 13px);
 }
 
+.now-playing .p-track-link {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+@media (hover: hover) {
+  .now-playing .p-track-link:hover:not(:disabled) {
+    text-decoration: underline;
+  }
+}
+
+.now-playing .p-track-link:active:not(:disabled),
+.now-playing .p-track-link:focus-visible {
+  outline: none;
+  text-decoration: underline;
+}
+
 .now-playing .p-entity-link {
   display: inline;
   margin: 0;

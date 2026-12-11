@@ -260,10 +260,41 @@ describe('components/MiniPlayer — ссылка на исполнителя', (
     const wrapper = mount(MiniPlayer, { global: { plugins: [pinia] } });
     await nextTick();
 
-    const link = wrapper.get('.mp-pane:nth-child(2) .mp-artist-link');
+    const link = wrapper.get('.mp-pane:nth-child(2) .track-artist.mp-link');
     expect(link.text()).toBe('Кино');
     await link.trigger('click');
-    await vi.waitFor(() => expect(routerPush).toHaveBeenCalledWith('/artist/yandex_music/a1'));
+    await vi.waitFor(() => expect(routerPush).toHaveBeenCalledWith({ path: '/artist/yandex_music/a1' }));
+    expect(openExpanded).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
+  it('клик по названию трека ведёт на альбом с выделенным треком и не разворачивает плеер', async () => {
+    routerPush.mockClear();
+    vi.mocked(fetchEntityDetails).mockReset();
+    vi.mocked(fetchEntityDetails).mockResolvedValue({
+      entity: { type: 'album', source_type: 'yandex_music', source_id: 'al1', title: 'A', artists: [], cover_url: null, year: null, track_count: 1 },
+      tracks: { items: [], total: 0, has_more: false },
+      albums: { items: [], total: 0, has_more: false },
+    });
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    const player = usePlayerStore();
+    player.state = {
+      ...player.state,
+      current_snapshot: { ...track('t1'), album: { title: 'Альбом', source_id: 'al1' } },
+      is_playing: false,
+    };
+    const openExpanded = vi.spyOn(player, 'openExpanded');
+    const wrapper = mount(MiniPlayer, { global: { plugins: [pinia] } });
+    await nextTick();
+
+    await wrapper.get('.mp-pane:nth-child(2) .track-title.mp-link').trigger('click');
+    await vi.waitFor(() =>
+      expect(routerPush).toHaveBeenCalledWith({
+        path: '/album/yandex_music/al1',
+        query: { track: 't1' },
+      }),
+    );
     expect(openExpanded).not.toHaveBeenCalled();
     wrapper.unmount();
   });
@@ -282,7 +313,7 @@ describe('components/MiniPlayer — ссылка на исполнителя', (
     const wrapper = mount(MiniPlayer, { global: { plugins: [pinia] } });
     await nextTick();
 
-    await wrapper.get('.mp-artist-link').trigger('click');
+    await wrapper.get('.track-artist.mp-link').trigger('click');
     expect(fetchEntityDetails).not.toHaveBeenCalled();
     expect(routerPush).not.toHaveBeenCalled();
     expect(useToastStore().toast?.title).toBe('Исполнитель не найден');

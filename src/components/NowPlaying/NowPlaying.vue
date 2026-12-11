@@ -297,7 +297,13 @@
         <div class="p-artist p-clip-line">{{ videoLine }}</div>
       </template>
       <template v-else>
-        <div class="p-title">{{ title }}</div>
+        <button
+          class="p-title p-track-link"
+          type="button"
+          :disabled="entityLinkPending"
+          @pointerdown.stop
+          @click.stop="openCurrentTrackAlbum"
+        >{{ title }}</button>
         <div class="p-artist">
           <button
             v-if="artist"

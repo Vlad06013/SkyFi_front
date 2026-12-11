@@ -1,0 +1,177 @@
+.similar {
+  margin: 4px 0 16px;
+  padding: 12px 12px 10px;
+  min-width: 0;
+  border: 1px solid rgba(30, 215, 96, 0.18);
+  border-radius: var(--radius-l);
+  background:
+    linear-gradient(180deg, rgba(30, 215, 96, 0.05), transparent 70%),
+    var(--color-surface);
+}
+
+.similar-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.similar-ico {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  color: var(--color-accent);
+}
+
+.similar-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--color-text-primary);
+}
+
+/* Три трека в столбик. На телефоне одна колонка целиком + краешек следующей. */
+.similar-grid {
+  display: grid;
+  grid-template-rows: repeat(3, auto);
+  grid-auto-flow: column;
+  grid-auto-columns: calc(100% - 38px);
+  gap: 4px 22px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  padding: 2px;
+  margin: 0 -2px;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+@media (min-width: 701px) {
+  .similar-grid {
+    grid-auto-columns: 270px;
+  }
+}
+
+.similar-grid::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+
+.similar-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 5px 6px;
+  border: 0;
+  border-radius: var(--radius-m);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .similar-item:hover {
+    background: var(--color-surface-3);
+  }
+}
+
+.similar-item:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+  background: var(--color-surface-3);
+}
+
+.similar-item.is-on {
+  background: var(--color-surface-3);
+  box-shadow: inset 3px 0 0 var(--color-accent);
+}
+
+.similar-item.is-on .similar-name {
+  color: var(--color-accent);
+}
+
+.similar-cover {
+  position: relative;
+  flex: 0 0 40px;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-s);
+  border: 1px solid var(--color-border);
+  overflow: hidden;
+  container-type: size;
+}
+
+.similar-cover :deep(img) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.similar-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.similar-name,
+.similar-artist {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.similar-name {
+  font-size: var(--title-size);
+  font-weight: 500;
+  color: var(--color-text-primary);
+}
+
+.similar-artist {
+  font-size: var(--meta-size);
+  color: var(--color-text-secondary);
+}
+
+.similar-like {
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--color-text-faint);
+  cursor: pointer;
+}
+
+.similar-like svg {
+  width: 16px;
+  height: 16px;
+  display: block;
+}
+
+.similar-like.liked {
+  color: var(--color-like);
+}
+
+@media (hover: hover) {
+  .similar-like:hover {
+    color: var(--color-text-primary);
+    background: var(--color-surface-2);
+  }
+
+  .similar-like.liked:hover {
+    color: var(--color-like);
+  }
+}
+
+.similar-like:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}

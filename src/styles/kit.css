@@ -112,6 +112,10 @@
 }
 .track-row.is-playing { background: var(--color-surface-2); box-shadow: inset 3px 0 0 var(--color-accent); }
 .track-row.is-playing .track-title { color: var(--color-accent); font-weight: 600; }
+.track-row.is-highlighted {
+  background: rgba(30, 215, 96, .12);
+  box-shadow: inset 3px 0 0 var(--color-accent), inset 0 0 0 1px rgba(30, 215, 96, .3);
+}
 .thumb { width: 44px; height: 44px; border-radius: var(--radius-s); flex-shrink: 0; border: 1px solid var(--color-border); }
 .track-meta { flex: 1; min-width: 0; }
 .track-title { font-size: 14px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

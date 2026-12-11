@@ -47,28 +47,29 @@
   white-space: nowrap;
 }
 
-.mp-pane .mp-artist-link {
+.mp-pane .mp-link {
   display: block;
   width: 100%;
   margin: 0;
   padding: 0;
   border: 0;
   background: transparent;
-  font: inherit;
-  color: inherit;
   text-align: left;
   cursor: pointer;
 }
 
 @media (hover: hover) {
-  .mp-pane .mp-artist-link:hover:not(:disabled) {
+  .mp-pane .mp-link:hover:not(:disabled) {
     color: var(--color-text-primary);
   }
 }
 
-.mp-pane .mp-artist-link:active:not(:disabled),
-.mp-pane .mp-artist-link:focus-visible {
-  color: var(--color-text-primary);
+.mp-pane .mp-link:active:not(:disabled) {
+  color: var(--color-accent);
+}
+
+.mp-pane .mp-link:focus-visible {
+  color: var(--color-accent);
   outline: none;
   text-decoration: underline;
 }

@@ -481,7 +481,7 @@ export default defineComponent({
 
     // Сворачиваем развёртку только после успешной проверки: иначе экран
     // деталки остался бы спрятан под открытым плеером.
-    const { entityLinkPending, openArtist, openAlbum } = useEntityLink(collapse);
+    const { entityLinkPending, openArtist, openAlbum, openTrackAlbum } = useEntityLink(collapse);
 
     function openCurrentArtist() {
       void openArtist(current.value);
@@ -489,6 +489,10 @@ export default defineComponent({
 
     function openCurrentAlbum() {
       void openAlbum(current.value);
+    }
+
+    function openCurrentTrackAlbum() {
+      void openTrackAlbum(current.value);
     }
 
     function closeQueue() {
@@ -781,6 +785,7 @@ export default defineComponent({
       entityLinkPending,
       openCurrentArtist,
       openCurrentAlbum,
+      openCurrentTrackAlbum,
       onClipPointerMove,
       onPlayerDragStart,
       onSortStart,

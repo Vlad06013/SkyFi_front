@@ -1,5 +1,5 @@
 <template>
-  <div>
+  <div ref="rootEl">
     <AppBar back />
     <div v-if="loading && !album" class="loading-line">
       <svg class="spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
@@ -24,6 +24,12 @@
           <svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5z" /></svg>
         </button>
       </div>
+      <SimilarTracks
+        v-if="highlightTrackId && album.source_type === 'yandex_music'"
+        :track="seedTrack"
+        :source-type="album.source_type"
+        :track-id="highlightTrackId"
+      />
       <SnapshotRow
         v-for="track in tracks"
         :key="track.source_id"
@@ -34,6 +40,7 @@
         :cover="trackCover(track)"
         :liked="favorites.has(track)"
         :playing="isPlaying(track)"
+        :highlighted="track.source_id === highlightTrackId && track.source_type === album.source_type"
         @open="player.playOrToggle(track, playSourceAlbum, { contextItems: tracks })"
         @menu="openSnapshotMenu($event, track, 'my-album-track')"
       />

@@ -84,13 +84,29 @@ describe('components/NowPlaying — ссылки на артиста и альб
     expect(links.map((link) => link.text())).toEqual(['Кино', 'Группа крови']);
 
     await links[0].trigger('click');
-    await vi.waitFor(() => expect(routerPush).toHaveBeenCalledWith('/artist/yandex_music/a1'));
+    await vi.waitFor(() => expect(routerPush).toHaveBeenCalledWith({ path: '/artist/yandex_music/a1' }));
     expect(player.expanded).toBe(false);
 
     player.expanded = true;
     await nextTick();
     await wrapper.findAll('.now-footer .p-entity-link')[1].trigger('click');
-    await vi.waitFor(() => expect(routerPush).toHaveBeenCalledWith('/album/yandex_music/al1'));
+    await vi.waitFor(() => expect(routerPush).toHaveBeenCalledWith({ path: '/album/yandex_music/al1' }));
+    expect(player.expanded).toBe(false);
+    wrapper.unmount();
+  });
+
+  it('клик по названию трека ведёт на альбом с ?track= и сворачивает развёртку', async () => {
+    vi.mocked(fetchEntityDetails).mockResolvedValue(detailsPayload('album', 'al1') as never);
+    const { wrapper, player } = mountExpanded();
+    await nextTick();
+
+    await wrapper.get('.now-footer .p-track-link').trigger('click');
+    await vi.waitFor(() =>
+      expect(routerPush).toHaveBeenCalledWith({
+        path: '/album/yandex_music/al1',
+        query: { track: 't1' },
+      }),
+    );
     expect(player.expanded).toBe(false);
     wrapper.unmount();
   });

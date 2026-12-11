@@ -30,6 +30,7 @@ export default defineComponent({
     cover: { type: String, default: '' },
     round: { type: Boolean, default: false },
     playing: { type: Boolean, default: false },
+    highlighted: { type: Boolean, default: false },
     liked: { type: Boolean, default: false },
     downloaded: { type: Boolean, default: false },
     offline: { type: Boolean, default: false },
