@@ -157,7 +157,11 @@ export default defineComponent({
     const reduceMotion =
       typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-    const currentId = computed(() => waveStationId.value || catalog.value?.current_id || '');
+    /** Подсветка выбора — только пока играет волна: ушёл в избранное/плейлист, подсветка снята. */
+    const currentId = computed(() => {
+      if (player.state.play_source !== 'wave') return '';
+      return waveStationId.value || catalog.value?.current_id || '';
+    });
 
     const tiles = computed((): WaveStation[] => {
       const data = catalog.value;

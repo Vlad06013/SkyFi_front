@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { nextTick } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
 import { flushPromises, mount } from '@vue/test-utils';
 import { ApiError } from '@/api/http';
@@ -58,7 +59,9 @@ function mountStations() {
   const pinia = createPinia();
   setActivePinia(pinia);
   useOnlineStore().isOnline = true;
-  const select = vi.spyOn(usePlayerStore(), 'selectWaveStation').mockResolvedValue(true);
+  const player = usePlayerStore();
+  player.state = { ...player.state, play_source: 'wave' };
+  const select = vi.spyOn(player, 'selectWaveStation').mockResolvedValue(true);
   const wrapper = mount(WaveStations, { global: { plugins: [pinia] } });
   return { wrapper, select };
 }
@@ -223,6 +226,21 @@ describe('WaveStations', () => {
       expect(next.y - slot.y).toBeCloseTo(0.2 * step, 5);
     }
     expect(paired).toBeGreaterThan(3);
+  });
+
+  it('подсветка станции снимается, когда играет не волна', async () => {
+    const { wrapper } = mountStations();
+    const player = usePlayerStore();
+    await flushPromises();
+    expect(wrapper.get('[aria-pressed="true"]').text()).toContain('Моя волна');
+
+    player.state = { ...player.state, play_source: 'favorites' };
+    await nextTick();
+    expect(wrapper.find('[aria-pressed="true"]').exists()).toBe(false);
+
+    player.state = { ...player.state, play_source: 'wave' };
+    await nextTick();
+    expect(wrapper.get('[aria-pressed="true"]').text()).toContain('Моя волна');
   });
 
   it('тап включает станцию и возвращает экран к плееру', async () => {
