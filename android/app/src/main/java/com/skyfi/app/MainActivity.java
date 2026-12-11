@@ -24,6 +24,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        registerPlugin(DownloadServicePlugin.class);
         // Android 15+ рисует вебвью под системными барами, а env(safe-area-inset-*)
         // в WebView остаётся 0. Реальные отступы кладём в CSS-переменные.
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);

@@ -5,6 +5,7 @@ import { Capacitor } from '@capacitor/core';
 import { fetchAudioFile } from '@/api/audio';
 import { loadDownloadDb, saveTrackRecord } from '@/lib/download-db';
 import { downloadTrackFile, openDownload, saveCoverFromUrl, writeDownload } from '@/lib/download-files';
+import { downloadService } from '@/lib/download-service';
 import { useDownloadsStore } from '@/stores/downloads';
 import type { TrackSnapshot } from '@/types';
 
@@ -16,6 +17,10 @@ vi.mock('@capacitor/core', async (importOriginal) => {
   };
 });
 vi.mock('@/api/audio', () => ({ fetchAudioFile: vi.fn() }));
+vi.mock('@/lib/endpoints', () => ({ resolveUrl: (url?: string | null) => url ?? '' }));
+vi.mock('@/lib/download-service', () => ({
+  downloadService: { start: vi.fn().mockResolvedValue(undefined), stop: vi.fn().mockResolvedValue(undefined) },
+}));
 vi.mock('@/lib/endpoints', () => ({ resolveUrl: (url?: string | null) => url ?? '' }));
 vi.mock('@/lib/download-files', () => ({
   downloadTrackFile: vi.fn(),
@@ -58,6 +63,8 @@ describe('stores/downloads — индекс скачанных', () => {
     vi.mocked(Capacitor.isNativePlatform).mockReturnValue(false);
     vi.mocked(saveCoverFromUrl).mockResolvedValue('image/jpeg');
     vi.mocked(openDownload).mockResolvedValue('blob:cover');
+    vi.mocked(downloadService.start).mockClear();
+    vi.mocked(downloadService.stop).mockClear();
     vi.stubGlobal(
       'Image',
       class {
@@ -92,6 +99,45 @@ describe('stores/downloads — индекс скачанных', () => {
       expect.objectContaining({ key: 'track:yandex_music:native1', bytes: 1234 }),
     );
     expect(downloads.isDownloaded(snap)).toBe(true);
+  });
+
+  it('foreground-сервис: старт с закачкой, отложенный стоп после неё', async () => {
+    vi.mocked(Capacitor.isNativePlatform).mockReturnValue(true);
+    setActivePinia(createPinia());
+    const downloads = useDownloadsStore();
+    await downloads.hydrate();
+
+    vi.useFakeTimers();
+    try {
+      const pending = downloads.downloadTrack(track('svc1'));
+      // Стоп отложен на ~2 с: сразу после завершения сервис ещё жив
+      await vi.advanceTimersByTimeAsync(100);
+      expect(downloadService.start).toHaveBeenCalledTimes(1);
+      expect(downloadService.stop).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(2500);
+      await pending;
+      expect(downloadService.stop).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('скачать всё держит сервис весь прогон и гасит после', async () => {
+    vi.mocked(Capacitor.isNativePlatform).mockReturnValue(true);
+    setActivePinia(createPinia());
+    const downloads = useDownloadsStore();
+    await downloads.hydrate();
+
+    vi.useFakeTimers();
+    try {
+      const pending = downloads.downloadAllTracks([track('bulk1'), track('bulk2')]);
+      await vi.advanceTimersByTimeAsync(2500);
+      await pending;
+      expect(downloadService.start).toHaveBeenCalled();
+      expect(downloadService.stop).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('веб качает через axios и пишет файл writeDownload', async () => {

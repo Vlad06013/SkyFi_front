@@ -20,6 +20,7 @@ import {
   type TrackRecord,
 } from '@/lib/download-db';
 import { downloadTrackFile, openDownload, removeDownload, saveCoverFromUrl, writeDownload } from '@/lib/download-files';
+import { downloadService } from '@/lib/download-service';
 import { collectionPercent, savedCollection } from '@/lib/collection-progress';
 import { collectionSearchQuery, searchDownloads, trackSearchQuery } from '@/lib/download-search';
 import { coverFilePath, entityKey, isCollection, linkId, trackFilePath, type CollectionSnapshot } from '@/lib/download-keys';
@@ -63,6 +64,8 @@ export const useDownloadsStore = defineStore('downloads', () => {
   let repairAbort: AbortController | null = null;
   const fileStops = new Set<AbortController>();
   const inflight = new Map<string, Promise<void>>();
+  /** Отложенный стоп foreground-сервиса: между треками «скачать всё» сервис не мигает. */
+  let serviceStopTimer: ReturnType<typeof setTimeout> | null = null;
 
   const items = computed(() =>
     [...trackRows.value]
@@ -152,6 +155,7 @@ export const useDownloadsStore = defineStore('downloads', () => {
     bulkAbort?.abort();
     bulkAbort = null;
     bulk.value = null;
+    releaseDownloads();
   }
 
   /** Обрыв и «скачать всё», и отдельного трека: кольцо на кнопке в этот момент крутится. */
@@ -176,6 +180,27 @@ export const useDownloadsStore = defineStore('downloads', () => {
     return stop.signal;
   }
 
+  // Foreground-service закачки (android, баг 56): живёт между первой и
+  // последней активной закачкой. Стоп откладываем на пару секунд:
+  // «скачать всё» идёт треки последовательно, а поднять FGS из фона
+  // (Android 12+) нельзя — мигание сервисом оставило бы треки без защиты.
+  function keepAliveDownloads() {
+    if (serviceStopTimer) {
+      clearTimeout(serviceStopTimer);
+      serviceStopTimer = null;
+    }
+    if (inflight.size > 0) void downloadService.start();
+  }
+
+  function releaseDownloads() {
+    if (inflight.size > 0 || bulk.value) return;
+    if (serviceStopTimer) clearTimeout(serviceStopTimer);
+    serviceStopTimer = setTimeout(() => {
+      serviceStopTimer = null;
+      if (inflight.size === 0 && !bulk.value) void downloadService.stop();
+    }, 2000);
+  }
+
   function beginBulk(kind: BulkKind) {
     cancelBulk();
     const controller = new AbortController();
@@ -188,6 +213,7 @@ export const useDownloadsStore = defineStore('downloads', () => {
     if (bulkAbort !== controller) return;
     bulkAbort = null;
     bulk.value = null;
+    releaseDownloads();
   }
 
   function addTotal(count: number) {
@@ -362,8 +388,10 @@ export const useDownloadsStore = defineStore('downloads', () => {
     })().finally(() => {
       inflight.delete(key);
       clearBytes(key);
+      releaseDownloads();
     });
     inflight.set(key, job);
+    keepAliveDownloads();
     await job;
   }
 

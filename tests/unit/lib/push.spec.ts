@@ -7,6 +7,7 @@ const listeners = new Map<string, (payload: unknown) => void>();
 
 vi.mock('@capacitor/core', () => ({
   Capacitor: { isNativePlatform: () => true, getPlatform: () => 'android' },
+  registerPlugin: () => ({ start: vi.fn(async () => undefined), stop: vi.fn(async () => undefined) }),
 }));
 
 vi.mock('@capacitor/push-notifications', () => ({
