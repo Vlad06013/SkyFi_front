@@ -32,20 +32,9 @@
   top: 0;
 }
 
-.wave-arc.is-settle .wave-arc-item {
-  transition: transform 180ms ease;
-}
-
 .wave-arc.is-drag .wave-arc-item,
 .wave-arc:active .wave-arc-item {
   cursor: grabbing;
-  transition: none;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .wave-arc.is-ready .wave-arc-item {
-    transition: none;
-  }
 }
 
 .wave-arc-mark {

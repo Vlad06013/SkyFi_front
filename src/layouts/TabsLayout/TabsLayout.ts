@@ -41,7 +41,8 @@ export default defineComponent({
 
     /** Жест только у верхнего края. Внутренний скролл (лента чата) не у края — это прокрутка. */
     function pullBlocked(target: EventTarget | null, boundary: HTMLElement): boolean {
-      if (target instanceof Element && target.closest('.grip, .chat-compose')) return true;
+      // Колесо станций справа на магнитоле: жест обновления остаётся левее него.
+      if (target instanceof Element && target.closest('.grip, .chat-compose, .wave-arc')) return true;
       let node: Element | null = target instanceof Element ? target : null;
       while (node && node !== boundary) {
         if (node instanceof HTMLElement && node.scrollTop > 0 && overflowsY(node)) return true;

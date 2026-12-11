@@ -39,7 +39,24 @@ export function collectionPercent(
   tracks: TrackRecord[],
   links: LinkRecord[],
   filePct: Record<string, number>,
+  downloaded?: ReadonlySet<string>,
 ): number | null {
+  if (downloaded) {
+    if (!row || (row.snapshot.type !== 'album' && row.snapshot.type !== 'playlist') || row.total <= 0) return null;
+    const order = plannedKeys(row, links);
+    const done = order.reduce((sum, key) => sum + (downloaded.has(key) ? 1 : 0), 0);
+    if (order.length >= row.total && done >= row.total) return null;
+    let fraction = done;
+    for (const key of order) {
+      if (downloaded.has(key)) continue;
+      const pct = filePct[key];
+      if (pct === undefined) continue;
+      fraction += pct / 100;
+      break;
+    }
+    if (fraction <= 0) return 0;
+    return Math.min(99, Math.max(1, Math.round((fraction / row.total) * 100)));
+  }
   const saved = savedCollection(row, tracks, links);
   if (!saved || saved.complete || !row || row.total <= 0) return null;
   const order = plannedKeys(row, links);

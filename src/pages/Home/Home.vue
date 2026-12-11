@@ -114,7 +114,7 @@
         <span class="wave-blob wave-blob-c" />
       </div>
       <button v-if="showJoinWave" class="wave-return" type="button" @click="joinWave">В волну</button>
-      <div v-if="stationName && !clipActive" class="wave-station">
+      <div v-if="showStation && !clipActive" class="wave-station">
         <span class="wave-station-text">Станция: <span class="wave-station-name">{{ stationName }}</span></span>
         <button v-if="stationCustom" class="wave-station-x" type="button" aria-label="обычная волна" @click.stop="resetStation">×</button>
       </div>
@@ -141,7 +141,7 @@
         </div>
       </div>
       <div class="wave-name">
-        <div v-if="stationName && clipActive" class="wave-station">
+        <div v-if="showStation && clipActive" class="wave-station">
           <span class="wave-station-text">Станция: <span class="wave-station-name">{{ stationName }}</span></span>
           <button v-if="stationCustom" class="wave-station-x" type="button" aria-label="обычная волна" @click.stop="resetStation">×</button>
         </div>

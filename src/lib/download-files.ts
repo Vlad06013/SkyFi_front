@@ -15,19 +15,70 @@ function toBase64(buffer: ArrayBuffer): string {
   return btoa(binary);
 }
 
+/** Кодирование куска уходит в FileReader, главный поток в это время рисует кадр. */
+function blobToBase64(blob: Blob): Promise<string> {
+  if (typeof FileReader === 'undefined') {
+    return blob.arrayBuffer().then(toBase64);
+  }
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result ?? '');
+      const comma = dataUrl.indexOf(',');
+      resolve(comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl);
+    };
+    reader.onerror = () => reject(reader.error ?? new Error('Не удалось записать файл'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+function nextFrame(): Promise<void> {
+  return new Promise((resolve) => {
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => resolve());
+    else setTimeout(resolve, 0);
+  });
+}
+
+/** Кусок, который кодируем и пишем за один кадр. Целиком base64 вешал плазму. */
+const NATIVE_CHUNK = 192 * 1024;
+
+async function writeNative(path: string, data: ArrayBuffer): Promise<void> {
+  const bytes = new Uint8Array(data);
+  try {
+    if (bytes.length === 0) {
+      await Filesystem.writeFile({ path, data: '', directory: Directory.External, recursive: true });
+      return;
+    }
+    for (let offset = 0; offset < bytes.length; offset += NATIVE_CHUNK) {
+      const encoded = await blobToBase64(new Blob([bytes.subarray(offset, offset + NATIVE_CHUNK)]));
+      if (offset === 0) {
+        await Filesystem.writeFile({
+          path,
+          data: encoded,
+          directory: Directory.External,
+          recursive: true,
+        });
+      } else {
+        await Filesystem.appendFile({ path, data: encoded, directory: Directory.External });
+      }
+      await nextFrame();
+    }
+  } catch (cause) {
+    await Filesystem.deleteFile({ path, directory: Directory.External }).catch(() => undefined);
+    throw cause;
+  }
+}
+
 /** Байты в папку приложения. На Android это Directory.External, без отдельных разрешений. */
 export async function writeDownload(path: string, data: ArrayBuffer, mime: string): Promise<void> {
   forgetPlayable(path);
   if (Capacitor.isNativePlatform()) {
-    await Filesystem.writeFile({
-      path,
-      data: toBase64(data),
-      directory: Directory.External,
-      recursive: true,
-    });
+    await writeNative(path, data);
     return;
   }
-  await saveDownloadFile({ path, data, mime });
+  // Blob, не ArrayBuffer: structured clone всего файла на главном потоке
+  // вставал ровно в момент, когда трек докачался.
+  await saveDownloadFile({ path, data: new Blob([data], { type: mime }), mime });
 }
 
 export async function removeDownload(path: string): Promise<void> {
@@ -55,7 +106,8 @@ export async function openDownload(path: string, mime: string): Promise<string |
   }
   const row = await readDownloadFile(path);
   if (!row?.data) return null;
-  const url = URL.createObjectURL(new Blob([row.data], { type: row.mime || mime }));
+  const body = row.data instanceof Blob ? row.data : new Blob([row.data], { type: row.mime || mime });
+  const url = URL.createObjectURL(body);
   playable.set(path, url);
   return url;
 }

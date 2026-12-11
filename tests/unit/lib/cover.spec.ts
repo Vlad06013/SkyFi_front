@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { effect } from 'vue';
 import { clearLocalCover, coverForContext, coverSize, setLocalCover, warmCoverImages } from '@/lib/cover';
 import { resolveUrl } from '@/lib/endpoints';
 import type { TrackSnapshot } from '@/types';
@@ -85,6 +86,23 @@ describe('lib/cover: coverForContext', () => {
     expect(coverForContext(track, 1000, true)).toBe('blob:local-cover');
     expect(coverForContext(track, 1000, false)).toBe('blob:local-cover');
     clearLocalCover('track:yandex_music:1');
+  });
+
+  it('чужая обложка не пересчитывает эту', () => {
+    setLocalCover('track:yandex_music:1', 'blob:local-cover');
+    let runs = 0;
+    const stop = effect(() => {
+      coverForContext(track, 600, false);
+      runs += 1;
+    });
+    const touched = runs;
+    setLocalCover('track:yandex_music:2', 'blob:other');
+    expect(runs).toBe(touched);
+    setLocalCover('track:yandex_music:1', 'blob:next');
+    expect(runs).toBe(touched + 1);
+    stop();
+    clearLocalCover('track:yandex_music:1');
+    clearLocalCover('track:yandex_music:2');
   });
 
   it('прогретый крупный размер остаётся и в офлайне', () => {

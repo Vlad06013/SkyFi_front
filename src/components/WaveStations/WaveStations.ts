@@ -11,6 +11,25 @@ import type { WaveStation, WaveStationsPayload } from '@/types';
 const GAP = 14;
 /** Почти прямая: на краю экрана уход всего на столько пикселей. */
 const BOW = 18;
+/** Палец на одну плитку сдвигает ленту сильнее, чем на одну плитку. */
+const DRAG_GAIN = 2.2;
+/** Окно последних отсчётов, по которому считаем скорость отпускания. */
+const FLICK_WINDOW_MS = 90;
+/** Сколько миллисекунд скорости превращаем в дополнительный докрут. */
+const FLICK_MS = 150;
+const FLICK_MAX = 4;
+
+/** Позиция ленты после сдвига пальца на deltaPx. stepPx — ширина одной плитки. */
+export function draggedRot(start: number, deltaPx: number, stepPx: number): number {
+  const step = Math.max(1, stepPx);
+  return start - (deltaPx / step) * DRAG_GAIN;
+}
+
+/** Плитки, которые резкий свайп докручивает после отпускания. Скорость — в плитках за мс. */
+export function flickTiles(velocityPerMs: number): number {
+  if (!Number.isFinite(velocityPerMs)) return 0;
+  return Math.max(-FLICK_MAX, Math.min(FLICK_MAX, velocityPerMs * FLICK_MS));
+}
 
 export interface ArcMetrics {
   vertical: boolean;
@@ -127,15 +146,16 @@ export default defineComponent({
     const stackLabels = ref(false);
     const rot = ref(0);
     const dragging = ref(false);
-    const settling = ref(false);
     let request = 0;
     let observer: ResizeObserver | null = null;
     let layoutObserver: MutationObserver | null = null;
-    let settleTimer: ReturnType<typeof setTimeout> | null = null;
     let settleGen = 0;
+    let glideFrame = 0;
     const mediaLists: MediaQueryList[] = [];
-    let drag: { id: number; y: number; rot: number; moved: boolean } | null = null;
+    let drag: { id: number; y: number; rot: number; moved: boolean; samples: { t: number; rot: number }[] } | null = null;
     let skipClick = false;
+    const reduceMotion =
+      typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     const currentId = computed(() => waveStationId.value || catalog.value?.current_id || '');
 
@@ -217,7 +237,7 @@ export default defineComponent({
       if (drag) return;
       const index = tiles.value.findIndex((tile) => tile.id === currentId.value);
       if (index < 0) return;
-      stopSettle();
+      stopGlide();
       rot.value = index;
     });
 
@@ -245,16 +265,62 @@ export default defineComponent({
     onBeforeUnmount(() => {
       observer?.disconnect();
       layoutObserver?.disconnect();
-      if (settleTimer) clearTimeout(settleTimer);
+      stopGlide();
       for (const list of mediaLists) list.removeEventListener('change', measure);
     });
 
-    function stopSettle() {
+    function stopGlide() {
       settleGen += 1;
-      settling.value = false;
-      if (!settleTimer) return;
-      clearTimeout(settleTimer);
-      settleTimer = null;
+      if (!glideFrame) return;
+      cancelAnimationFrame(glideFrame);
+      glideFrame = 0;
+    }
+
+    function stepPx() {
+      if (stackLabels.value) return Math.max(1, box.value.w / 4);
+      return Math.max(1, arcMetrics(box.value.w, box.value.h, sideWheel.value).step);
+    }
+
+    /** Докрут сам, кадр за кадром: промежуточные плитки успевают проехать. */
+    function glideTo(target: number) {
+      stopGlide();
+      const from = rot.value;
+      const dist = target - from;
+      if (!Number.isFinite(dist) || Math.abs(dist) < 0.001 || reduceMotion) {
+        rot.value = target;
+        return;
+      }
+      const gen = settleGen;
+      const ms = Math.min(420, Math.max(140, Math.abs(dist) * 55));
+      const start = performance.now();
+      const tick = (now: number) => {
+        if (gen !== settleGen) return;
+        const t = Math.min(1, (now - start) / ms);
+        const eased = 1 - (1 - t) ** 3;
+        rot.value = t === 1 ? target : from + dist * eased;
+        glideFrame = t < 1 ? requestAnimationFrame(tick) : 0;
+      };
+      glideFrame = requestAnimationFrame(tick);
+    }
+
+    function noteDrag(rotNow: number) {
+      if (!drag) return;
+      const t = performance.now();
+      drag.samples.push({ t, rot: rotNow });
+      const cutoff = t - FLICK_WINDOW_MS;
+      while (drag.samples.length > 1 && drag.samples[0].t < cutoff) drag.samples.shift();
+    }
+
+    function dragVelocity(now: number) {
+      if (!drag) return 0;
+      const cutoff = now - FLICK_WINDOW_MS;
+      const recent = drag.samples.filter((sample) => sample.t >= cutoff);
+      if (recent.length < 2) return 0;
+      const first = recent[0];
+      const last = recent[recent.length - 1];
+      const dt = last.t - first.t;
+      if (dt < 16 || now - last.t > FLICK_WINDOW_MS) return 0;
+      return (last.rot - first.rot) / dt;
     }
 
     function tileCover(tile: WaveStation) {
@@ -313,6 +379,7 @@ export default defineComponent({
         skipClick = false;
         return;
       }
+      stopGlide();
       rot.value = index;
       void pick(tile);
     }
@@ -321,12 +388,13 @@ export default defineComponent({
       if (event.button !== 0) return;
       const el = event.currentTarget;
       if (!(el instanceof HTMLElement)) return;
-      stopSettle();
+      stopGlide();
       drag = {
         id: event.pointerId,
         y: sideWheel.value ? event.clientY : event.clientX,
         rot: rot.value,
         moved: false,
+        samples: [{ t: performance.now(), rot: rot.value }],
       };
       dragging.value = true;
       el.setPointerCapture(event.pointerId);
@@ -337,47 +405,37 @@ export default defineComponent({
       const point = sideWheel.value ? event.clientY : event.clientX;
       const delta = point - drag.y;
       if (Math.abs(delta) > 4) drag.moved = true;
-      const step = stackLabels.value
-        ? Math.max(1, box.value.w / 4)
-        : arcMetrics(box.value.w, box.value.h, sideWheel.value).step;
-      rot.value = drag.rot - delta / step;
+      const next = draggedRot(drag.rot, delta, stepPx());
+      noteDrag(next);
+      rot.value = next;
     }
 
-    function onPointerUp(event: PointerEvent) {
+    function endDrag(event: PointerEvent, cancelled: boolean) {
       if (!drag || event.pointerId !== drag.id) return;
       const moved = drag.moved;
+      const velocity = cancelled ? 0 : dragVelocity(performance.now());
       drag = null;
       dragging.value = false;
       if (!moved) return;
       skipClick = true;
-      const target = Math.round(rot.value);
-      if (target === rot.value) return;
-      if (settleTimer) clearTimeout(settleTimer);
-      const gen = ++settleGen;
-      settling.value = true;
-      void nextTick(() => {
-        if (gen !== settleGen) return;
-        rot.value = target;
-        settleTimer = setTimeout(() => {
-          if (gen !== settleGen) return;
-          settling.value = false;
-          settleTimer = null;
-        }, 180);
-      });
+      glideTo(Math.round(rot.value + flickTiles(velocity)));
+    }
+
+    function onPointerUp(event: PointerEvent) {
+      endDrag(event, false);
+    }
+
+    function onPointerCancel(event: PointerEvent) {
+      endDrag(event, true);
     }
 
     function onWheel(event: WheelEvent) {
       if (!tiles.value.length) return;
       const raw = event.deltaY || event.deltaX;
       if (!raw) return;
-      stopSettle();
+      stopGlide();
       const px = event.deltaMode === 1 ? raw * 16 : event.deltaMode === 2 ? raw * 400 : raw;
-      if (stackLabels.value) {
-        rot.value += px / 320;
-        return;
-      }
-      const step = arcMetrics(box.value.w, box.value.h, sideWheel.value).step;
-      rot.value += px / step;
+      rot.value += (px / stepPx()) * DRAG_GAIN;
     }
 
     return {
@@ -387,7 +445,6 @@ export default defineComponent({
       pendingId,
       ready,
       dragging,
-      settling,
       stackLabels,
       tiles,
       slots,
@@ -400,6 +457,7 @@ export default defineComponent({
       onPointerDown,
       onPointerMove,
       onPointerUp,
+      onPointerCancel,
       onWheel,
     };
   },

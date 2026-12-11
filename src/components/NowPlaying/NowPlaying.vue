@@ -299,7 +299,24 @@
       <template v-else>
         <div class="p-title">{{ title }}</div>
         <div class="p-artist">
-          {{ artist }}<template v-if="album && layer !== 'lyrics'"> · {{ album }}</template>
+          <button
+            v-if="artist"
+            class="p-entity-link"
+            type="button"
+            :disabled="entityLinkPending"
+            @pointerdown.stop
+            @click.stop="openCurrentArtist"
+          >{{ artist }}</button>
+          <template v-if="album && layer !== 'lyrics'">
+            <span v-if="artist" aria-hidden="true"> · </span>
+            <button
+              class="p-entity-link"
+              type="button"
+              :disabled="entityLinkPending"
+              @pointerdown.stop
+              @click.stop="openCurrentAlbum"
+            >{{ album }}</button>
+          </template>
         </div>
       </template>
       <div v-if="extractJob" class="extract-line">

@@ -71,4 +71,12 @@ describe('collection progress', () => {
     const pct = collectionPercent(collection(), [], [], { 'track:yandex_music:t1': 40 });
     expect(pct).toBe(20);
   });
+
+  it('с готовым индексом ключей считает так же, без построения копий списка', () => {
+    const one = new Set(['track:yandex_music:t1']);
+    expect(collectionPercent(collection(), [], [], {}, one)).toBe(50);
+    expect(collectionPercent(collection(), [], [], { 'track:yandex_music:t2': 40 }, one)).toBe(70);
+    const both = new Set(['track:yandex_music:t1', 'track:yandex_music:t2']);
+    expect(collectionPercent(collection(), [], [], {}, both)).toBeNull();
+  });
 });

@@ -1,31 +1,33 @@
-import { ref } from 'vue';
+import { reactive, ref } from 'vue';
 import { resolveUrl } from '@/lib/endpoints';
 import { entityKey } from '@/lib/download-keys';
 import type { AnySnapshot, SnapshotSource, TrackSnapshot } from '@/types';
 
-const localCovers = new Map<string, string>();
-/** Счётчик, чтобы шаблоны перерисовались, когда локальная обложка доехала. */
-const localCoverVersion = ref(0);
+/**
+ * По ключу, не общим счётчиком: публикация одной обложки перерисовывает
+ * только экраны с этим ключом. Общий бамп в момент окончания закачки
+ * дёргал плазму и бегущую строку на главной.
+ */
+const localCovers = reactive<Record<string, string>>({});
 
 export function setLocalCover(key: string, url: string) {
-  const prev = localCovers.get(key);
+  const prev = localCovers[key];
   // Та же обложка уже опубликована (повторная загрузка, hydrate) —
-  // без бампа версии: иначе каждый прогон перерисовывал все списки.
+  // свойство не пишем: иначе подписанные экраны перерисовались бы зря.
   if (prev === url) return;
   if (prev && prev.startsWith('blob:')) URL.revokeObjectURL(prev);
-  localCovers.set(key, url);
-  localCoverVersion.value += 1;
+  localCovers[key] = url;
 }
 
 export function clearLocalCover(key: string) {
-  const prev = localCovers.get(key);
-  if (prev?.startsWith('blob:')) URL.revokeObjectURL(prev);
-  localCovers.delete(key);
-  localCoverVersion.value += 1;
+  const prev = localCovers[key];
+  if (prev === undefined) return;
+  if (prev.startsWith('blob:')) URL.revokeObjectURL(prev);
+  delete localCovers[key];
 }
 
 function localCover(key: string): string {
-  return localCovers.get(key) ?? '';
+  return localCovers[key] ?? '';
 }
 
 export function coverVar(source: SnapshotSource): string {
@@ -62,7 +64,6 @@ function sized(url: string | null | undefined, size?: number): string {
 
 /** Обложка трека: скачанный файл, своё поле, затем обложка альбома. */
 export function trackCover(track: TrackSnapshot, size?: number): string {
-  void localCoverVersion.value;
   const own = localCover(entityKey(track));
   if (own) return own;
   if (track.cover_url) return sized(track.cover_url, size);
@@ -75,7 +76,6 @@ export function trackCover(track: TrackSnapshot, size?: number): string {
 
 /** Обложка снапшота: скачанный файл, иначе ссылка с сервера. */
 export function snapshotCover(snapshot: AnySnapshot, size?: number): string {
-  void localCoverVersion.value;
   if (snapshot.type === 'track') return trackCover(snapshot, size);
   return localCover(entityKey(snapshot)) || sized(snapshot.cover_url, size);
 }

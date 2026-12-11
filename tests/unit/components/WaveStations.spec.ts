@@ -3,7 +3,7 @@ import { createPinia, setActivePinia } from 'pinia';
 import { flushPromises, mount } from '@vue/test-utils';
 import { ApiError } from '@/api/http';
 import { fetchWaveStations, waveStationId } from '@/api/wave';
-import { arcMetrics, arcSlots, phoneSlots } from '@/components/WaveStations/WaveStations.ts';
+import { arcMetrics, arcSlots, draggedRot, flickTiles, phoneSlots } from '@/components/WaveStations/WaveStations.ts';
 import WaveStations from '@/components/WaveStations/WaveStations.vue';
 import { useOnlineStore } from '@/stores/online';
 import { usePlayerStore } from '@/stores/player';
@@ -72,6 +72,8 @@ describe('WaveStations', () => {
 
   afterEach(() => {
     document.querySelector('.sky-body')?.remove();
+    delete document.documentElement.dataset.layout;
+    vi.restoreAllMocks();
   });
 
   it('показывает каждую рекомендацию, каждое занятие и встряхнуть', async () => {
@@ -82,6 +84,68 @@ describe('WaveStations', () => {
     expect(names).toEqual(['Моя волна', 'Хиты', 'Встряхнуть', 'Тренируюсь', 'Танцую', 'Работаю']);
     expect(wrapper.findAll('.wave-arc-glyph')).toHaveLength(1);
     expect(wrapper.get('[aria-pressed="true"]').text()).toContain('Моя волна');
+  });
+
+  it('сдвиг пальца обгоняет плитку, резкий свайп докручивает ленту', () => {
+    expect(draggedRot(0, 100, 100)).toBeCloseTo(-2.2);
+    expect(Math.abs(draggedRot(0, 100, 100))).toBeGreaterThan(1);
+    expect(flickTiles(0)).toBe(0);
+    expect(flickTiles(2.2 / 60)).toBe(4);
+    expect(flickTiles(-2.2 / 60)).toBe(-4);
+    expect(flickTiles(0.2 / 150)).toBeCloseTo(0.2);
+  });
+
+  async function swipeSideWheel(release: 'up' | 'cancel', pauseMs: number) {
+    document.documentElement.dataset.layout = 'car';
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(320);
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(800);
+    Object.defineProperty(Element.prototype, 'setPointerCapture', {
+      configurable: true,
+      writable: true,
+      value: vi.fn(),
+    });
+    let now = 1000;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    let frame: FrameRequestCallback | null = null;
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      frame = cb;
+      return 1;
+    });
+    const { wrapper } = mountStations();
+    await flushPromises();
+    const arc = wrapper.get('.wave-arc');
+    const step = arcMetrics(320, 800, true).step;
+    const currentRot = () => {
+      const slot = wrapper.vm.slots[0];
+      return Number(slot.key) - (slot.y - 400 + slot.icon / 2) / step;
+    };
+
+    const startRot = currentRot();
+    await arc.trigger('pointerdown', { pointerId: 1, button: 0, clientY: 400 });
+    now = 1016;
+    await arc.trigger('pointermove', { pointerId: 1, clientY: 260 });
+    expect((currentRot() - startRot) * step).toBeCloseTo(140 * 2.2, 1);
+
+    now = 1020 + pauseMs;
+    await arc.trigger(release === 'up' ? 'pointerup' : 'pointercancel', { pointerId: 1, clientY: 260 });
+    now += 1000;
+    frame?.(now);
+    await wrapper.vm.$nextTick();
+    const moved = (currentRot() - startRot) * step;
+    wrapper.unmount();
+    return moved;
+  }
+
+  it('резкий свайп по вертикальному колесу докручивает после отпускания', async () => {
+    const moved = await swipeSideWheel('up', 0);
+    expect(moved).toBeGreaterThan(140 * 2.2 + 100);
+  });
+
+  it('пауза перед отпусканием и pointercancel не дают лишнего докрута', async () => {
+    const paused = await swipeSideWheel('up', 200);
+    expect(paused).toBeCloseTo(280, 0);
+    const cancelled = await swipeSideWheel('cancel', 0);
+    expect(cancelled).toBeCloseTo(280, 0);
   });
 
   it('колесо почти прямое и строки не накладываются', () => {

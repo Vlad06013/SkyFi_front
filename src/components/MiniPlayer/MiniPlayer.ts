@@ -6,6 +6,7 @@ import ClipLikeMenu from '@/components/ClipLikeMenu/ClipLikeMenu.vue';
 import ClipSpinner from '@/components/ClipSpinner/ClipSpinner.vue';
 import CoverMark from '@/components/CoverMark/CoverMark.vue';
 import { useCoverFallback } from '@/composables/useCoverFallback';
+import { useEntityLink } from '@/composables/useEntityLink';
 import { useResolvedClip } from '@/composables/useResolvedClip';
 import { trackPointer } from '@/lib/pointer-drag';
 import { artistsLine, coverVar, snapshotCover } from '@/lib/cover';
@@ -32,6 +33,7 @@ export default defineComponent({
     const { togglePlay, openExpanded, skipRestartAfter } = player;
     const { pair, trackLine, videoLine, trackLiked, videoLiked, liked, likeMenu, onHeart, closeLikeMenu, likeSide } =
       useResolvedClip();
+    const { entityLinkPending, openArtist } = useEntityLink();
 
     /** Хост клипа в центральной панели: сворачивание переносит видео сюда. */
     const clipHostEl = ref<HTMLElement | null>(null);
@@ -153,9 +155,9 @@ export default defineComponent({
 
     function onDragStart(event: PointerEvent) {
       if (event.pointerType === 'mouse' && event.button !== 0) return;
-      // Лайк и play — свои кнопки. Картинка клипа тоже разворачивает плеер,
-      // а не ставит паузу: иначе тап по нижнему плееру в видео — ещё и тогл.
-      if (event.target instanceof Element && event.target.closest('.icon-btn, .fab')) return;
+      // Лайк, play и исполнитель — свои кнопки. Картинка клипа тоже разворачивает
+      // плеер, а не ставит паузу: иначе тап по нижнему плееру в видео — ещё и тогл.
+      if (event.target instanceof Element && event.target.closest('.icon-btn, .fab, .mp-artist-link')) return;
       const el = trackEl.value;
       if (!el) return;
       startClientX = event.clientX;
@@ -264,6 +266,9 @@ export default defineComponent({
 
     return {
       current,
+      pair,
+      entityLinkPending,
+      openArtist,
       liked,
       trackLiked,
       videoLiked,

@@ -2,9 +2,26 @@ import { nextTick } from 'vue';
 import { mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import { describe, expect, it, vi } from 'vitest';
+import { fetchEntityDetails } from '@/api/details';
 import MiniPlayer from '@/components/MiniPlayer/MiniPlayer.vue';
 import { usePlayerStore } from '@/stores/player';
+import { useToastStore } from '@/stores/toast';
 import type { QueueItem, TrackSnapshot } from '@/types';
+
+const routerPush = vi.fn().mockResolvedValue(undefined);
+
+vi.mock('vue-router', async () => {
+  const actual = await vi.importActual<typeof import('vue-router')>('vue-router');
+  return {
+    ...actual,
+    useRoute: () => ({ name: 'library', path: '/library' }),
+    useRouter: () => ({ push: routerPush }),
+  };
+});
+
+vi.mock('@/api/details', () => ({
+  fetchEntityDetails: vi.fn(),
+}));
 
 function track(sourceId: string): TrackSnapshot {
   return {
@@ -218,6 +235,57 @@ describe('components/MiniPlayer — свайпы (баг 15)', () => {
 
     expect(skipNext).not.toHaveBeenCalled();
     expect(scrollLeft()).toBe(340);
+    wrapper.unmount();
+  });
+});
+
+describe('components/MiniPlayer — ссылка на исполнителя', () => {
+  it('клик по исполнителю ведёт на деталку и не разворачивает плеер', async () => {
+    routerPush.mockClear();
+    vi.mocked(fetchEntityDetails).mockReset();
+    vi.mocked(fetchEntityDetails).mockResolvedValue({
+      entity: { type: 'artist', source_type: 'yandex_music', source_id: 'a1', title: 'A', artists: [], cover_url: null },
+      tracks: { items: [], total: 0, has_more: false },
+      albums: { items: [], total: 0, has_more: false },
+    });
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    const player = usePlayerStore();
+    player.state = {
+      ...player.state,
+      current_snapshot: { ...track('t1'), artists: [{ name: 'Кино', source_id: 'a1' }] },
+      is_playing: false,
+    };
+    const openExpanded = vi.spyOn(player, 'openExpanded');
+    const wrapper = mount(MiniPlayer, { global: { plugins: [pinia] } });
+    await nextTick();
+
+    const link = wrapper.get('.mp-pane:nth-child(2) .mp-artist-link');
+    expect(link.text()).toBe('Кино');
+    await link.trigger('click');
+    await vi.waitFor(() => expect(routerPush).toHaveBeenCalledWith('/artist/yandex_music/a1'));
+    expect(openExpanded).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
+  it('без id артиста показывает «Исполнитель не найден» и остаётся на месте', async () => {
+    routerPush.mockClear();
+    vi.mocked(fetchEntityDetails).mockReset();
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    const player = usePlayerStore();
+    player.state = {
+      ...player.state,
+      current_snapshot: { ...track('t1'), source_type: 'upload', artists: [{ name: 'Свой трек' }] },
+      is_playing: false,
+    };
+    const wrapper = mount(MiniPlayer, { global: { plugins: [pinia] } });
+    await nextTick();
+
+    await wrapper.get('.mp-artist-link').trigger('click');
+    expect(fetchEntityDetails).not.toHaveBeenCalled();
+    expect(routerPush).not.toHaveBeenCalled();
+    expect(useToastStore().toast?.title).toBe('Исполнитель не найден');
     wrapper.unmount();
   });
 });

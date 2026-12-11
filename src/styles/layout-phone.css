@@ -13,7 +13,7 @@ html[data-layout='phone'] {
   --thumb-size: 44px;
   --hero-size: 188px;
   --hero-round: 148px;
-  --wave-cover-size: clamp(88px, 26dvh, 186px);
+  --wave-cover-size: clamp(104px, 30dvh, 216px);
   --title-size: 14px;
   --meta-size: 12px;
   --tab-label: clamp(8px, 1.4dvh, 11px);

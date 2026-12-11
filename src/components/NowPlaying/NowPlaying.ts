@@ -18,6 +18,7 @@ import { clipBuffering, clipBufferPercent, clipFrameReady, clipSurface, getClipV
 import { useClipChoices } from '@/composables/useClipChoices';
 import { useRevealTimer } from '@/composables/useRevealTimer';
 import { useCoverFallback } from '@/composables/useCoverFallback';
+import { useEntityLink } from '@/composables/useEntityLink';
 import { extractJobs, extractStatusLabel, extractVideoKey } from '@/realtime/handlers/extract';
 import { useResolvedClip } from '@/composables/useResolvedClip';
 import { aheadRanges } from '@/lib/buffer-ranges';
@@ -478,6 +479,18 @@ export default defineComponent({
       closeExpanded();
     }
 
+    // Сворачиваем развёртку только после успешной проверки: иначе экран
+    // деталки остался бы спрятан под открытым плеером.
+    const { entityLinkPending, openArtist, openAlbum } = useEntityLink(collapse);
+
+    function openCurrentArtist() {
+      void openArtist(current.value);
+    }
+
+    function openCurrentAlbum() {
+      void openAlbum(current.value);
+    }
+
     function closeQueue() {
       layer.value = 'now';
       queueDragging.value = false;
@@ -765,6 +778,9 @@ export default defineComponent({
       openQueue,
       onClips,
       openNowMenu,
+      entityLinkPending,
+      openCurrentArtist,
+      openCurrentAlbum,
       onClipPointerMove,
       onPlayerDragStart,
       onSortStart,

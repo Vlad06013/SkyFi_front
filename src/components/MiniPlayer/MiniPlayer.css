@@ -47,6 +47,32 @@
   white-space: nowrap;
 }
 
+.mp-pane .mp-artist-link {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .mp-pane .mp-artist-link:hover:not(:disabled) {
+    color: var(--color-text-primary);
+  }
+}
+
+.mp-pane .mp-artist-link:active:not(:disabled),
+.mp-pane .mp-artist-link:focus-visible {
+  color: var(--color-text-primary);
+  outline: none;
+  text-decoration: underline;
+}
+
 .mp-pane .icon-btn,
 .mp-pane .fab {
   flex-shrink: 0;

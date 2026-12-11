@@ -59,6 +59,8 @@ export default defineComponent({
     // снова её показывает (play_source меняется с 'wave').
     // В офлайне волны нет — кнопка «В волну» не показывается (optimizations.md).
     const showJoinWave = computed(() => player.state.play_source !== 'wave' && online.isOnline !== false);
+    /** Пилюля станции — только пока играет волна, не избранное и не плейлист. */
+    const showStation = computed(() => player.state.play_source === 'wave' && waveStationName.value !== '');
     const joinWave = player.joinWave;
 
     const heroMeta = computed(() => {
@@ -287,6 +289,7 @@ export default defineComponent({
     const lineDuration = ref<[string, string]>(['12s', '12s']);
     const reduceTitles = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     let titleObserver: ResizeObserver | null = null;
+    let measureKey = '';
 
     function readTitleRun(sample: Element | null) {
       if (!(sample instanceof HTMLElement)) return null;
@@ -300,15 +303,22 @@ export default defineComponent({
     function measureTitles() {
       const root = pillText.value;
       if (!root || reduceTitles) {
-        titleRuns.value = false;
-        lineRuns.value = [false, false];
+        measureKey = '';
+        if (titleRuns.value) titleRuns.value = false;
+        if (lineRuns.value[0] || lineRuns.value[1]) lineRuns.value = [false, false];
         return;
       }
+      // Повторный замер с той же шириной и текстом не трогает класс бегущей
+      // строки: иначе анимация стартует заново.
+      const key = `${root.clientWidth}|${pair.value ? 1 : 0}|${trackLine.value}|${videoLine.value}|${artist.value}|${title.value}`;
+      if (key === measureKey) return;
+      measureKey = key;
       const samples = Array.from(root.querySelectorAll('.wave-pill-sample'));
       if (!pair.value) {
         const fit = readTitleRun(samples[0] ?? null);
-        titleRuns.value = Boolean(fit?.run);
-        if (fit?.run) titleDuration.value = fit.duration;
+        const run = Boolean(fit?.run);
+        if (titleRuns.value !== run) titleRuns.value = run;
+        if (fit?.run && titleDuration.value !== fit.duration) titleDuration.value = fit.duration;
         return;
       }
       const next: [boolean, boolean] = [false, false];
@@ -319,8 +329,8 @@ export default defineComponent({
         next[index] = fit.run;
         if (fit.run) dur[index] = fit.duration;
       });
-      lineRuns.value = next;
-      lineDuration.value = dur;
+      if (lineRuns.value[0] !== next[0] || lineRuns.value[1] !== next[1]) lineRuns.value = next;
+      if (lineDuration.value[0] !== dur[0] || lineDuration.value[1] !== dur[1]) lineDuration.value = dur;
     }
 
     watch([artist, title, trackLine, videoLine, pair], () => {
@@ -366,6 +376,7 @@ export default defineComponent({
       audioLoading,
       clipActive,
       stationName: waveStationName,
+      showStation,
       stationCustom,
       resetStation,
       clipMode,

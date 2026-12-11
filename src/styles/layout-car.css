@@ -13,7 +13,7 @@ html[data-layout='car'] {
   --thumb-size: 72px;
   --hero-size: 280px;
   --hero-round: 200px;
-  --wave-cover-size: min(30dvh, 240px);
+  --wave-cover-size: min(34dvh, 272px);
   --title-size: 18px;
   --meta-size: 15px;
   --tab-label: 11px;
@@ -122,7 +122,7 @@ html[data-layout='car'] .mini-player .fab.small svg {
 }
 
 html[data-layout='car'] .wave-disc.is-idle {
-  --wave-cover: min(20dvh, 150px);
+  --wave-cover: min(23dvh, 172px);
 }
 
 html[data-layout='car'] .now-playing-inner {

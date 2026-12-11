@@ -35,7 +35,7 @@
   }
 
   html[data-layout='phone'] .wave-page .wave-disc {
-    --wave-cover: clamp(56px, 20dvh, 112px);
+    --wave-cover: clamp(66px, 24dvh, 132px);
   }
 }
 
@@ -52,7 +52,7 @@
   }
 
   html:not([data-layout='car']):not([data-layout='tv']) .wave-page .wave-disc {
-    --wave-cover: clamp(56px, 20dvh, 112px);
+    --wave-cover: clamp(66px, 24dvh, 132px);
   }
 }
 
@@ -127,7 +127,7 @@ html[data-layout='car'] .wave-page > .wave-arc {
   }
 
   html:not([data-layout='phone']):not([data-layout='car']) .wave-page .wave-disc {
-    --wave-cover: 186px;
+    --wave-cover: 216px;
   }
 }
 
@@ -596,8 +596,8 @@ html[data-layout='car'] .wave-page > .wave-arc {
 .tv-icon svg { width: 18px; height: 18px; }
 
 .tv-disc {
-  width: 210px;
-  height: 210px;
+  width: 242px;
+  height: 242px;
   margin-right: 12px;
   border-radius: 50%;
   position: relative;

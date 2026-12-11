@@ -224,6 +224,38 @@
   font-size: clamp(11px, 1.7dvh, 13px);
 }
 
+.now-playing .p-entity-link {
+  display: inline;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+@media (hover: hover) {
+  .now-playing .p-entity-link:hover:not(:disabled) {
+    color: var(--color-text-primary);
+    text-decoration: underline;
+  }
+}
+
+.now-playing .p-entity-link:active:not(:disabled),
+.now-playing .p-entity-link:focus-visible {
+  color: var(--color-text-primary);
+  outline: none;
+  text-decoration: underline;
+}
+
+.now-playing.is-clip .p-entity-link:hover:not(:disabled),
+.now-playing.is-clip .p-entity-link:focus-visible {
+  color: #fff;
+}
+
 .extract-line {
   display: flex;
   align-items: center;

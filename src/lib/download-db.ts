@@ -53,7 +53,8 @@ export interface LinkRecord {
 
 export interface DownloadFileRecord {
   path: string;
-  data: ArrayBuffer;
+  /** Новые записи — Blob (запись не копирует файл на главном потоке). Старые — ArrayBuffer. */
+  data: ArrayBuffer | Blob;
   mime: string;
 }
 

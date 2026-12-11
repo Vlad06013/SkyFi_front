@@ -1,6 +1,6 @@
 import axios from 'axios';
 import { defineStore } from 'pinia';
-import { computed, ref, watch } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
 import { fetchAudioFile } from '@/api/audio';
 import { fetchEntityDetails } from '@/api/details';
 import { clearLocalCover, coverSize, setLocalCover } from '@/lib/cover';
@@ -49,6 +49,8 @@ function coverUrlOf(snapshot: AnySnapshot): string | null {
 export const useDownloadsStore = defineStore('downloads', () => {
   const toast = useToastStore();
   const trackRows = ref<TrackRecord[]>([]);
+  /** O(1)-проверка «трек скачан»: Set трекает ключи по отдельности, чужая закачка не дёргает все строки. */
+  const downloadedTrackKeys = reactive(new Set<string>());
   const collections = ref<CollectionRecord[]>([]);
   const links = ref<LinkRecord[]>([]);
   const bulk = ref<{ kind: BulkKind; total: number; done: number; current: string | null } | null>(null);
@@ -76,11 +78,11 @@ export const useDownloadsStore = defineStore('downloads', () => {
   });
 
   function hasTrack(key: string) {
-    return trackRows.value.some((row) => row.key === key);
+    return downloadedTrackKeys.has(key);
   }
 
   function downloadedKeys() {
-    return new Set(trackRows.value.map((row) => row.key));
+    return new Set(downloadedTrackKeys);
   }
 
   /** Связь трека с владельцем. Память сразу, запись в базу не ждёт проверки файла. */
@@ -97,9 +99,11 @@ export const useDownloadsStore = defineStore('downloads', () => {
   }
 
   function linkedCount(ownerKey: string) {
-    return links.value.filter(
-      (link) => link.ownerKey === ownerKey && trackRows.value.some((row) => row.key === link.trackKey),
-    ).length;
+    let count = 0;
+    for (const link of links.value) {
+      if (link.ownerKey === ownerKey && downloadedTrackKeys.has(link.trackKey)) count += 1;
+    }
+    return count;
   }
 
   function trackFilePct(sourceType: string, sourceId: string): number | null {
@@ -120,7 +124,13 @@ export const useDownloadsStore = defineStore('downloads', () => {
   }
 
   function collectionProgress(type: string, sourceType: string, sourceId: string): number | null {
-    return collectionPercent(collectionRow(type, sourceType, sourceId), trackRows.value, links.value, filePct.value);
+    return collectionPercent(
+      collectionRow(type, sourceType, sourceId),
+      trackRows.value,
+      links.value,
+      filePct.value,
+      downloadedTrackKeys,
+    );
   }
 
   function savedCollectionOf(type: string, sourceType: string, sourceId: string) {
@@ -185,14 +195,13 @@ export const useDownloadsStore = defineStore('downloads', () => {
 
   function markBytes(key: string, loaded: number, total: number) {
     const pct = total > 0 ? Math.min(99, Math.round((loaded / total) * 100)) : 0;
-    filePct.value = { ...filePct.value, [key]: pct };
+    if (filePct.value[key] === pct) return;
+    filePct.value[key] = pct;
   }
 
   function clearBytes(key: string) {
     if (!(key in filePct.value)) return;
-    const next = { ...filePct.value };
-    delete next[key];
-    filePct.value = next;
+    delete filePct.value[key];
   }
 
   function finishFile() {
@@ -200,9 +209,38 @@ export const useDownloadsStore = defineStore('downloads', () => {
     bulk.value = { ...bulk.value, done: bulk.value.done + 1 };
   }
 
+  function afterPaint(): Promise<void> {
+    return new Promise((resolve) => {
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => resolve());
+      else setTimeout(resolve, 0);
+    });
+  }
+
+  /** Декод до публикации: смена src на диске не декодирует картинку в том же кадре, что плазма.
+   *  Таймаут — чтобы зависший onload не останавливал всю очередь «скачать всё». */
+  function decodeCover(url: string): Promise<void> {
+    if (typeof Image === 'undefined') return Promise.resolve();
+    return new Promise((resolve) => {
+      const img = new Image();
+      const timer = setTimeout(done, 1500);
+      function done() {
+        clearTimeout(timer);
+        resolve();
+      }
+      img.onload = () => {
+        if (typeof img.decode === 'function') void img.decode().then(done, done);
+        else done();
+      };
+      img.onerror = done;
+      img.src = url;
+    });
+  }
+
   async function publishCover(key: string, path: string, mime: string) {
     const src = await openDownload(path, mime);
-    if (src) setLocalCover(key, src);
+    if (!src) return;
+    await decodeCover(src);
+    setLocalCover(key, src);
   }
 
   /**
@@ -261,14 +299,16 @@ export const useDownloadsStore = defineStore('downloads', () => {
     }
     if (!saved) return;
     const path = coverFilePath(snapshot);
+    // Поля точечно, без замены массива: списки и счётчик «скачать всё»
+    // зависят от ключей треков и не должны пересчитываться из-за обложки.
     if (track) {
-      const next = { ...track, coverPath: path, coverMime: saved };
-      trackRows.value = trackRows.value.map((row) => (row.key === key ? next : row));
-      await saveTrackRecord(next);
+      track.coverPath = path;
+      track.coverMime = saved;
+      await saveTrackRecord({ ...track });
     } else if (collection) {
-      const next = { ...collection, coverPath: path, coverMime: saved };
-      collections.value = collections.value.map((row) => (row.key === key ? next : row));
-      await saveCollectionRecord(next);
+      collection.coverPath = path;
+      collection.coverMime = saved;
+      await saveCollectionRecord({ ...collection });
     }
     await publishCover(key, path, saved);
   }
@@ -305,6 +345,10 @@ export const useDownloadsStore = defineStore('downloads', () => {
         downloadedAt: Date.now(),
         searchQuery: trackSearchQuery(snapshot),
       };
+      // Кадр между записью файла и реактивным списком: иначе плазма и бегущая
+      // строка стоят ровно в момент, когда трек докачался.
+      await afterPaint();
+      downloadedTrackKeys.add(key);
       trackRows.value = [row, ...trackRows.value.filter((item) => item.key !== key)];
       await saveTrackRecord(row);
       clearBytes(key);
@@ -365,9 +409,8 @@ export const useDownloadsStore = defineStore('downloads', () => {
       .map((track) => track.searchQuery || trackSearchQuery(track.snapshot));
     const searchQuery = collectionSearchQuery(row.snapshot, nested);
     if (row.searchQuery === searchQuery) return;
-    const next = { ...row, searchQuery };
-    collections.value = collections.value.map((item) => (item.key === key ? next : item));
-    await saveCollectionRecord(next);
+    row.searchQuery = searchQuery;
+    await saveCollectionRecord({ ...row });
   }
 
   async function rememberCollection(row: CollectionRecord) {
@@ -487,6 +530,7 @@ export const useDownloadsStore = defineStore('downloads', () => {
     const owned = [...collections.value];
     const linkIds = links.value.map((link) => link.id);
     trackRows.value = [];
+    downloadedTrackKeys.clear();
     collections.value = [];
     links.value = [];
     filePct.value = {};
@@ -509,6 +553,7 @@ export const useDownloadsStore = defineStore('downloads', () => {
     const owned = links.value.filter((link) => link.trackKey === key);
     links.value = links.value.filter((link) => link.trackKey !== key);
     trackRows.value = trackRows.value.filter((item) => item.key !== key);
+    downloadedTrackKeys.delete(key);
     await Promise.all(owned.map((link) => deleteLinkRecord(link.id)));
     await deleteTrackRecord(key);
     if (row) {
@@ -548,11 +593,12 @@ export const useDownloadsStore = defineStore('downloads', () => {
       trackRows.value = data.tracks;
       collections.value = data.collections;
       links.value = data.links;
-      for (const row of data.tracks) {
+      downloadedTrackKeys.clear();
+      for (const row of trackRows.value) {
+        downloadedTrackKeys.add(row.key);
         if (row.searchQuery) continue;
-        const next = { ...row, searchQuery: trackSearchQuery(row.snapshot) };
-        trackRows.value = trackRows.value.map((item) => (item.key === row.key ? next : item));
-        await saveTrackRecord(next);
+        row.searchQuery = trackSearchQuery(row.snapshot);
+        await saveTrackRecord({ ...row });
       }
       for (const row of data.collections) {
         if (row.searchQuery) continue;
@@ -566,6 +612,7 @@ export const useDownloadsStore = defineStore('downloads', () => {
       }
     } catch {
       trackRows.value = [];
+      downloadedTrackKeys.clear();
       collections.value = [];
       links.value = [];
     }

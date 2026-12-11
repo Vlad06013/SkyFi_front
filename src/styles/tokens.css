@@ -46,8 +46,8 @@
     --thumb-size: clamp(28px, 5.6dvh, 44px);
     --hero-size: 188px;
     --hero-round: 148px;
-    --wave-cover-size: 186px;
-    --wave-cover-size: clamp(88px, 26dvh, 186px);
+    --wave-cover-size: 216px;
+    --wave-cover-size: clamp(104px, 30dvh, 216px);
     --title-size: 14px;
     --meta-size: 12px;
     --tab-label: 10px;
