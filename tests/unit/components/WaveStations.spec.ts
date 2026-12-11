@@ -3,7 +3,7 @@ import { nextTick } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
 import { flushPromises, mount } from '@vue/test-utils';
 import { ApiError } from '@/api/http';
-import { fetchWaveStations, waveStationId } from '@/api/wave';
+import { fetchWaveStations, waveStationId, waveStationPending } from '@/api/wave';
 import { arcMetrics, arcSlots, draggedRot, flickTiles, phoneSlots } from '@/components/WaveStations/WaveStations.ts';
 import WaveStations from '@/components/WaveStations/WaveStations.vue';
 import { useOnlineStore } from '@/stores/online';
@@ -27,6 +27,7 @@ vi.mock('@/api/wave', async () => {
     fetchWaveStations: vi.fn(),
     waveStationId: ref<string | null>(null),
     waveStationName: ref(''),
+    waveStationPending: ref<string | null>(null),
   };
 });
 
@@ -71,6 +72,7 @@ describe('WaveStations', () => {
     fetchMock.mockReset();
     fetchMock.mockResolvedValue(catalog());
     waveStationId.value = null;
+    waveStationPending.value = null;
   });
 
   afterEach(() => {
@@ -241,6 +243,23 @@ describe('WaveStations', () => {
     player.state = { ...player.state, play_source: 'wave' };
     await nextTick();
     expect(wrapper.get('[aria-pressed="true"]').text()).toContain('Моя волна');
+  });
+
+  it('пока станция переключается, над её обложкой крутится спиннер', async () => {
+    const { wrapper, select } = mountStations();
+    let resolveSelect!: (ok: boolean) => void;
+    select.mockImplementation(() => new Promise((ok) => { resolveSelect = ok; }));
+    await flushPromises();
+
+    const hits = wrapper.findAll('.wave-arc-item').find((button) => button.text().includes('Хиты'))!;
+    await hits.trigger('click');
+
+    expect(hits.find('.wave-arc-pending').exists()).toBe(true);
+    expect(hits.find('.wave-arc-pending .clip-spinner').exists()).toBe(true);
+
+    resolveSelect(true);
+    await flushPromises();
+    expect(hits.find('.wave-arc-pending').exists()).toBe(false);
   });
 
   it('тап включает станцию и возвращает экран к плееру', async () => {

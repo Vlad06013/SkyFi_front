@@ -1,6 +1,7 @@
 import { computed, defineComponent, nextTick, onBeforeUnmount, onMounted, ref, watch, type CSSProperties } from 'vue';
 import { ApiError } from '@/api/http';
-import { fetchWaveStations, waveStationId, waveStationName } from '@/api/wave';
+import { fetchWaveStations, waveStationId, waveStationName, waveStationPending } from '@/api/wave';
+import ClipSpinner from '@/components/ClipSpinner/ClipSpinner.vue';
 import { usePageRefresh } from '@/composables/usePageRefresh';
 import { resolveUrl } from '@/lib/endpoints';
 import { useOnlineStore } from '@/stores/online';
@@ -130,13 +131,15 @@ function isReshuffle(tile: WaveStation) {
 
 export default defineComponent({
   name: 'WaveStations',
+  components: { ClipSpinner },
   setup() {
     const online = useOnlineStore();
     const yandex = useYandexStore();
     const player = usePlayerStore();
     const catalog = ref<WaveStationsPayload | null>(null);
     const busy = ref(false);
-    const pendingId = ref<string | null>(null);
+    /** Спиннер ждущей плитки — общий стейт: его же ставит сброс станции крестиком. */
+    const pendingId = waveStationPending;
     const broken = ref<Record<string, true>>({});
     const root = ref<HTMLElement | null>(null);
     const box = ref({ w: 0, h: 0 });

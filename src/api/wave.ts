@@ -10,6 +10,8 @@ export const WAVE_STATION_DEFAULT = 'user:onyourwave';
 export const waveStationId = ref<string | null>(null);
 /** Название выбранной станции для подписи на главной. */
 export const waveStationName = ref('');
+/** Станция в переключении — под неё спиннер в карусели и на обложке главной. */
+export const waveStationPending = ref<string | null>(null);
 
 /**
  * Окно волны целиком (api.md §14): сервер — источник истины ротации.

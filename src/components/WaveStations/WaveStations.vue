@@ -29,10 +29,10 @@
           </svg>
           <img v-else-if="tileCover(tiles[slot.index])" :src="tileCover(tiles[slot.index])" alt="" @error="markBroken(tiles[slot.index].id)">
         </span>
-        <svg v-if="pendingId === tiles[slot.index].id" class="wave-arc-spin" viewBox="0 0 36 36" aria-hidden="true">
-          <circle cx="18" cy="18" r="16" fill="none" stroke="currentColor" stroke-width="2" opacity=".28" />
-          <circle cx="18" cy="18" r="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-dasharray="28 100" />
-        </svg>
+        <!-- Ждём ответ станции: спиннер поверх обложки, иначе непонятно, что грузится. -->
+        <span v-if="pendingId === tiles[slot.index].id" class="wave-arc-pending">
+          <ClipSpinner />
+        </span>
       </span>
       <span class="wave-arc-name">{{ tiles[slot.index].name }}</span>
     </button>

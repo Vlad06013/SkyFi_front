@@ -1,8 +1,8 @@
 import { nextTick } from 'vue';
-import { mount } from '@vue/test-utils';
+import { flushPromises, mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { waveStationId, waveStationName } from '@/api/wave';
+import { waveStationId, waveStationName, waveStationPending, WAVE_STATION_DEFAULT } from '@/api/wave';
 import Home from '@/pages/Home/Home.vue';
 import { useOnlineStore } from '@/stores/online';
 import { usePlayerStore } from '@/stores/player';
@@ -55,6 +55,7 @@ describe('pages/Home — пилюля станции', () => {
   afterEach(() => {
     waveStationId.value = null;
     waveStationName.value = '';
+    waveStationPending.value = null;
   });
 
   it('показывается в волне и скрывается при игре избранного или плейлиста', async () => {
@@ -75,6 +76,42 @@ describe('pages/Home — пилюля станции', () => {
     player.state = { ...player.state, play_source: 'wave' };
     await nextTick();
     expect(wrapper.get('.wave-station').text()).toContain('Хиты');
+  });
+
+  it('сброс станции крестиком: сразу спиннер на обложке, откат при ошибке', async () => {
+    const { wrapper, player } = mountHome('wave');
+    waveStationId.value = 'user:hits';
+    waveStationName.value = 'Хиты';
+    let resolveSelect!: (ok: boolean) => void;
+    const select = vi
+      .spyOn(player, 'selectWaveStation')
+      .mockImplementation(() => new Promise((ok) => { resolveSelect = ok; }));
+    await nextTick();
+
+    await wrapper.get('.wave-station-x').trigger('click');
+
+    expect(select).toHaveBeenCalledWith(WAVE_STATION_DEFAULT);
+    // Оптимистично: пилюля сразу «Моя волна», спиннер на обложке крутится.
+    expect(waveStationName.value).toBe('Моя волна');
+    expect(waveStationPending.value).toBe(WAVE_STATION_DEFAULT);
+    expect(wrapper.get('.wave-disc').find('.clip-spinner').exists()).toBe(true);
+
+    resolveSelect(true);
+    await flushPromises();
+    expect(waveStationPending.value).toBeNull();
+    expect(wrapper.get('.wave-disc').find('.clip-spinner').exists()).toBe(false);
+
+    // Ошибка: подпись и выбор откатываются, спиннер гаснет.
+    waveStationId.value = 'user:hits';
+    waveStationName.value = 'Хиты';
+    await nextTick();
+    await wrapper.get('.wave-station-x').trigger('click');
+    expect(waveStationPending.value).toBe(WAVE_STATION_DEFAULT);
+    resolveSelect(false);
+    await flushPromises();
+    expect(waveStationPending.value).toBeNull();
+    expect(waveStationId.value).toBe('user:hits');
+    expect(waveStationName.value).toBe('Хиты');
   });
 
   it('в офлайне вне волны нет ни пилюли станции, ни кнопки возврата', async () => {

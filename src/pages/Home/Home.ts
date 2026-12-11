@@ -18,7 +18,7 @@ import { useResolvedClip } from '@/composables/useResolvedClip';
 import { clipBuffering, clipBufferPercent, clipFrameReady, clipSurface, resyncClipAttachment, setHomeClipHost } from '@/composables/useVideoPlayback';
 import { artistsLine, coverForContext, coverVar, sourceTitle, trackCover } from '@/lib/cover';
 import { flashPress } from '@/lib/press-flash';
-import { WAVE_STATION_DEFAULT, waveStationId, waveStationName } from '@/api/wave';
+import { WAVE_STATION_DEFAULT, waveStationId, waveStationName, waveStationPending } from '@/api/wave';
 import { resolveUrl } from '@/lib/endpoints';
 import SourceBadge from '@/components/SourceBadge/SourceBadge.vue';
 import WavePlasma from '@/components/WavePlasma/WavePlasma.vue';
@@ -42,8 +42,27 @@ export default defineComponent({
 
     function resetStation() {
       if (!stationCustom.value) return;
-      void player.selectWaveStation(WAVE_STATION_DEFAULT);
+      const prev = waveStationId.value;
+      const prevName = waveStationName.value;
+      // Оптимистично: пилюля и спиннеры (плитка в карусели, обложка)
+      // реагируют сразу, без него крестик выглядит мёртвым до ответа.
+      waveStationId.value = WAVE_STATION_DEFAULT;
+      waveStationName.value = 'Моя волна';
+      waveStationPending.value = WAVE_STATION_DEFAULT;
+      void player
+        .selectWaveStation(WAVE_STATION_DEFAULT)
+        .then((ok) => {
+          if (!ok) {
+            waveStationId.value = prev;
+            waveStationName.value = prevName;
+          }
+        })
+        .finally(() => {
+          if (waveStationPending.value === WAVE_STATION_DEFAULT) waveStationPending.value = null;
+        });
     }
+    /** Станция в переключении — спиннер на обложке диска, как в карусели. */
+    const stationSwitching = computed(() => waveStationPending.value !== null);
     const { togglePlay, openExpanded, skipNext, skipPrevious } = player;
     const { pair, trackLine, videoLine, trackLiked, videoLiked, liked, likeMenu, onHeart, closeLikeMenu, likeSide } =
       useResolvedClip();
@@ -379,6 +398,7 @@ export default defineComponent({
       showStation,
       stationCustom,
       resetStation,
+      stationSwitching,
       clipMode,
       clipChoices,
       clipChoiceId,

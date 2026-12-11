@@ -137,7 +137,7 @@
           >
           <CoverMark v-else-if="current && !homeFrame" />
           <SourceBadge v-if="current" :source="current.source_type" />
-          <ClipSpinner v-if="audioLoading || ((clipMode || clipActive) && clipBuffering)" :percent="clipBuffering ? clipBufferPercent : null" />
+          <ClipSpinner v-if="audioLoading || stationSwitching || ((clipMode || clipActive) && clipBuffering)" :percent="clipBuffering ? clipBufferPercent : null" />
         </div>
       </div>
       <div class="wave-name">

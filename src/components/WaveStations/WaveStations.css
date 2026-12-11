@@ -65,6 +65,29 @@
   animation: spin .8s linear infinite;
 }
 
+/* Ожидание ответа станции: тусклый кружок поверх обложки, спиннер
+   акцентным — заметно, какая плитка грузится. */
+.wave-arc-pending {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, .45);
+  color: var(--color-accent);
+  pointer-events: none;
+}
+
+.wave-arc-pending .clip-spinner {
+  color: var(--color-accent);
+}
+
+.wave-arc-pending .spin {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  background: transparent;
+  box-sizing: border-box;
+}
+
 .wave-arc-icon img {
   width: 68%;
   height: 68%;
