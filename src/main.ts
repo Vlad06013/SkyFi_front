@@ -1,4 +1,5 @@
 import { Capacitor } from '@capacitor/core';
+import { App as CapacitorApp } from '@capacitor/app';
 import { CapacitorUpdater } from '@capgo/capacitor-updater';
 import { createApp } from 'vue';
 import { createPinia } from 'pinia';
@@ -18,6 +19,7 @@ import { useAppStore } from '@/stores/app';
 import { useDevicesStore } from '@/stores/devices';
 import { useOnlineStore } from '@/stores/online';
 import { bindImageRetry } from '@/lib/image-retry';
+import { recordNetEvent } from '@/lib/net-log';
 import { initPushNotifications } from '@/lib/push';
 import { endpointReady } from '@/lib/endpoints';
 import { hydrateStreamCache } from '@/lib/stream-url-cache';
@@ -81,6 +83,11 @@ void useLayoutStore(pinia)
         // Session-scoped сервисы: presence устройства + сокеты (сокет же — источник онлайн-стейта).
         useDevicesStore(pinia).bindPresence();
         bindSessionRealtime();
+        // Жизненный цикл в журнале: разбор «что приложение делало в фоне»
+        // (закачка в фоне читается по событиям вокруг паузы/разблокировки).
+        void CapacitorApp.addListener('appStateChange', ({ isActive }) => {
+          recordNetEvent('app-state', isActive ? 'активно' : 'свернуто');
+        });
         online.setReconnectHandler(restartRealtime);
         // Свежесть сессии отдельно не проверяем: handshake сокета идёт с
         // токеном, а любой запрос с протухшим токеном → 401 → onUnauthorized

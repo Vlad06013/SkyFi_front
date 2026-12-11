@@ -6,6 +6,7 @@
             android:required="false" />
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <!-- Медиасессия плеера: уведомление и кнопки руля/гарнитуры (API 34+ требует отдельное разрешение) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />

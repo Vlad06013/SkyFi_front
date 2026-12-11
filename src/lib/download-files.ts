@@ -2,6 +2,7 @@ import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import { AUDIO_STALL_TIMEOUT_MS } from '@/api/audio';
 import { deleteDownloadFile, readDownloadFile, saveDownloadFile } from '@/lib/download-db';
+import { recordNetEvent } from '@/lib/net-log';
 import { getSession } from '@/lib/session';
 
 const playable = new Map<string, string>();
@@ -169,8 +170,14 @@ export async function downloadTrackFile(
       return (await Filesystem.stat({ path, directory: Directory.External })).size;
     } catch (cause) {
       await Filesystem.deleteFile({ path: part, directory: Directory.External }).catch(() => undefined);
+      const message = cause instanceof Error ? cause.message : String(cause);
+      const httpError = message.startsWith('HTTP ');
+      const willRetry = !signal.aborted && attempt < 1 && !httpError;
+      if (!signal.aborted) {
+        recordNetEvent('download-file', willRetry ? `ошибка, повтор: ${message}` : `отказ: ${message}`);
+      }
       if (signal.aborted || attempt >= 1) throw cause;
-      if (cause instanceof Error && cause.message.startsWith('HTTP ')) throw cause;
+      if (httpError) throw cause;
       // Сетевой сбой/сталл — одна вторая попытка с чистого листа.
     }
   }

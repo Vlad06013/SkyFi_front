@@ -23,7 +23,11 @@ export type NetEvent =
   /** Смена active_device_id в стейте плеера (кто активный — видно по деталям). */
   | 'active-device'
   /** Foreground-service закачки: старт/стоп/ошибка старта (баг 56). */
-  | 'download-svc';
+  | 'download-svc'
+  /** Файл закачки: ошибка с текстом (успехи видны по счётчику «скачать всё»). */
+  | 'download-file'
+  /** Жизненный цикл приложения: активно / свёрнуто / разблокировано. */
+  | 'app-state';
 
 export interface NetLogEntry {
   /** Момент события (Date.now()). */
@@ -104,6 +108,8 @@ const EVENT_LABELS: Record<NetEvent, string> = {
   presence: 'presence',
   'active-device': 'активное устройство',
   'download-svc': 'сервис закачки',
+  'download-file': 'файл закачки',
+  'app-state': 'приложение',
 };
 
 export function netEventLabel(event: NetEvent): string {

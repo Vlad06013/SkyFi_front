@@ -5,10 +5,12 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
 import android.os.IBinder;
+import android.os.PowerManager;
 
 import androidx.core.app.NotificationCompat;
 
@@ -30,6 +32,8 @@ public class DownloadService extends Service {
 
     private static boolean running = false;
 
+    private PowerManager.WakeLock wakeLock;
+
     static boolean isRunning() {
         return running;
     }
@@ -41,8 +45,29 @@ public class DownloadService extends Service {
             return START_NOT_STICKY;
         }
         running = true;
+        acquireWakeLock();
         startForegroundWithNotification();
         return START_NOT_STICKY;
+    }
+
+    /** Экран выключен — устройство засыпает и без блокировки потоки встают:
+     *  держим CPU пока идёт закачка (потолок 30 мин — страховка от утечки). */
+    private void acquireWakeLock() {
+        if (wakeLock != null && wakeLock.isHeld()) return;
+        PowerManager power = (PowerManager) getSystemService(Context.POWER_SERVICE);
+        if (power == null) return;
+        wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "skyfi:downloads");
+        wakeLock.acquire(30 * 60 * 1000L);
+    }
+
+    private void releaseWakeLock() {
+        if (wakeLock == null || !wakeLock.isHeld()) return;
+        try {
+            wakeLock.release();
+        } catch (RuntimeException ignored) {
+            /* уже отпущен системой */
+        }
+        wakeLock = null;
     }
 
     private void startForegroundWithNotification() {
@@ -72,12 +97,19 @@ public class DownloadService extends Service {
 
     private void stopDownloads() {
         running = false;
+        releaseWakeLock();
         if (Build.VERSION.SDK_INT >= 24) {
             stopForeground(STOP_FOREGROUND_REMOVE);
         } else {
             stopForeground(true);
         }
         stopSelf();
+    }
+
+    @Override
+    public void onDestroy() {
+        releaseWakeLock();
+        super.onDestroy();
     }
 
     private void ensureChannel() {
