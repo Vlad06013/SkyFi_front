@@ -21,7 +21,9 @@ export type NetEvent =
   /** Presence устройства: подписка/отписка device.{uuid}, device.disconnected. */
   | 'presence'
   /** Смена active_device_id в стейте плеера (кто активный — видно по деталям). */
-  | 'active-device';
+  | 'active-device'
+  /** Foreground-service закачки: старт/стоп/ошибка старта (баг 56). */
+  | 'download-svc';
 
 export interface NetLogEntry {
   /** Момент события (Date.now()). */
@@ -101,6 +103,7 @@ const EVENT_LABELS: Record<NetEvent, string> = {
   probe: 'стартовый зонд',
   presence: 'presence',
   'active-device': 'активное устройство',
+  'download-svc': 'сервис закачки',
 };
 
 export function netEventLabel(event: NetEvent): string {
