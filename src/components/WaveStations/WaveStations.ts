@@ -11,13 +11,13 @@ import type { WaveStation, WaveStationsPayload } from '@/types';
 const GAP = 14;
 /** Почти прямая: на краю экрана уход всего на столько пикселей. */
 const BOW = 18;
-/** Палец на одну плитку сдвигает ленту сильнее, чем на одну плитку. */
-const DRAG_GAIN = 2.2;
+/** Лента идёт 1:1 за пальцем — плитка под пальцем не убегает от него. */
+const DRAG_GAIN = 1;
 /** Окно последних отсчётов, по которому считаем скорость отпускания. */
 const FLICK_WINDOW_MS = 90;
 /** Сколько миллисекунд скорости превращаем в дополнительный докрут. */
-const FLICK_MS = 150;
-const FLICK_MAX = 4;
+const FLICK_MS = 240;
+const FLICK_MAX = 6;
 
 /** Позиция ленты после сдвига пальца на deltaPx. stepPx — ширина одной плитки. */
 export function draggedRot(start: number, deltaPx: number, stepPx: number): number {

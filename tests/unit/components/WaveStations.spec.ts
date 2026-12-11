@@ -86,14 +86,18 @@ describe('WaveStations', () => {
     expect(wrapper.get('[aria-pressed="true"]').text()).toContain('Моя волна');
   });
 
-  it('сдвиг пальца обгоняет плитку, резкий свайп докручивает ленту', () => {
-    expect(draggedRot(0, 100, 100)).toBeCloseTo(-2.2);
-    expect(Math.abs(draggedRot(0, 100, 100))).toBeGreaterThan(1);
+  it('лента идёт 1:1 за пальцем, резкий свайп докручивает сильнее', () => {
+    expect(draggedRot(0, 100, 100)).toBeCloseTo(-1);
+    expect(Math.abs(draggedRot(0, 100, 100))).toBeLessThanOrEqual(1);
     expect(flickTiles(0)).toBe(0);
-    expect(flickTiles(2.2 / 60)).toBe(4);
-    expect(flickTiles(-2.2 / 60)).toBe(-4);
-    expect(flickTiles(0.2 / 150)).toBeCloseTo(0.2);
+    expect(flickTiles(2.2 / 60)).toBe(6);
+    expect(flickTiles(-2.2 / 60)).toBe(-6);
+    expect(flickTiles(0.2 / 150)).toBeCloseTo(0.32);
   });
+
+  function stepPxOf() {
+    return arcMetrics(320, 800, true).step;
+  }
 
   async function swipeSideWheel(release: 'up' | 'cancel', pauseMs: number) {
     document.documentElement.dataset.layout = 'car';
@@ -114,7 +118,7 @@ describe('WaveStations', () => {
     const { wrapper } = mountStations();
     await flushPromises();
     const arc = wrapper.get('.wave-arc');
-    const step = arcMetrics(320, 800, true).step;
+    const step = stepPxOf();
     const currentRot = () => {
       const slot = wrapper.vm.slots[0];
       return Number(slot.key) - (slot.y - 400 + slot.icon / 2) / step;
@@ -123,11 +127,13 @@ describe('WaveStations', () => {
     const startRot = currentRot();
     await arc.trigger('pointerdown', { pointerId: 1, button: 0, clientY: 400 });
     now = 1016;
-    await arc.trigger('pointermove', { pointerId: 1, clientY: 260 });
-    expect((currentRot() - startRot) * step).toBeCloseTo(140 * 2.2, 1);
+    // 130px — не целое число плиток (шаг 70): посадка на плитку отрабатывает.
+    await arc.trigger('pointermove', { pointerId: 1, clientY: 270 });
+    // 1:1: сдвиг пальца на 130px двигает ленту ровно на 130px.
+    expect((currentRot() - startRot) * step).toBeCloseTo(130, 1);
 
     now = 1020 + pauseMs;
-    await arc.trigger(release === 'up' ? 'pointerup' : 'pointercancel', { pointerId: 1, clientY: 260 });
+    await arc.trigger(release === 'up' ? 'pointerup' : 'pointercancel', { pointerId: 1, clientY: 270 });
     now += 1000;
     frame?.(now);
     await wrapper.vm.$nextTick();
@@ -138,14 +144,16 @@ describe('WaveStations', () => {
 
   it('резкий свайп по вертикальному колесу докручивает после отпускания', async () => {
     const moved = await swipeSideWheel('up', 0);
-    expect(moved).toBeGreaterThan(140 * 2.2 + 100);
+    // 130px драг + инерция минимум на две плитки сверх драга.
+    expect(moved).toBeGreaterThan(130 + stepPxOf());
   });
 
   it('пауза перед отпусканием и pointercancel не дают лишнего докрута', async () => {
     const paused = await swipeSideWheel('up', 200);
-    expect(paused).toBeCloseTo(280, 0);
+    // Без инерции лента только досаживается до ближайшей целой плитки (2 шага от 130px).
+    expect(paused).toBeCloseTo(stepPxOf() * 2, -1);
     const cancelled = await swipeSideWheel('cancel', 0);
-    expect(cancelled).toBeCloseTo(280, 0);
+    expect(cancelled).toBeCloseTo(stepPxOf() * 2, -1);
   });
 
   it('колесо почти прямое и строки не накладываются', () => {
