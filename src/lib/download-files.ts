@@ -1,5 +1,6 @@
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import { Directory, Filesystem } from '@capacitor/filesystem';
+import { AUDIO_STALL_TIMEOUT_MS } from '@/api/audio';
 import { deleteDownloadFile, readDownloadFile, saveDownloadFile } from '@/lib/download-db';
 import { getSession } from '@/lib/session';
 
@@ -113,16 +114,19 @@ export async function openDownload(path: string, mime: string): Promise<string |
 }
 
 /**
- * Трек целиком в файл (POST снапшотом, api.md §7). На телефоне шлём
- * CapacitorHttp: нативный стек вне пула соединений WebView (XHR-закачка
- * десятков мегабайт встаёт в общую очередь и глушит зонд, heartbeat и API —
- * приложение уходило в офлайн ровно на время скачивания). Filesystem
- * .downloadFile здесь не подходит: в его нативном коде тело запроса не
- * пишется вообще (поля data нет), POST уходил пустым и бэк отвечал 422.
+ * Трек целиком в файл (POST снапшотом, api.md §7) — нативный транспорт
+ * закачки на телефоне. Байты идут нативным потоком плагина, вне WebView:
+ * XHR-закачка встаёт, как только приложение сворачивается (рендерер
+ * скрыт — прогресс не течёт и кадр не крутится), и оживает только по
+ * возврату в приложение (баг 56). Платим процентом: CapacitorHttp не
+ * шлёт прогресс по байтам — индикатор на строке крутится «вслепую»,
+ * до финального размера. В браузере закачка идёт axios-путём
+ * (`fetchAudioFile`) — там фона нет, зато процент честный.
  * Во временный `.part`: обрыв не оставляет файл, который стор считал бы
- * скачанным. Прогресс по байтам плагин не шлёт — отчёт одним финальным
- * вызовом. Отмена по signal не рвёт нативный запрос (плагин не умеет):
- * файл докачивается фоном и выбрасывается.
+ * скачанным. Сталл как у axios-пути: тишина в канале AUDIO_STALL_TIMEOUT_MS
+ * (readTimeout) → обрыв и одна повторная попытка; HTTP-статусы (4xx/5xx)
+ * ретрая не дают. Отмена по signal нативный запрос не рвёт (плагин не
+ * умеет): файл докачивается фоном и выбрасывается.
  * @returns размер сохранённого файла в байтах.
  */
 export async function downloadTrackFile(
@@ -130,41 +134,45 @@ export async function downloadTrackFile(
   data: unknown,
   path: string,
   signal: AbortSignal,
-  onProgress?: (loaded: number, total: number) => void,
 ): Promise<number> {
   if (signal.aborted) throw new DOMException('aborted', 'AbortError');
   const stored = await getSession();
   const part = `${path}.part`;
-  try {
-    const response = await CapacitorHttp.request({
-      method: 'POST',
-      url,
-      data,
-      headers: {
-        'Content-Type': 'application/json',
-        ...(stored?.token ? { Authorization: `Bearer ${stored.token}` } : {}),
-      },
-      responseType: 'arraybuffer',
-    });
-    if (signal.aborted) throw new DOMException('aborted', 'AbortError');
-    if (response.status < 200 || response.status >= 300) {
-      throw new Error(`HTTP ${response.status}: ${errorBodyText(response.data)}`);
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      const response = await CapacitorHttp.request({
+        method: 'POST',
+        url,
+        data,
+        connectTimeout: 15_000,
+        readTimeout: AUDIO_STALL_TIMEOUT_MS,
+        headers: {
+          'Content-Type': 'application/json',
+          ...(stored?.token ? { Authorization: `Bearer ${stored.token}` } : {}),
+        },
+        responseType: 'arraybuffer',
+      });
+      if (signal.aborted) throw new DOMException('aborted', 'AbortError');
+      if (response.status < 200 || response.status >= 300) {
+        throw new Error(`HTTP ${response.status}: ${errorBodyText(response.data)}`);
+      }
+      // Нативно arraybuffer возвращается base64-строкой — прямо в writeFile,
+      // без кодирования на главном потоке JS (оно вешало плазму, баг 46).
+      await Filesystem.writeFile({
+        path: part,
+        data: response.data as string,
+        directory: Directory.External,
+        recursive: true,
+      });
+      await Filesystem.rename({ from: part, to: path, directory: Directory.External, toDirectory: Directory.External });
+      forgetPlayable(path);
+      return (await Filesystem.stat({ path, directory: Directory.External })).size;
+    } catch (cause) {
+      await Filesystem.deleteFile({ path: part, directory: Directory.External }).catch(() => undefined);
+      if (signal.aborted || attempt >= 1) throw cause;
+      if (cause instanceof Error && cause.message.startsWith('HTTP ')) throw cause;
+      // Сетевой сбой/сталл — одна вторая попытка с чистого листа.
     }
-    // Нативно arraybuffer возвращается base64-строкой — прямо в writeFile.
-    await Filesystem.writeFile({
-      path: part,
-      data: response.data as string,
-      directory: Directory.External,
-      recursive: true,
-    });
-    await Filesystem.rename({ from: part, to: path, directory: Directory.External, toDirectory: Directory.External });
-    forgetPlayable(path);
-    const size = (await Filesystem.stat({ path, directory: Directory.External })).size;
-    onProgress?.(size, size);
-    return size;
-  } catch (cause) {
-    await Filesystem.deleteFile({ path: part, directory: Directory.External }).catch(() => undefined);
-    throw cause;
   }
 }
 

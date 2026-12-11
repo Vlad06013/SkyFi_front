@@ -1,15 +1,24 @@
 import { effect } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Capacitor } from '@capacitor/core';
 import { fetchAudioFile } from '@/api/audio';
 import { loadDownloadDb, saveTrackRecord } from '@/lib/download-db';
-import { openDownload, saveCoverFromUrl, writeDownload } from '@/lib/download-files';
+import { downloadTrackFile, openDownload, saveCoverFromUrl, writeDownload } from '@/lib/download-files';
 import { useDownloadsStore } from '@/stores/downloads';
 import type { TrackSnapshot } from '@/types';
 
+vi.mock('@capacitor/core', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@capacitor/core')>();
+  return {
+    ...original,
+    Capacitor: { ...original.Capacitor, isNativePlatform: vi.fn(() => false) },
+  };
+});
 vi.mock('@/api/audio', () => ({ fetchAudioFile: vi.fn() }));
 vi.mock('@/lib/endpoints', () => ({ resolveUrl: (url?: string | null) => url ?? '' }));
 vi.mock('@/lib/download-files', () => ({
+  downloadTrackFile: vi.fn(),
   openDownload: vi.fn(),
   removeDownload: vi.fn().mockResolvedValue(undefined),
   saveCoverFromUrl: vi.fn(),
@@ -44,6 +53,9 @@ describe('stores/downloads — индекс скачанных', () => {
   beforeEach(() => {
     vi.mocked(loadDownloadDb).mockResolvedValue({ tracks: [], collections: [], links: [] });
     vi.mocked(fetchAudioFile).mockResolvedValue(new ArrayBuffer(16));
+    vi.mocked(downloadTrackFile).mockReset();
+    vi.mocked(downloadTrackFile).mockResolvedValue(16);
+    vi.mocked(Capacitor.isNativePlatform).mockReturnValue(false);
     vi.mocked(saveCoverFromUrl).mockResolvedValue('image/jpeg');
     vi.mocked(openDownload).mockResolvedValue('blob:cover');
     vi.stubGlobal(
@@ -60,6 +72,40 @@ describe('stores/downloads — индекс скачанных', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it('на телефоне файл качает нативный запрос, не axios', async () => {
+    vi.mocked(Capacitor.isNativePlatform).mockReturnValue(true);
+    vi.mocked(downloadTrackFile).mockResolvedValue(1234);
+    setActivePinia(createPinia());
+    const downloads = useDownloadsStore();
+    await downloads.hydrate();
+    const snap = track('native1');
+
+    await downloads.downloadTrack(snap);
+
+    expect(downloadTrackFile).toHaveBeenCalledTimes(1);
+    expect(downloadTrackFile).toHaveBeenCalledWith(expect.any(String), snap, expect.any(String), expect.any(AbortSignal));
+    expect(fetchAudioFile).not.toHaveBeenCalled();
+    expect(writeDownload).not.toHaveBeenCalled();
+    expect(saveTrackRecord).toHaveBeenCalledWith(
+      expect.objectContaining({ key: 'track:yandex_music:native1', bytes: 1234 }),
+    );
+    expect(downloads.isDownloaded(snap)).toBe(true);
+  });
+
+  it('веб качает через axios и пишет файл writeDownload', async () => {
+    setActivePinia(createPinia());
+    const downloads = useDownloadsStore();
+    await downloads.hydrate();
+    const snap = track('web1');
+
+    await downloads.downloadTrack(snap);
+
+    expect(downloadTrackFile).not.toHaveBeenCalled();
+    expect(fetchAudioFile).toHaveBeenCalledTimes(1);
+    expect(writeDownload).toHaveBeenCalledTimes(1);
+    expect(downloads.isDownloaded(snap)).toBe(true);
   });
 
   it('завершение закачки обновляет только свой ключ, не пересчитывая чужие строки', async () => {

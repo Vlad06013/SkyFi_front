@@ -77,6 +77,11 @@ export function setApiBaseUrl(url: string): void {
   instance.defaults.baseURL = url;
 }
 
+/** Абсолютный адрес эндпоинта для нативных запросов вне axios (CapacitorHttp). */
+export function apiAbsoluteUrl(path: string): string {
+  return `${String(instance.defaults.baseURL).replace(/\/*$/, '')}/${path.replace(/^\/+/, '')}`;
+}
+
 instance.interceptors.request.use(async (config) => {
   if (offlineGate()) throw new ApiError(null, 'offline', 'Нет соединения.');
   const stored = await getSession();

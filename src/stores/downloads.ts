@@ -1,7 +1,9 @@
 import axios from 'axios';
 import { defineStore } from 'pinia';
 import { computed, reactive, ref, watch } from 'vue';
+import { Capacitor } from '@capacitor/core';
 import { fetchAudioFile } from '@/api/audio';
+import { apiAbsoluteUrl } from '@/api/http';
 import { fetchEntityDetails } from '@/api/details';
 import { clearLocalCover, coverSize, setLocalCover } from '@/lib/cover';
 import { resolveUrl } from '@/lib/endpoints';
@@ -17,7 +19,7 @@ import {
   type LinkRecord,
   type TrackRecord,
 } from '@/lib/download-db';
-import { openDownload, removeDownload, saveCoverFromUrl, writeDownload } from '@/lib/download-files';
+import { downloadTrackFile, openDownload, removeDownload, saveCoverFromUrl, writeDownload } from '@/lib/download-files';
 import { collectionPercent, savedCollection } from '@/lib/collection-progress';
 import { collectionSearchQuery, searchDownloads, trackSearchQuery } from '@/lib/download-search';
 import { coverFilePath, entityKey, isCollection, linkId, trackFilePath, type CollectionSnapshot } from '@/lib/download-keys';
@@ -326,15 +328,20 @@ export const useDownloadsStore = defineStore('downloads', () => {
       const fileSignal = bindStop(signal);
       const path = trackFilePath(snapshot);
       let size = 0;
-      // Прогресс по байтам отдаёт ответ с Content-Length (api.md §7) —
-      // на нативе тот же axios-путь, что и в вебе: нативный CapacitorHttp
-      // прогресс не шлёт, спиннер стоял пустым.
-      const bytes = await fetchAudioFile(snapshot, fileSignal, (loaded, total) => {
-        size = loaded;
-        markBytes(key, loaded, total);
-      });
-      if (fileSignal.aborted) aborted();
-      await writeDownload(path, bytes, 'audio/mpeg');
+      if (Capacitor.isNativePlatform()) {
+        // Нативный CapacitorHttp: закачка идёт в фоне, пока WebView-запрос
+        // встаёт на скрытом рендере (баг 56). Процента по байтам нет —
+        // индикатор крутится «вслепую», размер берём из stat файла.
+        size = await downloadTrackFile(apiAbsoluteUrl('audio/file'), snapshot, path, fileSignal);
+      } else {
+        // Прогресс по байтам отдаёт ответ с Content-Length (api.md §7).
+        const bytes = await fetchAudioFile(snapshot, fileSignal, (loaded, total) => {
+          size = loaded;
+          markBytes(key, loaded, total);
+        });
+        if (fileSignal.aborted) aborted();
+        await writeDownload(path, bytes, 'audio/mpeg');
+      }
       const row: TrackRecord = {
         key,
         snapshot,
