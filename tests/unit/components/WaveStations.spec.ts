@@ -28,6 +28,7 @@ vi.mock('@/api/wave', async () => {
     waveStationId: ref<string | null>(null),
     waveStationName: ref(''),
     waveStationPending: ref<string | null>(null),
+    waveStationEpoch: ref(0),
   };
 });
 
@@ -272,6 +273,40 @@ describe('WaveStations', () => {
     expect(select).toHaveBeenCalledWith('activity:workout');
     expect(waveStationId.value).toBe('activity:workout');
     expect(wrapper.get('[aria-pressed="true"]').text()).toContain('Тренируюсь');
+  });
+
+  it('тап по следующей станции во время загрузки переключает сразу', async () => {
+    const { wrapper, select } = mountStations();
+    let resolveFirst!: (ok: boolean) => void;
+    let resolveSecond!: (ok: boolean) => void;
+    select
+      .mockImplementationOnce(() => new Promise<boolean>((resolve) => { resolveFirst = resolve; }))
+      .mockImplementationOnce(() => new Promise<boolean>((resolve) => { resolveSecond = resolve; }));
+    await flushPromises();
+
+    const reshuffle = wrapper.findAll('.wave-arc-item').find((button) => button.text().includes('Встряхнуть'))!;
+    const workout = wrapper.findAll('.wave-arc-item').find((button) => button.text().includes('Тренируюсь'))!;
+
+    await reshuffle.trigger('click');
+    expect(select).toHaveBeenCalledWith('diversity:reshuffle');
+    expect(waveStationPending.value).toBe('diversity:reshuffle');
+
+    // Первый выбор ещё летит — второй тап не ждёт его и переключает сразу
+    await workout.trigger('click');
+    expect(select).toHaveBeenCalledTimes(2);
+    expect(select).toHaveBeenLastCalledWith('activity:workout');
+    expect(waveStationPending.value).toBe('activity:workout');
+
+    // Устаревший отказ не снимает чужой спиннер и не откатывает выбор
+    resolveFirst(false);
+    await flushPromises();
+    expect(waveStationPending.value).toBe('activity:workout');
+    expect(waveStationId.value).toBe('activity:workout');
+
+    resolveSecond(true);
+    await flushPromises();
+    expect(waveStationPending.value).toBeNull();
+    expect(waveStationId.value).toBe('activity:workout');
   });
 
   it('неудачная смена возвращает подсветку и не скроллит', async () => {

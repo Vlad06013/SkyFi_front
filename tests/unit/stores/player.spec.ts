@@ -2632,10 +2632,34 @@ describe('stores/player: станции волны', () => {
     const ok = await player.selectWaveStation('activity:workout');
 
     expect(ok).toBe(true);
-    expect(waveApi.postWaveStation).toHaveBeenCalledWith('activity:workout', expect.any(Object));
+    expect(waveApi.postWaveStation).toHaveBeenCalledWith('activity:workout', expect.any(Object), expect.any(AbortSignal));
     expect(playSnapshotMock).toHaveBeenCalledTimes(1);
     expect(playSnapshotMock.mock.calls[0]?.[0]).toMatchObject({ source_id: 'fresh' });
     expect(playSnapshotMock.mock.calls[0]?.[1]).toBe('wave');
+  });
+
+  it('новый выбор обрывает ещё летящий POST прежнего и включается сразу', async () => {
+    const player = readyPlayer();
+    let firstSignal: AbortSignal | undefined;
+    vi.spyOn(waveApi, 'postWaveStation')
+      .mockImplementationOnce((_id: string, _fields?: unknown, signal?: AbortSignal) => {
+        firstSignal = signal;
+        return new Promise((_, reject) => {
+          signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+        });
+      })
+      .mockResolvedValueOnce([{ ...track, played: false }] as never);
+
+    const stale = player.selectWaveStation('activity:workout');
+    const fresh = await player.selectWaveStation('user:hits');
+
+    expect(firstSignal?.aborted).toBe(true);
+    expect(fresh).toBe(true);
+    expect(await stale).toBe(false);
+    // Звук включился один раз — по новому окну; обрыв не тостит
+    expect(playSnapshotMock).toHaveBeenCalledTimes(1);
+    expect(playSnapshotMock.mock.calls[0]?.[0]).toMatchObject({ source_id: track.source_id });
+    expect(useToastStore().toast).toBeNull();
   });
 
   it('окно без непрослушанных не запускает трек, станция всё равно включена', async () => {

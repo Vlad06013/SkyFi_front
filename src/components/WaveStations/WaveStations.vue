@@ -3,7 +3,7 @@
     v-show="catalog"
     ref="root"
     class="wave-arc"
-    :class="{ 'is-ready': ready, 'is-busy': busy, 'is-drag': dragging, 'is-stack': stackLabels }"
+    :class="{ 'is-ready': ready, 'is-drag': dragging, 'is-stack': stackLabels }"
     @pointerdown="onPointerDown"
     @pointermove="onPointerMove"
     @pointerup="onPointerUp"
@@ -18,7 +18,6 @@
       type="button"
       :style="styleFor(slot)"
       :aria-pressed="tiles[slot.index].id === currentId"
-      :disabled="busy"
       @click="onItemClick(tiles[slot.index], slot.index)"
     >
       <span class="wave-arc-mark">

@@ -1,6 +1,6 @@
 import { computed, defineComponent, nextTick, onBeforeUnmount, onMounted, ref, watch, type CSSProperties } from 'vue';
 import { ApiError } from '@/api/http';
-import { fetchWaveStations, waveStationId, waveStationName, waveStationPending } from '@/api/wave';
+import { fetchWaveStations, waveStationEpoch, waveStationId, waveStationName, waveStationPending } from '@/api/wave';
 import ClipSpinner from '@/components/ClipSpinner/ClipSpinner.vue';
 import { usePageRefresh } from '@/composables/usePageRefresh';
 import { resolveUrl } from '@/lib/endpoints';
@@ -137,7 +137,6 @@ export default defineComponent({
     const yandex = useYandexStore();
     const player = usePlayerStore();
     const catalog = ref<WaveStationsPayload | null>(null);
-    const busy = ref(false);
     /** Спиннер ждущей плитки — общий стейт: его же ставит сброс станции крестиком. */
     const pendingId = waveStationPending;
     const broken = ref<Record<string, true>>({});
@@ -359,10 +358,11 @@ export default defineComponent({
     }
 
     async function pick(tile: WaveStation) {
-      if (busy.value) return;
+      // Глушить тапы busy нельзя: новый выбор обрывает летящий POST
+      // прежнего и переключает сразу (баг: «пока грузится — не переключить»).
+      const epoch = ++waveStationEpoch.value;
       const prev = waveStationId.value;
       const prevName = waveStationName.value;
-      busy.value = true;
       pendingId.value = tile.id;
       waveStationId.value = tile.id;
       waveStationName.value = tile.name;
@@ -370,9 +370,13 @@ export default defineComponent({
       try {
         ok = await player.selectWaveStation(tile.id);
       } finally {
-        busy.value = false;
-        pendingId.value = null;
+        // Перебит более новым выбором — состоянием владеет он, чужой
+        // finally спиннер не снимает и откат не делает.
+        if (epoch === waveStationEpoch.value) {
+          pendingId.value = null;
+        }
       }
+      if (epoch !== waveStationEpoch.value) return;
       if (!ok) {
         waveStationId.value = prev;
         waveStationName.value = prevName;
@@ -448,7 +452,6 @@ export default defineComponent({
     return {
       root,
       catalog,
-      busy,
       pendingId,
       ready,
       dragging,

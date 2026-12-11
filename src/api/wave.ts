@@ -12,6 +12,10 @@ export const waveStationId = ref<string | null>(null);
 export const waveStationName = ref('');
 /** Станция в переключении — под неё спиннер в карусели и на обложке главной. */
 export const waveStationPending = ref<string | null>(null);
+/** Поколение переключения: каждый новый выбор бампает. Чужой finally
+ *  (запрос, перебитый более новым тапом) не снимает чужой спиннер
+ *  и не откатывает чужое оптимистичное состояние. */
+export const waveStationEpoch = ref(0);
 
 /**
  * Окно волны целиком (api.md §14): сервер — источник истины ротации.
@@ -42,8 +46,15 @@ export function isWaveTrackPlayed(snapshot: AnySnapshot) {
 
 function absorbWave(payload: WavePayload): WaveItem[] {
   rememberWavePlayed(payload.snapshots);
-  if (payload.station?.id) waveStationId.value = payload.station.id;
-  if (payload.station?.name) waveStationName.value = payload.station.name;
+  // Пока идёт переключение станции (pending стоит), окно с сервера
+  // отражает ЕЩЁ старую станцию: новый POST ещё не применился, а ротация
+  // старой уже шлёт wave.updated → GET /wave «догоняет» пилюлей прежнюю
+  // станцию посреди переключения. Именем владеет оптимистичный выбор;
+  // свой же ответ нового POST пропускаем — там то же имя, что на плитке.
+  if (!waveStationPending.value) {
+    if (payload.station?.id) waveStationId.value = payload.station.id;
+    if (payload.station?.name) waveStationName.value = payload.station.name;
+  }
   return payload.snapshots;
 }
 
@@ -56,11 +67,14 @@ export function fetchWaveStations() {
   return http.get<WaveStationsPayload>('wave/stations');
 }
 
-/** Смена станции: чипы сбрасываются, цепочка треков заменяется. Ответ — то же окно, что GET /wave. */
-export function postWaveStation(stationId: string, fields?: EchoFields) {
-  return http
-    .post<WavePayload>('wave/station', { station_id: stationId, ...fields })
-    .then(absorbWave);
+/** Смена станции: чипы сбрасываются, цепочка треков заменяется. Ответ — то же окно, что GET /wave.
+ * signal обрывает устаревший выбор: новый тап по станции отменяет ещё летящий POST. */
+export function postWaveStation(stationId: string, fields?: EchoFields, signal?: AbortSignal) {
+  const body = { station_id: stationId, ...fields };
+  const request = signal
+    ? http.post<WavePayload>('wave/station', body, { signal })
+    : http.post<WavePayload>('wave/station', body);
+  return request.then(absorbWave);
 }
 
 /** Реакция ротации (api.md §14). batch_id бэк берёт из окна сам. */

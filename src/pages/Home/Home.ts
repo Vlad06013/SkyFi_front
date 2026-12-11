@@ -18,7 +18,7 @@ import { useResolvedClip } from '@/composables/useResolvedClip';
 import { clipBuffering, clipBufferPercent, clipFrameReady, clipSurface, resyncClipAttachment, setHomeClipHost } from '@/composables/useVideoPlayback';
 import { artistsLine, coverForContext, coverVar, sourceTitle, trackCover } from '@/lib/cover';
 import { flashPress } from '@/lib/press-flash';
-import { WAVE_STATION_DEFAULT, waveStationId, waveStationName, waveStationPending } from '@/api/wave';
+import { WAVE_STATION_DEFAULT, waveStationEpoch, waveStationId, waveStationName, waveStationPending } from '@/api/wave';
 import { resolveUrl } from '@/lib/endpoints';
 import SourceBadge from '@/components/SourceBadge/SourceBadge.vue';
 import WavePlasma from '@/components/WavePlasma/WavePlasma.vue';
@@ -42,23 +42,28 @@ export default defineComponent({
 
     function resetStation() {
       if (!stationCustom.value) return;
+      const epoch = ++waveStationEpoch.value;
       const prev = waveStationId.value;
       const prevName = waveStationName.value;
       // Оптимистично: пилюля и спиннеры (плитка в карусели, обложка)
       // реагируют сразу, без него крестик выглядит мёртвым до ответа.
+      // Эпоха: перебитый более новым выбором сброс не откатывает и чужой
+      // pending не трогает (баг: тап по станции не ждал ответа прежней).
       waveStationId.value = WAVE_STATION_DEFAULT;
       waveStationName.value = 'Моя волна';
       waveStationPending.value = WAVE_STATION_DEFAULT;
       void player
         .selectWaveStation(WAVE_STATION_DEFAULT)
         .then((ok) => {
-          if (!ok) {
+          if (!ok && epoch === waveStationEpoch.value) {
             waveStationId.value = prev;
             waveStationName.value = prevName;
           }
         })
         .finally(() => {
-          if (waveStationPending.value === WAVE_STATION_DEFAULT) waveStationPending.value = null;
+          if (epoch === waveStationEpoch.value && waveStationPending.value === WAVE_STATION_DEFAULT) {
+            waveStationPending.value = null;
+          }
         });
     }
     /** Станция в переключении — спиннер на обложке диска, как в карусели. */

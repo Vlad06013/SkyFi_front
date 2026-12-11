@@ -529,10 +529,18 @@ export const usePlayerStore = defineStore('player', () => {
   /**
    * Плитка или «Встряхнуть». Сервер заменяет цепочку; играем её так же,
    * как вход в волну. false — команда не прошла, подсветку плитки надо вернуть.
+   * Каждый выбор обрывает ещё летящий POST прежнего: тап по следующей
+   * станции не ждёт ответа текущей (баг: «пока грузится — не переключить»).
    */
+  let stationAbort: AbortController | null = null;
+
   async function selectWaveStation(stationId: string): Promise<boolean> {
+    stationAbort?.abort();
+    const controller = new AbortController();
+    stationAbort = controller;
     try {
-      const items = await withDevice((fields) => waveApi.postWaveStation(stationId, fields));
+      const items = await withDevice((fields) => waveApi.postWaveStation(stationId, fields, controller.signal));
+      if (stationAbort !== controller) return false;
       if (!items) {
         toastUnregistered();
         return false;
@@ -540,6 +548,8 @@ export const usePlayerStore = defineStore('player', () => {
       await playWaveWindow(items);
       return true;
     } catch (cause) {
+      // Перебит более новым выбором — тихо: состоянием уже владеет он.
+      if (controller.signal.aborted) return false;
       toastError(cause, 'Не удалось включить станцию');
       return false;
     }
