@@ -10,7 +10,7 @@ html[data-layout='car'] {
   --app-pad-x: 20px;
   --app-pad-top: 12px;
   --app-pad-bottom: 10px;
-  --thumb-size: 72px;
+  --thumb-size: 56px;
   --hero-size: 280px;
   --hero-round: 200px;
   --wave-cover-size: min(34dvh, 272px);
@@ -85,7 +85,7 @@ html[data-layout='car'] .wave-controls .fab svg {
 
 html[data-layout='car'] .track-row,
 html[data-layout='car'] .pl-row {
-  padding: 14px 8px;
+  padding: 5px 8px;
   gap: 14px;
 }
 
@@ -108,17 +108,17 @@ html[data-layout='car'] .track-dur {
 }
 
 html[data-layout='car'] .mini-player {
-  padding: 12px 14px;
+  padding: 8px 12px;
 }
 
 html[data-layout='car'] .mini-player .fab.small {
-  width: 56px;
-  height: 56px;
+  width: 48px;
+  height: 48px;
 }
 
 html[data-layout='car'] .mini-player .fab.small svg {
-  width: 26px;
-  height: 26px;
+  width: 22px;
+  height: 22px;
 }
 
 html[data-layout='car'] .wave-disc.is-idle {
