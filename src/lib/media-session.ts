@@ -3,6 +3,8 @@ import { MediaSession } from '@capgo/capacitor-media-session';
 import type { ActionHandler, MediaSessionAction, MediaSessionPlaybackState } from '@capgo/capacitor-media-session';
 import { watch } from 'vue';
 import { artistsLine, snapshotCover } from '@/lib/cover';
+import { noteMediaScrub, stopMediaScrub } from '@/lib/media-scrub';
+import { hardwareSkip } from '@/lib/media-keys';
 import { usePlayerStore } from '@/stores/player';
 
 /**
@@ -10,7 +12,9 @@ import { usePlayerStore } from '@/stores/player';
  * foreground-service с уведомлением — без него система душит WebView
  * в фоне и музыка встаёт на паузу при сворачивании. Метаданные, состояние
  * и позиция зеркалятся из стора; кнопки уведомления/локскрина ведут в те
- * же команды, что медиа-клавиши (media-keys). В браузере — no-op.
+ * же команды, что медиа-клавиши (media-keys). Удержание next/prev на руле
+ * приходит потоком seekforward/seekbackward — это перемотка (media-scrub).
+ * В браузере — no-op.
  */
 export function bindMediaSession() {
   if (!Capacitor.isNativePlatform()) return;
@@ -18,11 +22,21 @@ export function bindMediaSession() {
 
   const on = (action: MediaSessionAction, run: ActionHandler) =>
     void MediaSession.setActionHandler({ action }, run).catch(() => undefined);
-  on('play', () => void player.hardwareTransport('play'));
-  on('pause', () => void player.hardwareTransport('pause'));
-  on('nexttrack', () => player.skipNext());
-  on('previoustrack', () => void player.skipPrevious());
+  on('play', () => {
+    stopMediaScrub();
+    void player.hardwareTransport('play');
+  });
+  on('pause', () => {
+    stopMediaScrub();
+    void player.hardwareTransport('pause');
+  });
+  on('nexttrack', () => hardwareSkip('next'));
+  on('previoustrack', () => hardwareSkip('prev'));
+  // Удержание кнопок руля: система шлёт поток FF/REW — крутим перемотку.
+  on('seekforward', () => noteMediaScrub(1));
+  on('seekbackward', () => noteMediaScrub(-1));
   on('seekto', (details) => {
+    stopMediaScrub();
     if (typeof details.seekTime === 'number') player.seek(details.seekTime);
   });
 

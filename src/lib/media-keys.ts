@@ -1,4 +1,5 @@
 import { usePlayerStore } from '@/stores/player';
+import { noteMediaScrub, stopMediaScrub } from '@/lib/media-scrub';
 
 /** Наши play/pause не должны выглядеть как нажатие медиа-клавиши. */
 let owned = 0;
@@ -35,7 +36,9 @@ export function noteExternalTransport(playing: boolean) {
 
 let skipAt = 0;
 
-function hardwareSkip(direction: 'next' | 'prev') {
+/** Скип с антидребезгом: потоки повторов (руль, клавиатура) не листают пачкой. */
+export function hardwareSkip(direction: 'next' | 'prev') {
+  stopMediaScrub();
   const now = Date.now();
   if (now - skipAt < 400) return;
   skipAt = now;
@@ -48,6 +51,42 @@ function isTypingTarget(target: EventTarget | null) {
   return target instanceof HTMLElement && !!target.closest('input, textarea, [contenteditable="true"]');
 }
 
+// --- Клавиатура: короткое нажатие next/prev — skip, удержание — перемотка.
+// Повторы keydown показывают, что клавишу держат: первый повтор приходит
+// раньше HOLD_SKIP_MS — отменяем отложенный skip и уходим в scrub
+// (media-scrub). Таймер чуть длиннее системной задержки первого повтора.
+
+const HOLD_SKIP_MS = 550;
+
+let holdTimer: ReturnType<typeof setTimeout> | null = null;
+
+function cancelKeyboardHold() {
+  if (holdTimer) {
+    clearTimeout(holdTimer);
+    holdTimer = null;
+  }
+}
+
+/** keydown MediaTrackNext/Previous. repeat=true — клавишу держат. */
+export function keyboardTrackKey(direction: 'next' | 'prev', repeat: boolean) {
+  if (!repeat) {
+    cancelKeyboardHold();
+    holdTimer = setTimeout(() => {
+      holdTimer = null;
+      hardwareSkip(direction); // короткое нажатие
+    }, HOLD_SKIP_MS);
+    return;
+  }
+  cancelKeyboardHold();
+  noteMediaScrub(direction === 'next' ? 1 : -1);
+}
+
+/** keyup MediaTrackNext/Previous: отпустили — сразу глушим перемотку. */
+export function releaseMediaTrackKey() {
+  cancelKeyboardHold();
+  stopMediaScrub();
+}
+
 /**
  * Медиа-клавиши клавиатуры и пульта. Без этого браузер глушит только
  * аудио-элемент и на бэк ничего не уходит, а следующий/предыдущий молчат.
@@ -55,16 +94,23 @@ function isTypingTarget(target: EventTarget | null) {
 export function bindMediaKeys() {
   const player = usePlayerStore();
   window.addEventListener('keydown', (event) => {
-    if (event.repeat || isTypingTarget(event.target)) return;
+    if (isTypingTarget(event.target)) return;
     if (event.code === 'MediaTrackNext') {
       event.preventDefault();
-      hardwareSkip('next');
+      keyboardTrackKey('next', event.repeat);
     } else if (event.code === 'MediaTrackPrevious') {
       event.preventDefault();
-      hardwareSkip('prev');
+      keyboardTrackKey('prev', event.repeat);
     } else if (event.code === 'MediaPlayPause') {
+      if (event.repeat) return;
       event.preventDefault();
+      stopMediaScrub();
       void player.hardwareTransport(player.state.is_playing ? 'pause' : 'play');
+    }
+  });
+  window.addEventListener('keyup', (event) => {
+    if (event.code === 'MediaTrackNext' || event.code === 'MediaTrackPrevious') {
+      releaseMediaTrackKey();
     }
   });
 
@@ -78,11 +124,16 @@ export function bindMediaKeys() {
     }
   };
   set('play', () => {
+    stopMediaScrub();
     void player.hardwareTransport('play');
   });
   set('pause', () => {
+    stopMediaScrub();
     void player.hardwareTransport('pause');
   });
   set('nexttrack', () => hardwareSkip('next'));
   set('previoustrack', () => hardwareSkip('prev'));
+  // Удержание FF/REW (где браузер его отдаёт) — та же перемотка, что на руле.
+  set('seekforward', () => noteMediaScrub(1));
+  set('seekbackward', () => noteMediaScrub(-1));
 }
