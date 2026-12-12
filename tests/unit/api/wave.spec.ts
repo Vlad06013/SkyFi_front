@@ -1,6 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { http } from '@/api/http';
-import { fetchWaveStations, fetchWaveWindow, postWaveStation, waveStationId, waveStationName } from '@/api/wave';
+import {
+  fetchWaveStations,
+  fetchWaveWindow,
+  isWaveWindowExhausted,
+  nextWaveStationId,
+  postWaveStation,
+  waveStationId,
+  waveStationName,
+} from '@/api/wave';
 import type { TrackSnapshot, WaveStation } from '@/types';
 
 vi.mock('@/api/http', () => ({
@@ -82,5 +90,57 @@ describe('api/wave станции', () => {
     expect(items).toEqual([track]);
     expect(waveStationId.value).toBe('activity:workout');
     expect(waveStationName.value).toBe('Тренируюсь');
+  });
+});
+
+describe('api/wave автошаг конечной станции', () => {
+  beforeEach(() => {
+    getMock.mockReset();
+    postMock.mockReset();
+  });
+
+  function playedWindow(ids: string[]) {
+    getMock.mockResolvedValue({
+      station,
+      snapshots: ids.map((id, index) => ({ ...track, source_id: id, played: index < ids.length - 1 })),
+    });
+  }
+
+  it('окно выпрослушано, когда у всех его треков флаг played', async () => {
+    getMock.mockResolvedValue({ station, snapshots: [{ ...track, played: true }] });
+    await fetchWaveWindow();
+    expect(isWaveWindowExhausted(null)).toBe(true);
+  });
+
+  it('доигравший по ended последний трек считается прослушанным', async () => {
+    playedWindow(['t1', 't2']);
+    await fetchWaveWindow();
+    expect(isWaveWindowExhausted('yandex_music:t2')).toBe(true);
+    expect(isWaveWindowExhausted(null)).toBe(false);
+  });
+
+  it('свежее окно станции снимает выпрослушанность', async () => {
+    getMock.mockResolvedValue({ station, snapshots: [{ ...track, played: true }] });
+    await fetchWaveWindow();
+    playedWindow(['t1', 't2']);
+    await fetchWaveWindow();
+    expect(isWaveWindowExhausted(null)).toBe(false);
+  });
+
+  it('следующая станция — порядок карусели, «встряхнуть» пропускается, по кругу', () => {
+    const catalog = {
+      current_id: 'user:onyourwave',
+      reshuffle: { ...station, id: 'diversity:reshuffle', name: 'Встряхнуть' },
+      recommendations: [
+        { ...station, id: 'rec:1' },
+        { ...station, id: 'rec:2' },
+      ],
+      contexts: [{ ...station, id: 'act:1' }],
+    };
+    expect(nextWaveStationId(catalog, 'rec:1')).toBe('rec:2');
+    expect(nextWaveStationId(catalog, 'rec:2')).toBe('act:1');
+    expect(nextWaveStationId(catalog, 'act:1')).toBe('rec:1');
+    // Текущей нет среди плиток — начинаем с первой.
+    expect(nextWaveStationId(catalog, 'user:onyourwave')).toBe('rec:1');
   });
 });

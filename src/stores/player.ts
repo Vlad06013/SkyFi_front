@@ -772,6 +772,40 @@ export const usePlayerStore = defineStore('player', () => {
     return useFavoritesStore().tracks.filter((track) => track.type === 'track' && offlinePlayable(track));
   }
 
+  /**
+   * Конечная станция волны: окно выпрослушано целиком — автопереход на
+   * следующую станцию списка плиток (по кругу), а не фолбэк в избранное.
+   * Только активное устройство: пульт зеркалит сервер, свой шаг не делает.
+   * false — переключиться не вышло, шаг достаётся обычному фолбэку.
+   */
+  async function advanceWaveStation(): Promise<boolean> {
+    try {
+      const catalog = await waveApi.fetchWaveStations();
+      const nextId = waveApi.nextWaveStationId(catalog, waveApi.waveStationId.value || catalog.current_id);
+      const next = waveApi.waveStationById(catalog, nextId);
+      if (!next) return false;
+      // Пилюля и спиннер — как при ручном выборе: переключение видно сразу.
+      const epoch = waveApi.waveStationEpoch.value;
+      const prevId = waveApi.waveStationId.value;
+      const prevName = waveApi.waveStationName.value;
+      waveApi.waveStationId.value = next.id;
+      waveApi.waveStationName.value = next.name;
+      waveApi.waveStationPending.value = next.id;
+      const ok = await selectWaveStation(next.id);
+      // Пока летел ответ, пользователь мог сам выбрать станцию —
+      // состоянием владеет его выбор: чужой откат не делаем.
+      if (waveApi.waveStationEpoch.value !== epoch) return ok;
+      if (!ok) {
+        waveApi.waveStationId.value = prevId;
+        waveApi.waveStationName.value = prevName;
+      }
+      if (waveApi.waveStationPending.value === next.id) waveApi.waveStationPending.value = null;
+      return ok;
+    } catch {
+      return false;
+    }
+  }
+
   function skipNext(reason: 'manual' | 'ended' = 'manual') {
     cancelPendingSeek();
     // Волна + офлайн: «вперёд» не берёт следующий трек окна (его нет локально),
@@ -793,7 +827,19 @@ export const usePlayerStore = defineStore('player', () => {
         await runAction(action);
         return;
       }
-      const action = await expandContextFor(resolveNext(engineContext(), reason), reason);
+      const ctx = engineContext();
+      const action = await expandContextFor(resolveNext(ctx, reason), reason);
+      // Конец окна волны: если все её треки прослушаны (конечные станции),
+      // включаем следующую по списку, а не уходим в избранное.
+      if (
+        action.action === 'fallback_favorites' &&
+        ctx.playSource === 'wave' &&
+        isActiveDevice.value &&
+        waveApi.isWaveWindowExhausted(reason === 'ended' && ctx.current ? snapshotKey(ctx.current) : null)
+      ) {
+        const advanced = await advanceWaveStation();
+        if (advanced) return;
+      }
       await runAction(action);
     })();
   }

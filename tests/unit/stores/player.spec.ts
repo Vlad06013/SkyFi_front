@@ -4,7 +4,7 @@ import { nextTick } from 'vue';
 import { flushPromises } from '@vue/test-utils';
 import { ApiError } from '@/api/http';
 import * as devicesApi from '@/api/devices';
-import * as favoritesApi from '@/api/favorites';
+import * as favoritesApi from '@/api/favorites'; // DBG
 import * as identity from '@/lib/device';
 import * as playerApi from '@/api/player';
 import * as queueApi from '@/api/queue';
@@ -2607,14 +2607,32 @@ describe('stores/player: станции волны', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
     playSnapshotMock.mockReset();
+    // Избранное пустое и честно падает: соседние describe задают
+    // fetchFavorites.mockResolvedValue — restoreAllMocks его не сбрасывает,
+    // в фолбэк уходил их список, а не ожидаемое «В избранном пусто».
+    vi.mocked(favoritesApi.fetchFavorites).mockReset();
+    vi.mocked(favoritesApi.fetchFavorites).mockRejectedValue(new Error('network disabled in tests'));
     useAuthStore().user = { id: 1 } as never;
     useDevicesStore().myDeviceUuid = 'uuid-1';
     useOnlineStore().isOnline = true;
   });
 
   afterEach(() => {
-    vi.mocked(waveApi.postWaveStation).mockRestore();
+    vi.restoreAllMocks();
+    waveApi.waveStationId.value = null;
+    waveApi.waveStationName.value = '';
+    waveApi.waveStationPending.value = null;
   });
+
+  const catalog = {
+    current_id: 'rec:a',
+    reshuffle: { id: 'diversity:reshuffle', name: 'Встряхнуть', description: null, cover_url: null, background_color: null },
+    recommendations: [
+      { id: 'rec:a', name: 'Первая', description: null, cover_url: null, background_color: null },
+      { id: 'rec:b', name: 'Вторая', description: null, cover_url: null, background_color: null },
+    ],
+    contexts: [{ id: 'act:1', name: 'Тренировка', description: null, cover_url: null, background_color: null }],
+  };
 
   function readyPlayer() {
     const player = usePlayerStore();
@@ -2681,5 +2699,77 @@ describe('stores/player: станции волны', () => {
     expect(ok).toBe(false);
     expect(playSnapshotMock).not.toHaveBeenCalled();
     expect(useToastStore().toast?.title).toBe('Неизвестная станция.');
+  });
+
+  it('ended с выпрослушанным окном включает следующую станцию списка', async () => {
+    const player = readyPlayer();
+    waveApi.waveStationId.value = 'rec:a';
+    vi.spyOn(waveApi, 'isWaveWindowExhausted').mockReturnValue(true);
+    const stations = vi.spyOn(waveApi, 'fetchWaveStations').mockResolvedValue(catalog as never);
+    const fresh = { ...track, source_id: 'fresh' };
+    vi.spyOn(waveApi, 'postWaveStation').mockResolvedValue([{ ...fresh, played: false }] as never);
+    player.state = { ...player.state, current_snapshot: track, is_playing: true, play_source: 'wave' };
+    playSnapshotMock.mockResolvedValue({
+      state: { ...player.state, current_snapshot: fresh, is_playing: true, play_source: 'wave', active_device_id: 'uuid-1' },
+      queue: [],
+    } as never);
+
+    player.skipNext('ended');
+    await flushPromises();
+
+    expect(stations).toHaveBeenCalledTimes(1);
+    expect(waveApi.postWaveStation).toHaveBeenCalledWith('rec:b', expect.any(Object), expect.any(AbortSignal));
+    expect(playSnapshotMock).toHaveBeenCalledTimes(1);
+    expect(playSnapshotMock.mock.calls[0]?.[0]).toMatchObject({ source_id: 'fresh' });
+    expect(playSnapshotMock.mock.calls[0]?.[1]).toBe('wave');
+    expect(player.state.play_source).toBe('wave');
+    expect(player.state.current_snapshot?.source_id).toBe('fresh');
+    expect(waveApi.waveStationId.value).toBe('rec:b');
+    expect(waveApi.waveStationPending.value).toBeNull();
+  });
+
+  it('непрыпрослушанное окно идёт в избранное, а не на следующую станцию', async () => {
+    const player = readyPlayer();
+    vi.spyOn(waveApi, 'isWaveWindowExhausted').mockReturnValue(false);
+    const stations = vi.spyOn(waveApi, 'fetchWaveStations').mockResolvedValue(catalog as never);
+    player.state = { ...player.state, current_snapshot: track, is_playing: true, play_source: 'wave' };
+
+    player.skipNext('ended');
+    await flushPromises();
+
+    expect(stations).not.toHaveBeenCalled();
+    expect(useToastStore().toast?.title).toBe('В избранном пусто');
+  });
+
+  it('пульт без автошага: шаг отдаётся избранному', async () => {
+    const player = readyPlayer();
+    player.state = { ...player.state, active_device_id: 'uuid-2' };
+    waveApi.waveStationId.value = 'rec:a';
+    vi.spyOn(waveApi, 'isWaveWindowExhausted').mockReturnValue(true);
+    const stations = vi.spyOn(waveApi, 'fetchWaveStations').mockResolvedValue(catalog as never);
+    player.state = { ...player.state, current_snapshot: track, is_playing: true, play_source: 'wave' };
+
+    player.skipNext('ended');
+    await flushPromises();
+
+    expect(stations).not.toHaveBeenCalled();
+    expect(useToastStore().toast?.title).toBe('В избранном пусто');
+  });
+
+  it('сбой автоперехода откатывает пилюлю и отдаёт шаг избранному', async () => {
+    const player = readyPlayer();
+    waveApi.waveStationId.value = 'rec:a';
+    vi.spyOn(waveApi, 'isWaveWindowExhausted').mockReturnValue(true);
+    vi.spyOn(waveApi, 'fetchWaveStations').mockResolvedValue(catalog as never);
+    vi.spyOn(waveApi, 'postWaveStation').mockRejectedValue(new Error('Неизвестная станция.'));
+    player.state = { ...player.state, current_snapshot: track, is_playing: true, play_source: 'wave' };
+
+    player.skipNext('ended');
+    await flushPromises();
+
+    expect(waveApi.postWaveStation).toHaveBeenCalledWith('rec:b', expect.any(Object), expect.any(AbortSignal));
+    expect(waveApi.waveStationId.value).toBe('rec:a');
+    expect(playSnapshotMock).not.toHaveBeenCalled();
+    expect(useToastStore().toast?.title).toBe('В избранном пусто');
   });
 });

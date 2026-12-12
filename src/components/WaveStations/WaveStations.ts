@@ -1,6 +1,6 @@
 import { computed, defineComponent, nextTick, onBeforeUnmount, onMounted, ref, watch, type CSSProperties } from 'vue';
 import { ApiError } from '@/api/http';
-import { fetchWaveStations, waveStationEpoch, waveStationId, waveStationName, waveStationPending } from '@/api/wave';
+import { fetchWaveStations, isReshuffleStation, waveStationEpoch, waveStationId, waveStationName, waveStationPending } from '@/api/wave';
 import ClipSpinner from '@/components/ClipSpinner/ClipSpinner.vue';
 import { usePageRefresh } from '@/composables/usePageRefresh';
 import { resolveUrl } from '@/lib/endpoints';
@@ -126,7 +126,7 @@ export function phoneSlots(count: number, rot: number, width: number, height: nu
 }
 
 function isReshuffle(tile: WaveStation) {
-  return tile.id === 'diversity:reshuffle' || tile.id.endsWith(':reshuffle');
+  return isReshuffleStation(tile.id);
 }
 
 export default defineComponent({

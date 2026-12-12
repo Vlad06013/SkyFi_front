@@ -25,6 +25,7 @@ vi.mock('@/api/wave', async () => {
   const { ref } = await import('vue');
   return {
     fetchWaveStations: vi.fn(),
+    isReshuffleStation: (id: string) => id === 'diversity:reshuffle' || id.endsWith(':reshuffle'),
     waveStationId: ref<string | null>(null),
     waveStationName: ref(''),
     waveStationPending: ref<string | null>(null),
