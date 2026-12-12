@@ -1,9 +1,11 @@
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import { AUDIO_STALL_TIMEOUT_MS } from '@/api/audio';
+import type { DetailsRequestSnapshot } from '@/api/details';
 import { deleteDownloadFile, readDownloadFile, saveDownloadFile } from '@/lib/download-db';
 import { recordNetEvent } from '@/lib/net-log';
 import { getSession } from '@/lib/session';
+import type { EntityDetailsPayload } from '@/types';
 
 const playable = new Map<string, string>();
 
@@ -35,6 +37,11 @@ function blobToBase64(blob: Blob): Promise<string> {
 }
 
 function nextFrame(): Promise<void> {
+  // Как afterPaint в сторе закачек: в фоновом WebView кадров нет и rAF
+  // не сработает никогда (баг 56) — скрытую страницу ждём таймером.
+  if (typeof document !== 'undefined' && document.hidden) {
+    return new Promise((resolve) => setTimeout(resolve, 0));
+  }
   return new Promise((resolve) => {
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => resolve());
     else setTimeout(resolve, 0);
@@ -202,7 +209,44 @@ function errorBodyText(data: unknown): string {
   }
 }
 
-/** Обложка по прямой ссылке. На телефоне — нативный GET, CORS Яндекса его не режет. */export async function saveCoverFromUrl(url: string, path: string, signal: AbortSignal): Promise<string | null> {
+/**
+ * Страница деталей альбома/плейлиста нативным POST: фоновый прогон «скачать
+ * всё» по коллекциям листает треки между альбомами, а axios (XHR WebView) на
+ * скрытом рендере встаёт — прогон замирал бы между коллекциями (тот же фон,
+ * что у файла трека, баг 56). Отмена по signal нативный запрос не рвёт
+ * (плагин не умеет): страница дописывается фоном и выбрасывается.
+ */
+export async function fetchEntityDetailsNative(
+  url: string,
+  snapshot: DetailsRequestSnapshot,
+  page: number,
+  limit: number,
+  signal: AbortSignal,
+): Promise<EntityDetailsPayload> {
+  if (signal.aborted) throw new DOMException('aborted', 'AbortError');
+  const stored = await getSession();
+  const response = await CapacitorHttp.request({
+    method: 'POST',
+    url,
+    data: { ...snapshot, page, limit },
+    connectTimeout: 15_000,
+    readTimeout: 30_000,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(stored?.token ? { Authorization: `Bearer ${stored.token}` } : {}),
+    },
+  });
+  if (signal.aborted) throw new DOMException('aborted', 'AbortError');
+  if (response.status < 200 || response.status >= 300) {
+    throw new Error(`HTTP ${response.status}: ${errorBodyText(response.data)}`);
+  }
+  const body = response.data as { data?: EntityDetailsPayload } | null;
+  if (!body?.data) throw new Error('Пустой ответ сервера');
+  return body.data;
+}
+
+/** Обложка по прямой ссылке. На телефоне — нативный GET, CORS Яндекса его не режет. */
+export async function saveCoverFromUrl(url: string, path: string, signal: AbortSignal): Promise<string | null> {
   if (signal.aborted) throw new DOMException('aborted', 'AbortError');
   if (Capacitor.isNativePlatform()) {
     await Filesystem.downloadFile({

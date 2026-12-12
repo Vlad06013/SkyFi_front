@@ -3,11 +3,12 @@ import { createPinia, setActivePinia } from 'pinia';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Capacitor } from '@capacitor/core';
 import { fetchAudioFile } from '@/api/audio';
+import { fetchEntityDetails } from '@/api/details';
 import { loadDownloadDb, saveTrackRecord } from '@/lib/download-db';
-import { downloadTrackFile, openDownload, saveCoverFromUrl, writeDownload } from '@/lib/download-files';
+import { downloadTrackFile, fetchEntityDetailsNative, openDownload, saveCoverFromUrl, writeDownload } from '@/lib/download-files';
 import { downloadService } from '@/lib/download-service';
 import { useDownloadsStore } from '@/stores/downloads';
-import type { TrackSnapshot } from '@/types';
+import type { AlbumSnapshot, EntityDetailsPayload, TrackSnapshot } from '@/types';
 
 vi.mock('@capacitor/core', async (importOriginal) => {
   const original = await importOriginal<typeof import('@capacitor/core')>();
@@ -17,6 +18,7 @@ vi.mock('@capacitor/core', async (importOriginal) => {
   };
 });
 vi.mock('@/api/audio', () => ({ fetchAudioFile: vi.fn() }));
+vi.mock('@/api/details', () => ({ fetchEntityDetails: vi.fn() }));
 vi.mock('@/lib/endpoints', () => ({ resolveUrl: (url?: string | null) => url ?? '' }));
 vi.mock('@/lib/download-service', () => ({
   downloadService: { start: vi.fn().mockResolvedValue(undefined), stop: vi.fn().mockResolvedValue(undefined) },
@@ -24,6 +26,7 @@ vi.mock('@/lib/download-service', () => ({
 vi.mock('@/lib/endpoints', () => ({ resolveUrl: (url?: string | null) => url ?? '' }));
 vi.mock('@/lib/download-files', () => ({
   downloadTrackFile: vi.fn(),
+  fetchEntityDetailsNative: vi.fn(),
   openDownload: vi.fn(),
   removeDownload: vi.fn().mockResolvedValue(undefined),
   saveCoverFromUrl: vi.fn(),
@@ -60,6 +63,8 @@ describe('stores/downloads — индекс скачанных', () => {
     vi.mocked(fetchAudioFile).mockResolvedValue(new ArrayBuffer(16));
     vi.mocked(downloadTrackFile).mockReset();
     vi.mocked(downloadTrackFile).mockResolvedValue(16);
+    vi.mocked(fetchEntityDetails).mockReset();
+    vi.mocked(fetchEntityDetailsNative).mockReset();
     vi.mocked(Capacitor.isNativePlatform).mockReturnValue(false);
     vi.mocked(saveCoverFromUrl).mockResolvedValue('image/jpeg');
     vi.mocked(openDownload).mockResolvedValue('blob:cover');
@@ -138,6 +143,57 @@ describe('stores/downloads — индекс скачанных', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('скрытая страница не стопорит прогон: кадра в фоне нет, ждём таймер', async () => {
+    vi.mocked(Capacitor.isNativePlatform).mockReturnValue(true);
+    setActivePinia(createPinia());
+    const downloads = useDownloadsStore();
+    await downloads.hydrate();
+    // Фон WebView: кадров нет — rAF не сработает никогда.
+    const hiddenSpy = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    vi.stubGlobal('requestAnimationFrame', () => 0);
+    try {
+      await downloads.downloadAllTracks([track('bg1'), track('bg2'), track('bg3')]);
+      expect(downloads.isDownloaded(track('bg1'))).toBe(true);
+      expect(downloads.isDownloaded(track('bg2'))).toBe(true);
+      expect(downloads.isDownloaded(track('bg3'))).toBe(true);
+      expect(downloadTrackFile).toHaveBeenCalledTimes(3);
+    } finally {
+      hiddenSpy.mockRestore();
+    }
+  });
+
+  it('на телефоне коллекция листает детали нативным запросом, не axios', async () => {
+    vi.mocked(Capacitor.isNativePlatform).mockReturnValue(true);
+    const inner = track('col1');
+    const album: AlbumSnapshot = {
+      type: 'album',
+      source_type: 'yandex_music',
+      source_id: 'alb1',
+      title: 'Album',
+      artists: [{ name: 'a' }],
+      year: null,
+      cover_url: null,
+      track_count: 1,
+    };
+    const payload: EntityDetailsPayload = {
+      entity: album,
+      tracks: { items: [inner], total: 1, has_more: false },
+      albums: { items: [], total: 0, has_more: false },
+    };
+    vi.mocked(fetchEntityDetailsNative).mockResolvedValue(payload);
+    setActivePinia(createPinia());
+    const downloads = useDownloadsStore();
+    await downloads.hydrate();
+
+    await downloads.downloadCollection(album);
+
+    expect(fetchEntityDetailsNative).toHaveBeenCalled();
+    expect(fetchEntityDetails).not.toHaveBeenCalled();
+    expect(downloadTrackFile).toHaveBeenCalledTimes(1);
+    expect(downloads.isDownloaded(inner)).toBe(true);
+    expect(downloads.isEntityDownloaded('album', 'yandex_music', 'alb1')).toBe(true);
   });
 
   it('веб качает через axios и пишет файл writeDownload', async () => {

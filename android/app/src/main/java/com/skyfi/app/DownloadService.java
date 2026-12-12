@@ -27,7 +27,8 @@ public class DownloadService extends Service {
     static final String ACTION_START = "com.skyfi.app.action.DOWNLOADS_START";
     static final String ACTION_STOP = "com.skyfi.app.action.DOWNLOADS_STOP";
 
-    private static final String CHANNEL_ID = "downloads";
+    private static final String CHANNEL_ID = "downloads2";
+    private static final String LEGACY_CHANNEL_ID = "downloads";
     private static final int NOTIFICATION_ID = 4101;
 
     private static boolean running = false;
@@ -51,9 +52,12 @@ public class DownloadService extends Service {
     }
 
     /** Экран выключен — устройство засыпает и без блокировки потоки встают:
-     *  держим CPU пока идёт закачка (потолок 30 мин — страховка от утечки). */
+     *  держим CPU пока идёт закачка (потолок 30 мин — страховка от утечки).
+     *  Каждый старт сервиса (трек за треком «скачать всё») берёт лок заново:
+     *  30-минутный бюджет продлевается, длинный прогон в глубоком сне
+     *  не остаётся без CPU. */
     private void acquireWakeLock() {
-        if (wakeLock != null && wakeLock.isHeld()) return;
+        releaseWakeLock();
         PowerManager power = (PowerManager) getSystemService(Context.POWER_SERVICE);
         if (power == null) return;
         wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "skyfi:downloads");
@@ -83,6 +87,10 @@ public class DownloadService extends Service {
             .setContentIntent(tap)
             .setOngoing(true)
             .setSilent(true)
+            .setShowWhen(false)
+            // Показывать текст уведомления на заблокированном экране,
+            // а не «Скрытое содержимое» (канал v1 такого не имел).
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .build();
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(
@@ -112,13 +120,19 @@ public class DownloadService extends Service {
         super.onDestroy();
     }
 
+    /** Каналы после создания не меняются — v1 на устройствах уже создан
+     *  с LOW и без видимости на локскрине, поднимаем v2 и старый сносим. */
     private void ensureChannel() {
         if (Build.VERSION.SDK_INT < 26) return;
         NotificationManager manager = getSystemService(NotificationManager.class);
-        if (manager == null || manager.getNotificationChannel(CHANNEL_ID) != null) return;
-        NotificationChannel channel = new NotificationChannel(CHANNEL_ID, "Скачивание", NotificationManager.IMPORTANCE_LOW);
-        channel.setDescription("Показывает, что SkyFi скачивает треки");
-        manager.createNotificationChannel(channel);
+        if (manager == null) return;
+        if (manager.getNotificationChannel(CHANNEL_ID) == null) {
+            NotificationChannel channel = new NotificationChannel(CHANNEL_ID, "Скачивание", NotificationManager.IMPORTANCE_DEFAULT);
+            channel.setDescription("Показывает, что SkyFi скачивает треки");
+            channel.setLockscreenVisibility(NotificationCompat.VISIBILITY_PUBLIC);
+            manager.createNotificationChannel(channel);
+        }
+        manager.deleteNotificationChannel(LEGACY_CHANNEL_ID);
     }
 
     @Override

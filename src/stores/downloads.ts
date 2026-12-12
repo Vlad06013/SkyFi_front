@@ -19,7 +19,7 @@ import {
   type LinkRecord,
   type TrackRecord,
 } from '@/lib/download-db';
-import { downloadTrackFile, openDownload, removeDownload, saveCoverFromUrl, writeDownload } from '@/lib/download-files';
+import { downloadTrackFile, fetchEntityDetailsNative, openDownload, removeDownload, saveCoverFromUrl, writeDownload } from '@/lib/download-files';
 import { downloadService } from '@/lib/download-service';
 import { collectionPercent, savedCollection } from '@/lib/collection-progress';
 import { collectionSearchQuery, searchDownloads, trackSearchQuery } from '@/lib/download-search';
@@ -238,9 +238,26 @@ export const useDownloadsStore = defineStore('downloads', () => {
   }
 
   function afterPaint(): Promise<void> {
+    // В фоновом WebView кадров нет: rAF не сработает никогда, и очередь
+    // «скачать всё» вставала бы после каждого трека (баг 56). В скрытой
+    // странице пропускаем кадр таймером — рендер всё равно не идёт.
+    if (typeof document !== 'undefined' && document.hidden) {
+      return new Promise((resolve) => setTimeout(resolve, 0));
+    }
     return new Promise((resolve) => {
-      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => resolve());
-      else setTimeout(resolve, 0);
+      if (typeof requestAnimationFrame !== 'function') {
+        setTimeout(resolve, 0);
+        return;
+      }
+      // Страховка на случай пропавшего кадра у видимой страницы.
+      const fallback = setTimeout(() => {
+        cancelAnimationFrame(rafId);
+        resolve();
+      }, 1000);
+      const rafId = requestAnimationFrame(() => {
+        clearTimeout(fallback);
+        resolve();
+      });
     });
   }
 
@@ -418,13 +435,14 @@ export const useDownloadsStore = defineStore('downloads', () => {
   async function listTracks(snapshot: CollectionSnapshot, signal: AbortSignal) {
     const tracks: TrackSnapshot[] = [];
     let entity: CollectionSnapshot = snapshot;
+    const source = { type: snapshot.type, source_type: snapshot.source_type, source_id: snapshot.source_id };
+    const listPage = (page: number) =>
+      Capacitor.isNativePlatform()
+        ? fetchEntityDetailsNative(apiAbsoluteUrl('details'), source, page, DETAILS_LIMIT, signal)
+        : fetchEntityDetails(source, { page, limit: DETAILS_LIMIT }, signal);
     for (let page = 1; page < 100; page += 1) {
       if (signal.aborted) aborted();
-      const payload = await fetchEntityDetails(
-        { type: snapshot.type, source_type: snapshot.source_type, source_id: snapshot.source_id },
-        { page, limit: DETAILS_LIMIT },
-        signal,
-      );
+      const payload = await listPage(page);
       if (payload.entity.type === 'album' || payload.entity.type === 'playlist') entity = payload.entity;
       const pageTracks = payload.tracks.items.filter((item): item is TrackSnapshot => item.type === 'track');
       if (pageTracks.length === 0) break;
