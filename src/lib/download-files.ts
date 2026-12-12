@@ -5,6 +5,7 @@ import type { DetailsRequestSnapshot } from '@/api/details';
 import { deleteDownloadFile, readDownloadFile, saveDownloadFile } from '@/lib/download-db';
 import { recordNetEvent } from '@/lib/net-log';
 import { getSession } from '@/lib/session';
+import { downloadTrackToFile } from '@/lib/track-download';
 import type { EntityDetailsPayload } from '@/types';
 
 const playable = new Map<string, string>();
@@ -126,15 +127,21 @@ export async function openDownload(path: string, mime: string): Promise<string |
  * закачки на телефоне. Байты идут нативным потоком плагина, вне WebView:
  * XHR-закачка встаёт, как только приложение сворачивается (рендерер
  * скрыт — прогресс не течёт и кадр не крутится), и оживает только по
- * возврату в приложение (баг 56). Платим процентом: CapacitorHttp не
- * шлёт прогресс по байтам — индикатор на строке крутится «вслепую»,
- * до финального размера. В браузере закачка идёт axios-путём
+ * возврату в приложение (баг 56). Платим процентом: нативный путь не шлёт
+ * прогресс по байтам — индикатор на строке крутится «вслепую», до
+ * финального размера. В браузере закачка идёт axios-путём
  * (`fetchAudioFile`) — там фона нет, зато процент честный.
- * Во временный `.part`: обрыв не оставляет файл, который стор считал бы
- * скачанным. Сталл как у axios-пути: тишина в канале AUDIO_STALL_TIMEOUT_MS
- * (readTimeout) → обрыв и одна повторная попытка; HTTP-статусы (4xx/5xx)
- * ретрая не дают. Отмена по signal нативный запрос не рвёт (плагин не
- * умеет): файл докачивается фоном и выбрасывается.
+ * Файл пишет нативный плагин TrackDownload: байты сразу идут в файл,
+ * в JS возвращается только размер — иначе base64 всего трека (~14 МБ
+ * строка) парсится на JS-потоке в момент готовности и вешает плазму с
+ * бегущей строкой (баг 46 вернулся на нативном транспорте, баг 60).
+ * Плагин недоступен (сборка/регистрация) — фолбэк на старый путь через
+ * CapacitorHttp. Пишется во временный `.part` с переименованием: обрыв
+ * не оставляет файл, который стор считал бы скачанным. Сталл как у
+ * axios-пути: тишина в канале AUDIO_STALL_TIMEOUT_MS (readTimeout) →
+ * обрыв и одна повторная попытка; HTTP-статусы (4xx/5xx) ретрая не дают.
+ * Отмена по signal нативный запрос не рвёт (плагин не умеет): файл
+ * докачивается фоном и выбрасывается.
  * @returns размер сохранённого файла в байтах.
  */
 export async function downloadTrackFile(
@@ -145,6 +152,45 @@ export async function downloadTrackFile(
 ): Promise<number> {
   if (signal.aborted) throw new DOMException('aborted', 'AbortError');
   const stored = await getSession();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(stored?.token ? { Authorization: `Bearer ${stored.token}` } : {}),
+  };
+  try {
+    const result = await downloadTrackToFile({
+      url,
+      path,
+      headers,
+      data,
+      connectTimeout: 15_000,
+      readTimeout: AUDIO_STALL_TIMEOUT_MS,
+    });
+    if (signal.aborted) throw new DOMException('aborted', 'AbortError');
+    forgetPlayable(path);
+    return result.size;
+  } catch (cause) {
+    // Плагин не поднялся — старый путь: ответ целиком base64 в JS,
+    // но лучше, чем ничего.
+    if (!isPluginMissing(cause)) throw cause instanceof Error ? cause : new Error(String(cause));
+    if (signal.aborted) throw new DOMException('aborted', 'AbortError');
+    return legacyNativeDownload(url, data, path, signal, headers);
+  }
+}
+
+/** Capacitor шлёт «not implemented», когда плагин не найден в мосте. */
+function isPluginMissing(cause: unknown): boolean {
+  const message = cause instanceof Error ? cause.message : String(cause);
+  return /not implemented/i.test(message);
+}
+
+/** Снесём, когда плагин подтвердится на устройствах. */
+async function legacyNativeDownload(
+  url: string,
+  data: unknown,
+  path: string,
+  signal: AbortSignal,
+  headers: Record<string, string>,
+): Promise<number> {
   const part = `${path}.part`;
   for (let attempt = 0; ; attempt += 1) {
     try {
@@ -154,10 +200,7 @@ export async function downloadTrackFile(
         data,
         connectTimeout: 15_000,
         readTimeout: AUDIO_STALL_TIMEOUT_MS,
-        headers: {
-          'Content-Type': 'application/json',
-          ...(stored?.token ? { Authorization: `Bearer ${stored.token}` } : {}),
-        },
+        headers,
         responseType: 'arraybuffer',
       });
       if (signal.aborted) throw new DOMException('aborted', 'AbortError');
@@ -165,7 +208,7 @@ export async function downloadTrackFile(
         throw new Error(`HTTP ${response.status}: ${errorBodyText(response.data)}`);
       }
       // Нативно arraybuffer возвращается base64-строкой — прямо в writeFile,
-      // без кодирования на главном потоке JS (оно вешало плазму, баг 46).
+      // без кодирования на главном потоке JS.
       await Filesystem.writeFile({
         path: part,
         data: response.data as string,
