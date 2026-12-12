@@ -197,12 +197,25 @@ describe('stores/yandex', () => {
     expect(disconnectMock).toHaveBeenCalledTimes(1);
   });
 
-  it('refresh при подключённом Яндексе подгружает сводку и прогресс', async () => {
+  it('refresh при подключённом Яндексе трогает только status — сводку не тянет', async () => {
     statusMock.mockResolvedValue({ status: 'connected', connected: true, message: 'ок' });
-    progressMock.mockResolvedValue(progress({ status: 'completed' }));
     const s = store();
     await s.refresh();
     await vi.advanceTimersByTimeAsync(0);
+
+    expect(statusMock).toHaveBeenCalledTimes(1);
+    expect(summaryMock).not.toHaveBeenCalled();
+    expect(progressMock).not.toHaveBeenCalled();
+    expect(s.connected).toBe(true);
+  });
+
+  it('сводку и прогресс подгружает syncImportState (карточка аккаунта)', async () => {
+    statusMock.mockResolvedValue({ status: 'connected', connected: true, message: 'ок' });
+    summaryMock.mockResolvedValue(SUMMARY);
+    progressMock.mockResolvedValue(progress({ status: 'completed' }));
+    const s = store();
+    await s.refresh();
+    await s.syncImportState();
 
     expect(summaryMock).toHaveBeenCalledTimes(1);
     expect(progressMock).toHaveBeenCalledTimes(1);
@@ -211,12 +224,21 @@ describe('stores/yandex', () => {
     expect(s.importActive).toBe(false);
   });
 
+  it('параллельные refresh делят один полёт status', async () => {
+    statusMock.mockResolvedValue({ status: 'not_started', connected: false, message: 'ок' });
+    const s = store();
+    await Promise.all([s.refresh(), s.refresh(), s.refresh()]);
+
+    expect(statusMock).toHaveBeenCalledTimes(1);
+    expect(s.connected).toBe(false);
+  });
+
   it('summary без подключения (422) глушится: сводки нет, на стор не влияет', async () => {
     statusMock.mockResolvedValue({ status: 'connected', connected: true, message: 'ок' });
     summaryMock.mockRejectedValue(new ApiError(422, 'validation', 'Яндекс Музыка не подключена.'));
     const s = store();
     await s.refresh();
-    await vi.advanceTimersByTimeAsync(0);
+    await s.syncImportState();
 
     expect(s.connected).toBe(true);
     expect(s.summary).toBeNull();
@@ -245,9 +267,9 @@ describe('stores/yandex', () => {
     expect(s.importActive).toBe(false);
     expect(s.progress?.status).toBe('completed');
     expect(summaryMock.mock.calls.length).toBe(summaryCallsBefore + 1);
-    // Поллер встал на финале (1 вызов был ещё при refresh).
+    // Поллер встал на финале: прогресс тянули только тики поллинга.
     await vi.advanceTimersByTimeAsync(9_000);
-    expect(progressMock).toHaveBeenCalledTimes(3);
+    expect(progressMock).toHaveBeenCalledTimes(2);
   });
 
   it('startImport не пускает параллельный импорт, пока джоба активна', async () => {
@@ -277,7 +299,7 @@ describe('stores/yandex', () => {
     expect(s.progress?.status).toBe('cancelled');
 
     await vi.advanceTimersByTimeAsync(9_000);
-    expect(progressMock).toHaveBeenCalledTimes(1);
+    expect(progressMock).not.toHaveBeenCalled();
   });
 
   it('disconnect чистит сводку и прогресс', async () => {
@@ -286,6 +308,7 @@ describe('stores/yandex', () => {
     startImportMock.mockResolvedValue(progress({ status: 'running' }));
     const s = store();
     await s.refresh();
+    await s.syncImportState();
     await vi.advanceTimersByTimeAsync(0);
     await s.startImport();
     expect(s.summary).not.toBeNull();

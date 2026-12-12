@@ -85,11 +85,11 @@ export const useYandexStore = defineStore('yandex', () => {
       expired.value = false;
       userCode.value = null;
       verificationUrl.value = null;
-      if (payload.connected) {
-        void syncImportState();
-      } else {
-        clearImportState();
-      }
+      // Сводку/прогресс импорта сюда не тянем: баннеру и остальному
+      // приложению хватает status (при перезагрузке страницы полетел
+      // тройной залп). Импортное состояние запрашивает только карточка
+      // аккаунта — см. syncImportState.
+      if (!payload.connected) clearImportState();
       return;
     }
     // Любое другое (expired/failed/consumed/...) — сессию бэк уже удалил.
@@ -105,12 +105,28 @@ export const useYandexStore = defineStore('yandex', () => {
     }
   }
 
+  /** Полёт status один на всех вызывающих: баннер и карточка аккаунта
+   *  просят его одновременно на старте — дублей в сеть не уходит. */
+  let refreshInFlight: Promise<void> | null = null;
+
   /** Загрузить текущее состояние. Ошибку пробрасываем — карточка решает сама. */
   async function refresh() {
-    applyStatus(await fetchYandexDeviceStatus());
+    if (!refreshInFlight) {
+      refreshInFlight = (async () => {
+        applyStatus(await fetchYandexDeviceStatus());
+      })();
+      try {
+        await refreshInFlight;
+      } finally {
+        refreshInFlight = null;
+      }
+    }
+    return refreshInFlight;
   }
 
-  /** Свежая сводка + прогресс. Тихая: бьёт по Яндексу, на экране не критично. */
+  /** Свежая сводка + прогресс. Тихая: бьёт по Яндексу, на экране не критично.
+   *  Зовёт только карточка аккаунта (экран «Мой аккаунт») — общему стейту
+   *  и баннеру эти данные не нужны. */
   async function syncImportState() {
     try {
       summary.value = await fetchYandexImportSummary();
@@ -227,6 +243,7 @@ export const useYandexStore = defineStore('yandex', () => {
     progress,
     importActive,
     refresh,
+    syncImportState,
     connect,
     disconnect,
     stopPolling,

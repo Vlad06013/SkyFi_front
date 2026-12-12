@@ -102,9 +102,11 @@ export default defineComponent({
       }
     }
 
-    // Подтверждение приходит поллингом — сообщаем, когда оно случилось.
+    // Подтверждение приходит поллингом — сообщаем, когда оно случилось,
+    // и подтягиваем сводку/прогресс (их больше не тянет сам refresh).
     watch(connected, (now, was) => {
       if (now === true && was === false) toast.show('Яндекс Музыка', 'подключена');
+      if (now === true && was !== true) void yandex.syncImportState();
     });
 
     // Финал джобы виден только если его ждали прямо на экране (не stale-запись прошлого входа).
@@ -117,7 +119,12 @@ export default defineComponent({
       },
     );
 
-    onMounted(refresh);
+    onMounted(async () => {
+      await refresh();
+      // На экране аккаунта счётчики импорта — первый класс: сводку и
+      // прогресс тянем только сюда, общему стейту хватает status.
+      if (yandex.connected) void yandex.syncImportState();
+    });
     onBeforeUnmount(() => {
       yandex.stopPolling();
     });

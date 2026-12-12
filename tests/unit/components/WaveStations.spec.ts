@@ -93,6 +93,25 @@ describe('WaveStations', () => {
     expect(wrapper.get('[aria-pressed="true"]').text()).toContain('Моя волна');
   });
 
+  it('stations грузится один раз, когда онлайн и статус Яндекса приходят по очереди', async () => {
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    useOnlineStore().isOnline = null;
+    const player = usePlayerStore();
+    player.state = { ...player.state, play_source: 'wave' };
+    mount(WaveStations, { global: { plugins: [pinia] } });
+    await flushPromises();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    useOnlineStore().isOnline = true; // сокет поднялся — грузим
+    await flushPromises();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    useYandexStore().connected = true; // статус Яндекса догнал — повторно не грузим
+    await flushPromises();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it('лента идёт 1:1 за пальцем, резкий свайп докручивает сильнее', () => {
     expect(draggedRot(0, 100, 100)).toBeCloseTo(-1);
     expect(Math.abs(draggedRot(0, 100, 100))).toBeLessThanOrEqual(1);

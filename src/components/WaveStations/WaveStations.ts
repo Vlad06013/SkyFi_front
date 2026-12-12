@@ -225,14 +225,22 @@ export default defineComponent({
       }
     }
 
+    /** Грузили/грузимся в текущем «можно грузить» состоянии: онлайн и
+     *  статус Яндекса приходят по очереди, без флага каждый из них дёргал
+     *  бы load повторно — два запроса stations на старте. Свайп-обновление
+     *  идёт в load напрямую и флаг не трогает. */
+    let armed = false;
     watch(
       () => [online.isOnline, yandex.connected] as const,
       ([isOnline, connected]) => {
         if (isOnline === false || connected === false) {
+          armed = false;
           catalog.value = null;
           return;
         }
-        if (isOnline === true) void load();
+        if (isOnline !== true || armed) return;
+        armed = true;
+        void load();
       },
       { immediate: true },
     );
