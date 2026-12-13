@@ -6,10 +6,20 @@ export default defineConfig({
     specPattern: 'tests/e2e/specs/**/*.cy.{js,jsx,ts,tsx}',
     videosFolder: 'tests/e2e/videos',
     screenshotsFolder: 'tests/e2e/screenshots',
-    baseUrl: 'http://localhost:5173',
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    // Dev-сервер vite поднят на https (vite.config.ts, mkcert): http-порт
+    // не слушается. Самоподписанный сертификат — chromeWebSecurity off.
+    baseUrl: 'https://localhost:5173',
+    chromeWebSecurity: false,
     setupNodeEvents(on, config) {
-      // implement node event listeners here
+      // Плеерные спеки стартуют воспроизведение программно (без жеста):
+      // без флага Chromium отклоняет play() с NotAllowedError.
+      on('before:browser:launch', (browser, launchOptions) => {
+        if (browser.family === 'chromium') {
+          launchOptions.args.push('--autoplay-policy=no-user-gesture-required');
+        }
+        return launchOptions;
+      });
+      return config;
     },
   },
 });

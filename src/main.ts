@@ -12,6 +12,7 @@ import { bindSessionRealtime, restartRealtime } from '@/realtime';
 import { useAudioPlayback } from '@/composables/useAudioPlayback';
 import { bindMediaKeys } from '@/lib/media-keys';
 import { bindMediaSession } from '@/lib/media-session';
+import { bindPlayerOutput } from '@/player/drivers/output';
 import { useStreamPrefetch } from '@/composables/useStreamPrefetch';
 import { getClipVideoElement, useVideoPlayback } from '@/composables/useVideoPlayback';
 import { useAuthStore } from '@/stores/auth';
@@ -99,6 +100,8 @@ void useLayoutStore(pinia)
         // Плеер: серверное состояние + реконнект-рефетч + аудио-движок.
         usePlayerStore(pinia).bindServerPlayback();
         useAudioPlayback();
+        // Факт звука для тестов «до звука» и будущего эквалайзера.
+        bindPlayerOutput();
         bindMediaKeys();
         // Нативная медиасессия: foreground-service, иначе фон глушит звук.
         bindMediaSession();

@@ -238,9 +238,18 @@ tests/e2e/specs/player/     — слой 2: реальный браузер «д
    (переезд `lib/playback-engine.ts` + офлайн-переходы из стора,
    старый файл удалён), queue, context, player (редьюсер команд),
    trace. Спеки: 69 кейсов в `tests/unit/player/core/`.
-2. `drivers/types.ts` + `output.ts`, обёртка над текущими движками;
-   cypress-спек на `test_audio/1.mp3` против **текущего** плеера —
-   зелёный baseline на happy path, дальше он же ловит регрессии.
+2. ✅ output-seam + cypress baseline (2026-12-13): `drivers/types.ts`
+   (интерфейс PlaybackDriver + события), `drivers/output.ts` (чит-модель
+   «что звучит» + WebAudio-зонд, dev-точка `__skyfiOutput`), вайринг в
+   main.ts. `cypress.config.ts`: https baseUrl (vite поднят на https),
+   `chromeWebSecurity: false` (mkcert), launch-флаг
+   `--autoplay-policy=no-user-gesture-required`. Спека
+   `tests/e2e/specs/player/baseline.cy.ts`: герметичный baseline —
+   сессия сидится в localStorage под ключом `CapacitorStorage.skyfi.session`
+   (префикс группы Capacitor), boot-запросы перехвачены catch-all'ом
+   (иначе живой бэк отвечает 401 фейковому токену и сессия сносится),
+   get-url мокается на `test_audio/1.mp3`. Зелёный эталон: реальный код
+   плеера проигрывает реальный файл, output звучит (analyser rms > 0).
 3. `source-resolver` + `session` (офлайн) — чиним кейс
    «волна → офлайн → скачанное не играет».
 4. `server-sync` вынести из стора. Самый рискованный шаг: e2e-чек
