@@ -1,17 +1,13 @@
 import { watch } from 'vue';
-import { fetchAudioUrl } from '@/api/audio';
 import { bufferAheadSeconds } from '@/lib/buffer-ranges';
 import { isLocalPlaybackUrl } from '@/lib/download-files';
 import { registerNetActivity } from '@/lib/net-log';
 import { afterMediaUnlock, isAutoplayBlocked, markAutoplayBlocked } from '@/lib/media-unlock';
-import { resolveUrl } from '@/lib/endpoints';
-import { isOwnApiStream } from '@/lib/own-stream';
 import { snapshotKey } from '@/player/core/transitions';
-import { getSession } from '@/lib/session';
-import { cacheAudioUrl, getCachedStream, invalidateStream } from '@/lib/stream-url-cache';
-import { useDownloadsStore } from '@/stores/downloads';
+import { invalidateStream } from '@/lib/stream-url-cache';
 import { useOnlineStore } from '@/stores/online';
 import { noteExternalTransport, runOwned, runOwnedAsync } from '@/lib/media-keys';
+import { isOwnedBlobUrl, releaseOwnedBlob, resolveAudioSource } from '@/player/runtime/source-resolver';
 import { usePlayerStore } from '@/stores/player';
 import type { AnySnapshot } from '@/types';
 
@@ -34,37 +30,6 @@ let loadAbort: AbortController | null = null;
 let resumeAt: number | null = null;
 /** Локальный файл один раз не открылся — дальше этот трек идёт через поток. */
 const localFailed = new Set<string>();
-/** Свой файл уже скачан с токеном: повторный клик не качает его заново. */
-let ownedBlobKey: string | null = null;
-let ownedBlobUrl: string | null = null;
-
-function dropOwnedBlob() {
-  if (ownedBlobUrl) URL.revokeObjectURL(ownedBlobUrl);
-  ownedBlobUrl = null;
-  ownedBlobKey = null;
-}
-
-/**
- * Ссылка Яндекса играется как есть. Свой поток требует токен — качаем
- * с Authorization и отдаём элементу blob, иначе он получает 401 и каждый
- * следующий клик заново просит get-url. Ссылки с бэка относительные
- * (api.md §1.7) — хост подставляем здесь, в момент использования.
- */
-async function mediaSource(key: string, url: string, signal: AbortSignal): Promise<string> {
-  const resolved = resolveUrl(url);
-  if (!isOwnApiStream(resolved)) return resolved;
-  if (ownedBlobKey === key && ownedBlobUrl) return ownedBlobUrl;
-  const stored = await getSession();
-  const response = await fetch(resolved, {
-    signal,
-    headers: stored?.token ? { Authorization: `Bearer ${stored.token}` } : {},
-  });
-  if (!response.ok) throw new Error(`stream HTTP ${response.status}`);
-  dropOwnedBlob();
-  ownedBlobKey = key;
-  ownedBlobUrl = URL.createObjectURL(await response.blob());
-  return ownedBlobUrl;
-}
 
 /** Какая попытка play() ещё актуальна: опоздавший отказ не гасит новый прогрев. */
 let playAttempt = 0;
@@ -215,7 +180,7 @@ function bindAudioEvents(el: HTMLAudioElement) {
     if (!live()) return;
     const store = usePlayerStore();
     resumeAt = null;
-    if (ownedBlobUrl && (el.src === ownedBlobUrl || el.currentSrc === ownedBlobUrl)) dropOwnedBlob();
+    if (isOwnedBlobUrl(el.src) || isOwnedBlobUrl(el.currentSrc)) releaseOwnedBlob();
     if (store.effectiveCurrent?.type === 'track') {
       store.setAudioPlaying(false);
       invalidateStream(store.effectiveCurrent);
@@ -355,7 +320,7 @@ async function commitSource(key: string, url: string, startPosition: number, sig
   // Раньше нового элемента: вотчер громкости не должен унаследовать ноль.
   silencedAt = null;
   const next = takeElementForSource();
-  if (!url.startsWith('blob:')) dropOwnedBlob();
+  if (!url.startsWith('blob:')) releaseOwnedBlob();
   appliedKey = key;
   next.src = url;
   // Продолжаем с общей позиции: после клипа она ушла вперёд, при обычном
@@ -469,58 +434,35 @@ export function useAudioPlayback() {
     const startPosition = player.positionSeconds;
     // Сразу, ещё до сети: на волне get-url по LTE длиннее хвоста динамика.
     silenceOutgoing(el);
-    const downloaded = useDownloadsStore().isDownloaded(snapshot);
-    if (!localFailed.has(key)) {
-      const local = await useDownloadsStore().localUrl(snapshot);
-      if (controller.signal.aborted) return;
-      if (!player.effectiveCurrent || snapshotKey(player.effectiveCurrent) !== key) {
-        if (loadedKey === key) loadedKey = null;
-        return;
-      }
-      if (local) {
-        await commitSource(key, local, startPosition, controller.signal);
-        return;
-      }
-    }
-    // Файл уже в скачанном: get-url не просим, даже если локальный URL не открылся.
-    if (downloaded) {
-      if (loadedKey === key) loadedKey = null;
-      return;
-    }
-    // Офлайн без файла молчит. Ссылка из SkyFiStreamUrls — адрес Яндекса,
-    // браузер играет её из своего кеша и без нашего бэкенда.
-    if (useOnlineStore().isOnline === false) {
-      if (loadedKey === key) loadedKey = null;
-      appliedKey = null;
-      // После await элемент мог уже смениться — глушим тот, что звучит сейчас.
-      const current = ensureAudio();
-      runOwned(() => current.pause());
-      current.removeAttribute('src');
-      return;
-    }
-    // Тёплая ссылка из кеша (предзагрузка/повтор в пределах TTL) — без сети.
-    const cached = getCachedStream(snapshot);
-    player.setEngineLoading(true);
+    // Источник звука решает резолвер (runtime/source-resolver): локальный
+    // файл → кеш → get-url → blob своего потока. Движок получает готовую
+    // ссылку и не знает, откуда она.
     try {
-      let url = cached?.kind === 'audio' ? cached.url : null;
-      if (!url) {
-        const fresh = await fetchAudioUrl(snapshot, controller.signal);
-        cacheAudioUrl(snapshot, fresh.url, fresh.ttlSec);
-        url = fresh.url;
-      }
-      // Пока запрашивали ссылку, эффективный снапшот мог смениться (клип,
+      const result = await resolveAudioSource(snapshot, {
+        signal: controller.signal,
+        localFailed: localFailed.has(key),
+        setLoading: (loading) => player.setEngineLoading(loading),
+      });
+      if (controller.signal.aborted) return;
+      // Пока летел запрос, эффективный снапшот мог смениться (клип,
       // другой трек) — не грузим старое.
       if (!player.effectiveCurrent || snapshotKey(player.effectiveCurrent) !== key) {
         if (loadedKey === key) loadedKey = null;
         return;
       }
-      const playUrl = await mediaSource(key, url, controller.signal);
-      if (controller.signal.aborted) return;
-      if (!player.effectiveCurrent || snapshotKey(player.effectiveCurrent) !== key) {
-        if (loadedKey === key) loadedKey = null;
+      if (result.status === 'ready') {
+        await commitSource(key, result.url, startPosition, controller.signal);
         return;
       }
-      await commitSource(key, playUrl, startPosition, controller.signal);
+      if (loadedKey === key) loadedKey = null;
+      if (result.status === 'offline-unplayable') {
+        appliedKey = null;
+        // После await элемент мог уже смениться — глушим тот, что звучит сейчас.
+        const current = ensureAudio();
+        runOwned(() => current.pause());
+        current.removeAttribute('src');
+      }
+      // 'local-broken': скачан, но файл не открылся — движок больше не лезет.
     } catch {
       // Отменён следующим запросом — не ошибка, молча выходим.
       if (controller.signal.aborted) return;
@@ -528,7 +470,6 @@ export function useAudioPlayback() {
       /* ошибку команды уже показал стор */
     } finally {
       if (loadAbort === controller) loadAbort = null;
-      player.setEngineLoading(false);
     }
   }
 

@@ -21,6 +21,7 @@ vi.mock('@/stores/downloads', () => ({
   useDownloadsStore: () => ({
     isDownloaded: () => false,
     localUrl: vi.fn(async () => null),
+    items: [],
   }),
 }));
 

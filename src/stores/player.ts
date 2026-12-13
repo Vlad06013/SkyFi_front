@@ -29,6 +29,20 @@ import { unlockMediaPlayback } from '@/lib/media-unlock';
 import { invalidateClipResolve } from '@/lib/clip-resolve-cache';
 import { clearPlayerCache, loadPlayerCache, savePlayerCache } from '@/lib/library-cache';
 import { readPlayerDevicePrefs, writePlayerDevicePrefs } from '@/lib/player-prefs';
+import {
+  clearOfflineSession,
+  continueOfflineDownloads as continueOfflineDownloadsSession,
+  isOfflinePlayback,
+  isOfflinePlayable,
+  isOfflineSession,
+  leavingOfflineWave as leavingOfflineWaveSession,
+  downloadedFavorites as downloadedFavoritesSession,
+  markOfflineSession,
+  resetPlayerSession,
+  setResumeWaveAfterCurrent,
+  shouldResumeWaveAfterCurrent,
+  initPlayerSession,
+} from '@/player/runtime/session';
 import { onRealtimeReconnect } from '@/realtime';
 import { useAuthStore } from '@/stores/auth';
 import { useDevicesStore } from '@/stores/devices';
@@ -154,19 +168,9 @@ export const usePlayerStore = defineStore('player', () => {
 
   // --- Роли и команды (api.md §1.6: эхо-поля всегда с uuid устройства)
 
-  /** Сети нет: команды не шлём, играет это устройство. */
-  function offlinePlayback() {
-    return useOnlineStore().isOnline === false;
-  }
-
-  /** Офлайн звучит только файл из скачанного. Ссылка потока — это Яндекс, не наш бэкенд. */
-  function offlinePlayable(snapshot: AnySnapshot) {
-    return snapshot.type === 'track' && useDownloadsStore().isDownloaded(snapshot);
-  }
-
   /** Активное устройство = источник истины воспроизведения. */
   const isActiveDevice = computed(() => {
-    if (offlinePlayback()) return true;
+    if (isOfflinePlayback()) return true;
     const uuid = useDevicesStore().myDeviceUuid;
     return uuid != null && state.value.active_device_id === uuid;
   });
@@ -210,7 +214,7 @@ export const usePlayerStore = defineStore('player', () => {
    * тоже: его команды уже никому не нужны.
    */
   function toastUnregistered() {
-    if (offlinePlayback() || !canCommand.value) return;
+    if (isOfflinePlayback() || !canCommand.value) return;
     toast.show('Нет соединения с сервером', 'команда не выполнена — повторите', true);
   }
 
@@ -223,7 +227,7 @@ export const usePlayerStore = defineStore('player', () => {
   }
 
   async function resync() {
-    if (offlinePlayback()) return;
+    if (isOfflinePlayback()) return;
     try {
       const payload = await playerApi.fetchPlayerState();
       // Слияние по владению (frontend.md §5): reconnect АКТИВНОГО устройства —
@@ -237,7 +241,7 @@ export const usePlayerStore = defineStore('player', () => {
       const playingHere = mine != null && audioPlaying.value && canCommand.value;
       // Офлайн-сессия (играли/паузили без сети): локальный транспорт —
       // правда, серверный стейт протух ещё до офлайна (баг 10).
-      const offlineLocal = offlineSession && mine != null && canCommand.value;
+      const offlineLocal = isOfflineSession() && mine != null && canCommand.value;
       if (stillActive || playingHere || offlineLocal) applyServerStateMerged(payload);
       else applyServerState(payload, { force: true });
       // Офлайн-фолбэк (волна оборвалась → играет скачанное избранное)
@@ -245,7 +249,7 @@ export const usePlayerStore = defineStore('player', () => {
       // подмножество. Сеть вернулась: пересобираем контекст по полному
       // избранному, иначе дальше играло бы только скачанное и нескачанное
       // не вернулось бы в плеер. Текущий трек не трогаем (баг 36).
-      if (resumeWaveAfterCurrent && !offlinePlayback() && state.value.play_source === 'favorites') {
+      if (shouldResumeWaveAfterCurrent() && !isOfflinePlayback() && state.value.play_source === 'favorites') {
         const full = useFavoritesStore().tracks;
         if (full.length) contextItems.value = full;
       }
@@ -280,7 +284,7 @@ export const usePlayerStore = defineStore('player', () => {
       is_playing: state.value.is_playing,
       // Скачанное после обрыва потока доигрывает своим списком: серверный
       // play_source (волна) подхватится только когда этот трек кончится.
-      ...(resumeWaveAfterCurrent ? { play_source: state.value.play_source } : {}),
+      ...(shouldResumeWaveAfterCurrent() ? { play_source: state.value.play_source } : {}),
     };
     // Позицию НЕ пересаживаем из стейта и якорь не двигаем: у активного
     // устройства элемент — источник правды (timeupdate), обрывать плавный
@@ -319,7 +323,7 @@ export const usePlayerStore = defineStore('player', () => {
       // офлайн-сессии: старт скачанного мог ещё не заиграть (audioPlaying
       // false), но локальный трек уже выбран и подменять его нельзя (баг 14).
       const mine = useDevicesStore().myDeviceUuid;
-      if (mine != null && deviceUuid === mine && (audioPlaying.value || offlineSession)) {
+      if (mine != null && deviceUuid === mine && (audioPlaying.value || isOfflineSession())) {
         applyServerStateMerged(payload);
       } else {
         applyServerState(payload, { force: true });
@@ -383,7 +387,7 @@ export const usePlayerStore = defineStore('player', () => {
     useDevicesStore().applyServerDevices(payload.state.devices);
     // Полная подмена — серверный стейт теперь локальная правда: офлайн-
     // расхождение (если было) закрыто, resync снова может подменять.
-    offlineSession = false;
+    clearOfflineSession();
     // Полная подмена — результат чужой команды (или холодного старта):
     // позиция сервера теперь такая, следующие broadcast'ы будут нести её же.
     lastPositionPushSeconds = payload.state.position_seconds;
@@ -601,18 +605,6 @@ export const usePlayerStore = defineStore('player', () => {
   let playAbort: AbortController | null = null;
 
   /**
-   * Локальная офлайн-сессия: транспортные действия без сети (play/pause/
-   * seek/restart) или сам уход в офлайн посреди своего воспроизведения
-   * разошлись с сервером. Пока флаг стоит, resync на
-   * reconnect сливает стейт по владению (локальный трек/позиция/is_playing —
-   * правда), а не подменяет force'ом: серверный стейт протух ещё до офлайна,
-   * и его применение воскрешало старый трек, отматывало позицию или
-   * включало воспроизведение (баг 10). Снимается любой полной подменой
-   * стейта (команда онлайн, чужой seek с пульта) и logout'ом.
-   */
-  let offlineSession = false;
-
-  /**
    * Соседи виртуального потока для предзагрузки stream URL
    * (frontend.md §9): движок знает и очередь, и контекст, и волну.
    */
@@ -679,8 +671,8 @@ export const usePlayerStore = defineStore('player', () => {
         await restartTrack();
         break;
       case 'fallback_favorites': {
-        if (offlinePlayback()) {
-          await continueOfflineDownloads({ force: true });
+        if (isOfflinePlayback()) {
+          await continueOfflineDownloadsSession({ force: true });
           break;
         }
         const favorites = await loadFavoritesContext();
@@ -702,12 +694,12 @@ export const usePlayerStore = defineStore('player', () => {
   /** Офлайн: шаффл только по скачанным этого списка. После последнего — новая перемешка. */
   function offlineNext(reason: 'manual' | 'ended'): EngineAction {
     const ctx = engineContext();
-    const queued = ctx.queuePending.find((item) => offlinePlayable(item));
+    const queued = ctx.queuePending.find((item) => isOfflinePlayable(item));
     if (reason !== 'ended' && queued) {
       nextShuffleSeed = null;
       return { action: 'play', snapshot: queued, playbackSource: 'queue' };
     }
-    if (reason === 'ended' && ctx.repeatMode === 'one' && ctx.current && offlinePlayable(ctx.current)) {
+    if (reason === 'ended' && ctx.repeatMode === 'one' && ctx.current && isOfflinePlayable(ctx.current)) {
       nextShuffleSeed = null;
       return { action: 'restart' };
     }
@@ -715,7 +707,7 @@ export const usePlayerStore = defineStore('player', () => {
       nextShuffleSeed = null;
       return { action: 'play', snapshot: queued, playbackSource: 'queue' };
     }
-    const items = ctx.contextItems.filter((item) => offlinePlayable(item));
+    const items = ctx.contextItems.filter((item) => isOfflinePlayable(item));
     // В этом списке скачанного нет (волна доиграла буфер) — дальше избранное.
     if (!items.length) {
       nextShuffleSeed = null;
@@ -745,13 +737,13 @@ export const usePlayerStore = defineStore('player', () => {
 
   function offlinePrevious(): EngineAction {
     const ctx = engineContext();
-    if (ctx.current && !offlinePlayable(ctx.current)) {
-      const items = ctx.contextItems.filter((item) => offlinePlayable(item));
+    if (ctx.current && !isOfflinePlayable(ctx.current)) {
+      const items = ctx.contextItems.filter((item) => isOfflinePlayable(item));
       if (!items.length) return { action: 'fallback_favorites' };
       return { action: 'play', snapshot: items[items.length - 1], playbackSource: ctx.playSource };
     }
     return resolvePlayablePrevious(
-      ctx.contextItems.filter((item) => offlinePlayable(item)),
+      ctx.contextItems.filter((item) => isOfflinePlayable(item)),
       ctx.current,
       positionSeconds.value,
       {
@@ -760,16 +752,6 @@ export const usePlayerStore = defineStore('player', () => {
         playSource: ctx.playSource,
       },
     );
-  }
-
-  /** Волна без файла: руками дальше по окну идти некуда, только скачанное. */
-  function leavingOfflineWave() {
-    const current = state.value.current_snapshot;
-    return offlinePlayback() && state.value.play_source === 'wave' && !!current && !offlinePlayable(current);
-  }
-
-  function downloadedFavorites() {
-    return useFavoritesStore().tracks.filter((track) => track.type === 'track' && offlinePlayable(track));
   }
 
   /**
@@ -810,15 +792,15 @@ export const usePlayerStore = defineStore('player', () => {
     cancelPendingSeek();
     // Волна + офлайн: «вперёд» не берёт следующий трек окна (его нет локально),
     // а включает скачанное избранное.
-    if (reason === 'manual' && leavingOfflineWave()) {
-      void continueOfflineDownloads({ force: true });
+    if (reason === 'manual' && leavingOfflineWaveSession()) {
+      void continueOfflineDownloadsSession({ force: true });
       return;
     }
     // Без блокировки «переход уже идёт»: каждый тап считается от текущего
     // (уже оптимистичного) стейта, поэтому быстрое листание идёт подряд,
     // а гонки ответов разруливает playToken в playSnapshot.
     void (async () => {
-      if (offlinePlayback()) {
+      if (isOfflinePlayback()) {
         const action = offlineNext(reason);
         if (nextShuffleSeed) {
           state.value = { ...state.value, shuffle_seed: nextShuffleSeed };
@@ -844,73 +826,18 @@ export const usePlayerStore = defineStore('player', () => {
     })();
   }
 
-  /**
-   * Офлайн оборвал поток: текущий трек доигрывает буфер, а когда буфер
-   * кончился — играем скачанное из избранного (тот же список, что тап
-   * по избранному в офлайне). После возврата сети этот трек доигрывает,
-   * и только его конец возвращает в волну — reconnect сам волну не
-   * перезапускает.
-   */
-  let resumeWaveAfterCurrent = false;
-  let offlineFallback: Promise<void> | null = null;
-
-  function continueOfflineDownloads(opts: { force?: boolean; manual?: boolean } = {}) {
-    if (!offlinePlayback()) return;
-    if (offlineFallback) return;
-    const current = state.value.current_snapshot;
-    if (current && offlinePlayable(current) && state.value.play_source === 'favorites') return;
-    // Флаг ставим только после удачной смены трека. Если прошлый переход
-    // его зажёг и трек не сменил, next/prev/play молча выходят навсегда.
-    if (resumeWaveAfterCurrent) resumeWaveAfterCurrent = false;
-    // Срыв буфера посреди паузы сам ничего не включает. Конец трека и
-    // ручной play/next — включают: ended уже успел снять is_playing
-    // паузой элемента.
-    if (!opts.force && !state.value.is_playing) return;
-    const manual = opts.manual === true;
-    offlineFallback = (async () => {
-      const downloaded = useFavoritesStore().tracks.filter(
-        (track) => track.type === 'track' && offlinePlayable(track),
-      );
-      if (!downloaded.length || !offlinePlayback()) {
-        if (manual) toast.show('Трек не скачан', 'в офлайне играет только скачанное', true);
-        else if (
-          state.value.is_playing &&
-          state.value.current_snapshot &&
-          !offlinePlayable(state.value.current_snapshot)
-        ) {
-          // Буфер кончился, скачанного нет: ползунок замер, а значок
-          // остаётся «играет», пока is_playing не снять.
-          state.value = { ...state.value, is_playing: false };
-        }
-        return;
-      }
-      await playSnapshot(downloaded[0], 'favorites', { contextItems: downloaded, rollSeed: false });
-      const landed = state.value.current_snapshot;
-      if (
-        landed &&
-        snapshotKey(landed) === snapshotKey(downloaded[0]) &&
-        state.value.play_source === 'favorites'
-      ) {
-        resumeWaveAfterCurrent = true;
-      }
-    })().finally(() => {
-      offlineFallback = null;
-    });
-    return offlineFallback;
-  }
-
   /** Автопереход по `ended` с аудио-элемента. */
   function handleTrackEnded() {
-    if (resumeWaveAfterCurrent && !offlinePlayback()) {
-      resumeWaveAfterCurrent = false;
+    if (shouldResumeWaveAfterCurrent() && !isOfflinePlayback()) {
+      setResumeWaveAfterCurrent(false);
       void joinWave();
       return;
     }
     // Поток доиграл буфер до конца файла: waiting не было, дальше волны
     // в офлайне нет. Скачанное избранное — тот же шаг, что и обрыв буфера.
     const current = state.value.current_snapshot;
-    if (offlinePlayback() && (!current || !offlinePlayable(current))) {
-      void continueOfflineDownloads({ force: true });
+    if (isOfflinePlayback() && (!current || !isOfflinePlayable(current))) {
+      void continueOfflineDownloadsSession({ force: true });
       return;
     }
     skipNext('ended');
@@ -918,11 +845,11 @@ export const usePlayerStore = defineStore('player', () => {
 
   async function skipPrevious() {
     cancelPendingSeek();
-    if (leavingOfflineWave()) {
-      await continueOfflineDownloads({ force: true });
+    if (leavingOfflineWaveSession()) {
+      await continueOfflineDownloadsSession({ force: true });
       return;
     }
-    await runAction(offlinePlayback() ? offlinePrevious() : resolvePrevious(engineContext(), positionSeconds.value));
+    await runAction(isOfflinePlayback() ? offlinePrevious() : resolvePrevious(engineContext(), positionSeconds.value));
   }
 
   /** Рестарт текущего трека: позиция 0, воспроизведение продолжается. */
@@ -937,8 +864,8 @@ export const usePlayerStore = defineStore('player', () => {
     // Серверная позиция часто ещё 0, а элемент уже ушёл вперёд — вотч по
     // position_seconds тогда не стреляет, и сброс не доходит до звука.
     mediaSeek.value += 1;
-    if (offlinePlayback()) offlineSession = true;
-    if (!canCommand.value || offlinePlayback()) return;
+    if (isOfflinePlayback()) markOfflineSession();
+    if (!canCommand.value || isOfflinePlayback()) return;
     // Рестарт владеет транспортом: поздний ответ прежнего /play его не откатывает.
     const token = ++playToken;
     const prevPush = lastPositionPushSeconds;
@@ -985,7 +912,7 @@ export const usePlayerStore = defineStore('player', () => {
   ) {
     // До await: жест тапа ещё жив, иначе play() после get-url браузер глушит.
     unlockMediaPlayback();
-    if (offlinePlayback() && !offlinePlayable(snapshot)) return;
+    if (isOfflinePlayback() && !isOfflinePlayable(snapshot)) return;
     const leaving = state.value.current_snapshot;
     const sameTrack =
       leaving != null &&
@@ -1021,8 +948,8 @@ export const usePlayerStore = defineStore('player', () => {
       contextHasMore = false;
       contextNextPage = 2;
     }
-    if (!canCommand.value || offlinePlayback()) {
-      if (offlinePlayback()) offlineSession = true;
+    if (!canCommand.value || isOfflinePlayback()) {
+      if (isOfflinePlayback()) markOfflineSession();
       state.value = {
         ...state.value,
         current_snapshot: snapshot,
@@ -1042,7 +969,7 @@ export const usePlayerStore = defineStore('player', () => {
     playAbort = controller;
     // Скачанный трек звучит из локального файла: старт не ждёт сервер,
     // а обрыв сети его не откатывает (баг 14) — координацию догоняем ниже.
-    const localSound = offlinePlayable(snapshot);
+    const localSound = isOfflinePlayable(snapshot);
     // Оптимистичный старт: на LTE ответ /play едет секунды, а тап уже выбрал
     // трек. Применяем его сразу (движки параллельно идут за потоком — звук
     // стартует раньше), при ошибке откатываемся. Пульт не оптимизируем: его
@@ -1063,7 +990,7 @@ export const usePlayerStore = defineStore('player', () => {
     // Пока синхронизация скачанного летит, локальный транспорт — правда:
     // resync/само-активация сливают стейт по владению, а не подменяют его
     // серверным (механика бага 10), иначе force-подмена вернула бы старый трек.
-    if (localSound) offlineSession = true;
+    if (localSound) markOfflineSession();
     // «Играть будет это устройство»: без онлайн-активного активируемся сами.
     if (!isActiveDevice.value) {
       await ensureActiveForPlayback();
@@ -1095,7 +1022,7 @@ export const usePlayerStore = defineStore('player', () => {
         return;
       }
       // Сервер команду принял — офлайн-сессии скачанного больше нет.
-      if (localSound) offlineSession = false;
+      if (localSound) clearOfflineSession();
       // Свой ответ /play всегда с позицией 0. Устройство, которое само
       // отправило play, уже играет этот трек: пока ответ ехал, позиция
       // ушла вперёд, и force-подмена отматывает воспроизведение на начало.
@@ -1149,15 +1076,15 @@ export const usePlayerStore = defineStore('player', () => {
     const now = Date.now();
     if (now - lastToggleAt < 400) return;
     lastToggleAt = now;
-    if (offlinePlayback()) {
+    if (isOfflinePlayback()) {
       unlockMediaPlayback();
       const current = state.value.current_snapshot;
-      const playable = current != null && offlinePlayable(current);
+      const playable = current != null && isOfflinePlayable(current);
       // Буфер ещё звучит — тап это пауза. Иначе нескачанный поток
       // включать нечем: стартуем скачанное избранное. Залипший
       // «играет» на оборванном буфере — тот же случай, не пауза.
       if (!playable && !(state.value.is_playing && audioPlaying.value && !playbackStalled.value)) {
-        void continueOfflineDownloads({ force: true, manual: true });
+        void continueOfflineDownloadsSession({ force: true, manual: true });
         return;
       }
       if (state.value.is_playing && !audioPlaying.value) {
@@ -1167,7 +1094,7 @@ export const usePlayerStore = defineStore('player', () => {
       // Перед остановкой локальную позицию кладём в стейт: иначе сырое
       // position_seconds (последний seek/репорт) протухало, и пауза
       // прыгала прогрессом назад, часто в 0.
-      if (offlinePlayback()) offlineSession = true;
+      if (isOfflinePlayback()) markOfflineSession();
       writeLocalPosition();
       state.value = {
         ...state.value,
@@ -1232,20 +1159,20 @@ export const usePlayerStore = defineStore('player', () => {
     if (wantPlaying) {
       unlockMediaPlayback();
       // Resume = «играть здесь»: без онлайн-активного активируемся сами.
-      if (canCommand.value && !offlinePlayback() && !isActiveDevice.value) {
+      if (canCommand.value && !isOfflinePlayback() && !isActiveDevice.value) {
         await ensureActiveForPlayback();
         if (state.value.is_playing) return;
       }
     }
-    if (!canCommand.value || offlinePlayback()) {
+    if (!canCommand.value || isOfflinePlayback()) {
       if (!wantPlaying) cancelPendingSeek();
       // Играть нескачанное в офлайне нечем — иначе «play» без звука,
       // с бегущим ползунком. Вместо тишины — скачанное избранное.
-      if (wantPlaying && (!state.value.current_snapshot || !offlinePlayable(state.value.current_snapshot))) {
-        void continueOfflineDownloads({ force: true, manual: true });
+      if (wantPlaying && (!state.value.current_snapshot || !isOfflinePlayable(state.value.current_snapshot))) {
+        void continueOfflineDownloadsSession({ force: true, manual: true });
         return;
       }
-      if (offlinePlayback()) offlineSession = true;
+      if (isOfflinePlayback()) markOfflineSession();
       writeLocalPosition();
       state.value = {
         ...state.value,
@@ -1275,8 +1202,8 @@ export const usePlayerStore = defineStore('player', () => {
       if (!payload) {
         lastPositionPushSeconds = prevPush;
         // Скачанное переживает мёртвый бэк локально (та же логика, что в playSnapshot).
-        if (state.value.current_snapshot && offlinePlayable(state.value.current_snapshot)) {
-          offlineSession = true;
+        if (state.value.current_snapshot && isOfflinePlayable(state.value.current_snapshot)) {
+          markOfflineSession();
           return;
         }
         state.value = {
@@ -1292,10 +1219,10 @@ export const usePlayerStore = defineStore('player', () => {
       lastPositionPushSeconds = prevPush;
       if (
         state.value.current_snapshot &&
-        offlinePlayable(state.value.current_snapshot) &&
+        isOfflinePlayable(state.value.current_snapshot) &&
         isServerUnreachable(cause)
       ) {
-        offlineSession = true;
+        markOfflineSession();
         return;
       }
       state.value = {
@@ -1311,7 +1238,7 @@ export const usePlayerStore = defineStore('player', () => {
   async function toggleRepeat() {
     const index = repeatCycle.indexOf(state.value.repeat_mode);
     const next = repeatCycle[(index + 1) % repeatCycle.length];
-    if (!canCommand.value || offlinePlayback()) {
+    if (!canCommand.value || isOfflinePlayback()) {
       state.value = { ...state.value, repeat_mode: next };
       return;
     }
@@ -1326,7 +1253,7 @@ export const usePlayerStore = defineStore('player', () => {
 
   async function toggleShuffle() {
     const next = !state.value.shuffle_enabled;
-    if (!canCommand.value || offlinePlayback()) {
+    if (!canCommand.value || isOfflinePlayback()) {
       state.value = {
         ...state.value,
         shuffle_enabled: next,
@@ -1357,7 +1284,7 @@ export const usePlayerStore = defineStore('player', () => {
     stopPositionTicker();
     positionTimer = setInterval(() => {
       nowTick.value = Date.now();
-      if (canCommand.value && isActiveDevice.value && state.value.is_playing && !offlinePlayback()) {
+      if (canCommand.value && isActiveDevice.value && state.value.is_playing && !isOfflinePlayback()) {
         void reportPosition();
       }
     }, 1000);
@@ -1421,7 +1348,7 @@ export const usePlayerStore = defineStore('player', () => {
       if (online !== false || prev === false) return;
       const uuid = useDevicesStore().myDeviceUuid;
       const wasActive = uuid != null && state.value.active_device_id === uuid;
-      if (state.value.is_playing && (wasActive || audioPlaying.value)) offlineSession = true;
+      if (state.value.is_playing && (wasActive || audioPlaying.value)) markOfflineSession();
     },
   );
   /**
@@ -1621,7 +1548,7 @@ export const usePlayerStore = defineStore('player', () => {
 
   /** Форс-рефетч очереди (сокеты playback.queue.updated / friend.queue.item.added). */
   async function refreshQueue() {
-    if (offlinePlayback()) return;
+    if (isOfflinePlayback()) return;
     try {
       queue.value = sortQueue(await queueApi.fetchQueue());
       queueLoaded.value = true;
@@ -1635,7 +1562,7 @@ export const usePlayerStore = defineStore('player', () => {
     // Офлайн (баг 24): пункт «В очередь» доступен для скачанного — кладём
     // локальный pending-элемент (offlineNext берёт очередь первой), на
     // коннекте дошлём на сервер (syncQueueAfterConnect).
-    if (offlinePlayback()) {
+    if (isOfflinePlayback()) {
       const position = queue.value.reduce((max, item) => Math.max(max, item.position), 0) + 1;
       queue.value = sortQueue([
         ...queue.value,
@@ -1662,7 +1589,7 @@ export const usePlayerStore = defineStore('player', () => {
 
   async function removeQueueItem(id: number) {
     // Офлайн: локальные добавки убираем локально (серверные в офлайне не трогаем).
-    if (offlinePlayback()) {
+    if (isOfflinePlayback()) {
       const item = queue.value.find((entry) => entry.id === id);
       if (!item || item.id > 0) return;
       queue.value = queue.value.filter((entry) => entry.id !== id);
@@ -1800,13 +1727,13 @@ export const usePlayerStore = defineStore('player', () => {
     current.value?.artists.map((a) => a.name).join(', ') ?? '',
   );
   const previewNext = computed<AnySnapshot | null>(() => {
-    if (leavingOfflineWave()) return downloadedFavorites()[0] ?? null;
-    const action = offlinePlayback() ? offlineNext('manual') : resolveNext(engineContext(), 'manual');
+    if (leavingOfflineWaveSession()) return downloadedFavoritesSession()[0] ?? null;
+    const action = isOfflinePlayback() ? offlineNext('manual') : resolveNext(engineContext(), 'manual');
     return action.action === 'play' ? action.snapshot : null;
   });
   const previewPrevious = computed<AnySnapshot | null>(() => {
-    if (leavingOfflineWave()) return downloadedFavorites()[0] ?? null;
-    const action = offlinePlayback()
+    if (leavingOfflineWaveSession()) return downloadedFavoritesSession()[0] ?? null;
+    const action = isOfflinePlayback()
       ? offlinePrevious()
       : resolvePrevious(engineContext(), SKIP_RESTART_AFTER);
     return action.action === 'play' ? action.snapshot : null;
@@ -1955,7 +1882,7 @@ export const usePlayerStore = defineStore('player', () => {
     // Бэк принимает только целые секунды (api.md §5).
     const seconds = Math.round(pendingSeekSeconds);
     pendingSeekSeconds = null;
-    if (!canCommand.value || offlinePlayback()) return;
+    if (!canCommand.value || isOfflinePlayback()) return;
     const prevPush = lastPositionPushSeconds;
     lastPositionPushSeconds = seconds;
     void withDevice((fields) => playerApi.seekTo(seconds, fields)).catch((cause) => {
@@ -1963,8 +1890,8 @@ export const usePlayerStore = defineStore('player', () => {
       // иначе следующий housekeeping-ивент снялся бы как чужой seek.
       lastPositionPushSeconds = prevPush;
       // Скачанное мотается локально и без бэка: офлайн-сессия, без тоста (баг 14).
-      if (state.value.current_snapshot && offlinePlayable(state.value.current_snapshot) && isServerUnreachable(cause)) {
-        offlineSession = true;
+      if (state.value.current_snapshot && isOfflinePlayable(state.value.current_snapshot) && isServerUnreachable(cause)) {
+        markOfflineSession();
         return;
       }
       toastError(cause, 'Не удалось перемотать');
@@ -1981,7 +1908,7 @@ export const usePlayerStore = defineStore('player', () => {
       position_seconds: Math.round(Math.min(max, Math.max(0, seconds))),
     };
     anchorPosition();
-    if (offlinePlayback()) offlineSession = true;
+    if (isOfflinePlayback()) markOfflineSession();
     // Локальный seek обязан доехать до элемента даже < 2.5 с: мы источник
     // правды своего звука. Без бампа вотчер подгонки глушил мелкие seeks.
     mediaSeek.value += 1;
@@ -2012,7 +1939,7 @@ export const usePlayerStore = defineStore('player', () => {
   async function toggleClips() {
     // Чистое видео не на что переключать: выключение оставило бы пустой звук.
     if (current.value?.type === 'video') return;
-    if (!canCommand.value || offlinePlayback()) {
+    if (!canCommand.value || isOfflinePlayback()) {
       // Мок-режим и офлайн: сервера нет — тоглим локально, движок следит за clipMode.
       if (clipMode.value) {
         clipMode.value = false;
@@ -2221,9 +2148,7 @@ export const usePlayerStore = defineStore('player', () => {
     stopPositionTicker();
     waveListen = null;
     nextShuffleSeed = null;
-    offlineSession = false;
-    resumeWaveAfterCurrent = false;
-    offlineFallback = null;
+    resetPlayerSession();
     lastPositionPushSeconds = null;
     lastReportedSeconds = 0;
     lastReportAt = 0;
@@ -2245,6 +2170,17 @@ export const usePlayerStore = defineStore('player', () => {
     playbackStalled.value = false;
     useDownloadsStore().cancelActive();
   }
+
+  // Офлайн-сессия живёт вне стора (src/player/runtime/session.ts):
+  // обратную связь (play/стейт/правки) она получает через этот мост.
+  initPlayerSession({
+    play: (snapshot, source, opts) =>
+      playSnapshot(snapshot, source, { contextItems: opts?.contextItems }),
+    getState: () => state.value,
+    patchState: (patch) => {
+      state.value = { ...state.value, ...patch };
+    },
+  });
 
   /** Первичная загрузка состояния и рефетч на reconnect (полная подмена зеркала). */
   function persistPlayer() {
@@ -2284,7 +2220,7 @@ export const usePlayerStore = defineStore('player', () => {
     let reactivating = false;
     watch(isActiveDevice, async (active, was) => {
       if (active || was !== true || reactivating) return;
-      if (!audioPlaying.value || !canCommand.value || offlinePlayback()) return;
+      if (!audioPlaying.value || !canCommand.value || isOfflinePlayback()) return;
       if (state.value.active_device_id != null) return;
       const uuid = useDevicesStore().myDeviceUuid;
       if (!uuid) return;
@@ -2433,7 +2369,7 @@ export const usePlayerStore = defineStore('player', () => {
     skipPrevious,
     adjacentSnapshots,
     handleTrackEnded,
-    continueOfflineDownloads,
+    continueOfflineDownloads: continueOfflineDownloadsSession,
     seek,
     seekRatio,
     toggleClips,
