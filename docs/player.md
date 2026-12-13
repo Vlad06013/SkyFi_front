@@ -1,0 +1,260 @@
+# Плеер: целевая архитектура
+
+Рабочий документ фронта, декабрь 2026. Фиксируем слои, файлы и правила
+рефактора плеера. Обновляется по ходу работы; решения по шагам —
+в `optimizations.md`, баги — в `bugs.md`.
+
+Текущее состояние до рефактора:
+
+- `src/stores/player.ts` — 2459 строк, стор «на всё» (серверное
+  зеркало, контексты, очередь, часы позиции, клипы, волна, офлайн).
+- `src/composables/useAudioPlayback.ts` — 685 строк, аудио-движок.
+- `src/composables/useVideoPlayback.ts` — 1222 строки, видео/клипы.
+- `src/lib/hls-engine.ts` — 465 строк, HLS.
+
+## Принципы (договорённости)
+
+1. **Локально сначала.** Команда исполняется немедленно: драйвер
+   грузит источник и играет. Синхронизация с сервером — фоновый
+   наблюдатель, она никогда не блокирует звук. Офлайн-решения берутся
+   только из локальных данных (скачанное + кеш окна волны).
+2. **Ядро чистое.** Без DOM, сети, Pinia. Вход — команды, выход —
+   события и приказы драйверу.
+3. **Все входы — адаптеры.** Тап, медиаклавиша, сокет пульта, пуш,
+   TV-пульт: каждый знает только свой транспорт и нормализуется
+   в команду ядру. Плееру пофиг, кто прислал команду.
+4. **FSM вместо супа флагов.** Одно состояние автомата вместо
+   комбинации `engineLoading` / `streamWarming` / `playbackStalled` /
+   `audioPlaying` / `clipStatus`.
+5. **Один примитив гонок.** «Поколение запроса» вместо шести
+   самодельных токенов (`playToken`, `loadAbort`, `contextToken`,
+   `stationAbort`, `playAttempt`, `frameToken`).
+6. **Output — тестируемый выход.** Единая точка «что реально
+   звучит» + WebAudio-analyser. На нём строятся тесты «до звука»
+   и будущий эквалайзер.
+7. **Комментарий над каждой функцией.** В новом коде плеера у
+   каждой функции — doc-комментарий: что делает, контракт, краевые
+   случаи. Стиль — как в существующем репозитории.
+
+### SRP: одна причина для изменений у каждого модуля
+
+| Модуль | Меняется, когда… |
+|---|---|
+| `core/` | меняются правила воспроизведения (переходы, shuffle, repeat, очередь) |
+| `runtime/server-sync.ts` | меняется серверный контракт (api.md) |
+| `runtime/source-resolver.ts` | меняется способ добычи источника (api/кеши/файлы) |
+| `drivers/` | меняется платформа (WebView, браузеры, HLS) |
+| `adapters/` | меняется транспорт входа (новый пульт, новый вид пуша) |
+| `runtime/store.ts` | почти никогда: только делегирование |
+
+Точки риска (следим, чтобы не выросли): `store.ts` — не превращать
+в новый god object, логику не писать; `server-sync.ts` — если
+потянет в себя устройства целиком, выделяем `device-session`.
+Клипы дробим сразу — см. `runtime/clips/` ниже.
+
+## Слои (директории)
+
+| Слой | Зона ответственности | Не знает о |
+|---|---|---|
+| `core/` | Решения: что играть, переходы, контексты, очередь, FSM | DOM, сети, Pinia, сервере, кешах |
+| `runtime/` | Приложение вокруг ядра: фасад для UI, серверное зеркало, офлайн-сессия, часы позиции, клипы, волна, префсы, резолвер источников | платформенных костылях элементов |
+| `drivers/` | Вывод: аудио/видео-элементы, HLS, буферизация, output | что играть и почему |
+| `adapters/` | Входы: нормализация транспорта в команды ядра | доменной логике |
+
+Граница потока: адаптер → команда → core → приказ драйверу →
+событие → core → состояние фасада → UI. `server-sync` состояние
+только наблюдает и догоняет сервер.
+
+## Файлы
+
+```
+src/player/
+  index.ts                  — композиционный корень: createPlayer(deps),
+                              initPlayer(). Заменяет блок main.ts:101-108
+                              (bindServerPlayback + useAudioPlayback +
+                              bindMediaKeys + bindMediaSession +
+                              useVideoPlayback + useStreamPrefetch)
+  core/                     — чистое ядро (без DOM/сети/Pinia)
+    types.ts                — Command, PlayerEvent, PlayerState,
+                              QueueState, ContextState
+    transitions.ts          — resolveNext/resolvePrevious/restart,
+                              shuffle-order (переезд playback-engine.ts
+                              + офлайн-варианты из стора)
+    context.ts              — материализация контекстов: favorites/
+                              uploads/wave/search/playlist, пагинация
+    queue.ts                — очередь: сортировка, pending, буфер
+                              офлайн-добавок
+    player.ts               — PlayerCore: FSM, applyCommand() →
+                              состояние + события + приказы драйверу
+    trace.ts                — трейс command → decision → event
+                              (ассертится в тестах, в dev — консоль)
+  runtime/                  — приложение вокруг ядра
+    store.ts                — реактивный фасад для UI; на время миграции
+                              держит API нынешнего стора
+    source-resolver.ts      — источник звука снапшота: локальный файл →
+                              кеш ссылок → get-url (единственное место,
+                              знающее про downloads/api/online)
+    server-sync.ts          — серверное зеркало: version-gate, слияние
+                              по владению, resync/reconnect, репорт
+                              позиции, активация устройств
+    session.ts              — офлайн: расхождение с сервером, фолбэк
+                              на скачанное, offline-буфер команд
+    clock.ts                — позиция: якорь, экстраполяция, тикер,
+                              seek с отложенным коммитом
+    clips/                  — клип-режим (дробим сразу: багов плотнее
+                              всего тут)
+      resolve.ts            — резолв: /videos/resolve, статусы
+                              idle→resolving→ready/unavailable, кеш
+                              (clip-resolve-cache), инвалидация по bind/
+                              смене трека
+      selection.ts          — чистое решение «что играет»: чистое видео
+                              или клип на треке (эффективный снапшот)
+      quality.ts            — лестница качеств: streams/HLS-высоты →
+                              пункты селекта, кламп, clipQuality/
+                              clipHlsAuto
+      tracks.ts             — аудиодорожки HLS: список, выбор, сброс
+                              недоступной
+    wave.ts                 — волна: окно, станции, фидбек
+    prefetch.ts             — что греть заранее: соседние stream URL,
+                              резолв клипов вперёд, политика hls-warm
+                              (переезд useStreamPrefetch)
+    prefs.ts                — громкость/качество клипа + персист
+                              (переезд player-prefs.ts)
+    persist.ts              — гидратация/сохранение кеша плеера
+  drivers/                  — вывод звука и видео
+    types.ts                — PlaybackDriver: prepare/play/pause/seek/
+                              dispose + onEvent
+    elements.ts             — карантин платформенных костылей
+                              <audio>/<video>: пересоздание элемента
+                              (Android WebView), drain, монтирование
+    output.ts               — факт звука: sounding-снапшот, analyser,
+                              громкость; API тестов «до звука»
+    audio/
+      audio-driver.ts       — политика трека: получил source → играет;
+                              автоплей-гейты
+      audio-buffer.ts       — буфер: stall-вотч, офлайн-край,
+                              ended vs обрыв
+    video/
+      video-driver.ts       — потоки/HLS-выбор, прогрессив, первый кадр
+      video-buffer.ts       — буфер сегментов, процент, waiting
+      hls-driver.ts         — переезд hls-engine.ts
+  adapters/                 — входы (транспорт → команды)
+    ui.ts                   — тапы по спискам (обвязка open-snapshot)
+    media-keys.ts           — гарнитура/клавиатура
+    media-session.ts        — локскрин/foreground service
+    media-unlock.ts         — разблокировка автоплея по жесту
+    realtime.ts             — сокеты плеера (обвязка над src/realtime)
+    notifications.ts        — тап в пуш/локальную нотификацию
+    tv-remote.ts            — TV-пульт
+```
+
+## Переезд существующего кода
+
+### Правила переезда
+
+- Переносим код, не пишем с нуля: каждая строка старых файлов —
+  оплаченный багфикс (bugs.md).
+- Старый файл удаляется в том же коммите, что и переезд: дубликатов
+  и «помеченных на удаление» не держим. Архив — git история.
+- Частичный переезд: вывезенный код удаляется из старого файла
+  сразу; файл удаляется, когда пустеет.
+- Коммит = законченный переезд одной ответственности + спека к ней.
+
+| Сейчас | Куда |
+|---|---|
+| `lib/playback-engine.ts` | `core/transitions.ts` |
+| `lib/context-resolver.ts` | `core/context.ts` (сетевая обвязка — runtime) |
+| `stores/player.ts` | разбирается: `core/*` + `runtime/*` |
+| `composables/useAudioPlayback.ts` | `drivers/audio/*` + `runtime/source-resolver.ts` |
+| `composables/useVideoPlayback.ts` | `drivers/video/*` + `runtime/clips.ts` |
+| `lib/hls-engine.ts` | `drivers/video/hls-driver.ts` |
+| `lib/media-session.ts`, `lib/media-keys.ts`, `lib/media-unlock.ts` | `adapters/*` |
+| `lib/wave-feedback.ts` + waveApi-обвязка | `runtime/wave.ts` |
+| `lib/player-prefs.ts` | `runtime/prefs.ts` |
+| `lib/clip-resolve-cache.ts`, `lib/hls-warm.ts`, `lib/stream-url-cache.ts`, `lib/own-stream.ts` | `runtime/source-resolver.ts`, `runtime/clips.ts`, `drivers/video/*` |
+| `lib/library-cache.ts` (плеерная часть) | `runtime/persist.ts` |
+| `composables/useStreamPrefetch.ts` | `runtime/prefetch.ts` |
+| `lib/hls-warm.ts` | механизм warm-кеша — `drivers/video/hls-warm.ts`; политика «когда/что греть» — `runtime/prefetch.ts` |
+| `lib/scrub-preview.ts` | остаётся у UI (окошко превью под курсором, к плееру не относится) |
+| `composables/useClipChoices.ts`, `useResolvedClip.ts` | UI-адаптеры над `runtime/clips/` |
+| `lib/buffer-ranges.ts`, `lib/buffer-progress.ts` | остаются в `lib/` (чистые утилиты) |
+
+## Не трогаем (только интерфейсы)
+
+- `src/realtime/` — роутер и хендлеры сокетов;
+- `stores/devices.ts`, `lib/device.ts` — устройства/presence;
+- downloads-сервис: `stores/downloads.ts`, `lib/download-*.ts`,
+  `lib/download-db.ts`;
+- `api/*` — контракты с бэком.
+
+## Тесты
+
+Три слоя, новые, под плеер (существующие unit-тесты утилит
+не трогаем):
+
+```
+test_audio/                 — 3 коротких mp3, в корне репо (vite dev
+                            отдаёт файлы из корня; в production
+                            не попадают)
+tests/unit/player/          — слой 1: ядро без DOM
+tests/e2e/specs/player/     — слой 2: реальный браузер «до звука»
+```
+
+1. **Слой 1 — ядро (vitest, без DOM).** Команды → решения → приказы
+   драйверу; драйвер фейковый и записывает вызовы. Кейсы: shuffle,
+   repeat, очередь, офлайн-фильтр, рестарт. Плюс слой 1.5: рантайм
+   против фейкового драйвера (`createPlayer` с mock-зависимостями).
+2. **Слой 2 — выход (cypress, реальный Chromium).** Снапшот с URL
+   `/test-media/track-a.mp3` гоняем через настоящий `initPlayer()`,
+   ассертим `output`: `currentTime` растёт И analyser не молчит.
+   Ловит: «думает что играет», подмену треков (UI ≠ звук), кряканье
+   переходов. Требует launch-флага
+   `--autoplay-policy=no-user-gesture-required`.
+3. **Регресс по `bugs.md`.** По мере переезда модуля его пункты
+   становятся кейсами слоя 1.
+
+Правило привязки: спека рядом с модулем, имя зеркалит файл
+(`quality.ts` → `quality.spec.ts` в `tests/unit/player/`). Спека
+проверяет контракт модуля, а не строки кода: у тривиальных
+делегатов спеки нет или минимальны. Обрыв «рабочего звена» при
+правке ловится на разной глубине: правишь `core` — падает спека
+ядра; правишь рантайм — слой 1.5 (фейковый драйвер); правишь
+драйвер — контрактный тест драйвера; весь путь «тап → звук»
+держит cypress-спек.
+
+Видео для тестов (онлайн; проверены 2026-12-13, CORS открыт,
+годятся для cypress и ручных проверок; офлайн-видео нет —
+не скачиваем):
+
+- Прогрессив: `https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4`
+- HLS мультибитрейт (селект качества / ABR):
+  `https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8`
+- HLS мультивариантный:
+  `https://demo.unified-streaming.com/k8s/features/stable/video/tears-of-steel/tears-of-steel.ism/.m3u8`
+
+## Миграция (порядок шагов)
+
+1. ✅ `core/` + тесты слоя 1 (2026-12-13): types, transitions
+   (переезд `lib/playback-engine.ts` + офлайн-переходы из стора,
+   старый файл удалён), queue, context, player (редьюсер команд),
+   trace. Спеки: 69 кейсов в `tests/unit/player/core/`.
+2. `drivers/types.ts` + `output.ts`, обёртка над текущими движками;
+   cypress-спек на `test_audio/1.mp3` против **текущего** плеера —
+   зелёный baseline на happy path, дальше он же ловит регрессии.
+3. `source-resolver` + `session` (офлайн) — чиним кейс
+   «волна → офлайн → скачанное не играет».
+4. `server-sync` вынести из стора. Самый рискованный шаг: e2e-чек
+   до и после.
+5. Перенос `drivers/audio`, `drivers/video` по файлам.
+6. `adapters/*`.
+7. Схлопывание старого стора, удаление фасадной обвязки.
+
+## Согласовано (2026-12-13)
+
+- Нарезка на 4 директории (`core/runtime/drivers/adapters`) — да.
+- Локальные аудио: `test_audio/` в корне (3 коротких mp3). Видео
+  офлайн нет — тестируем по онлайн-ссылкам из раздела «Тесты».
+- Слой 1.5 (рантайм против фейкового драйвера в vitest) — сразу,
+  в рамках шагов 1–2: `createPlayer(deps)` из него и растёт.
+- Клип-режим дробим сразу: `runtime/clips/` (resolve, selection,
+  quality, tracks); предзагрузка — отдельный `runtime/prefetch.ts`.

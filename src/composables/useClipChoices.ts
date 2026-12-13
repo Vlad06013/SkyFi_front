@@ -2,7 +2,7 @@ import { computed, ref } from 'vue';
 import { storeToRefs } from 'pinia';
 import { bindVideo } from '@/api/videos';
 import { isOfflineError } from '@/api/http';
-import { snapshotKey } from '@/lib/playback-engine';
+import { snapshotKey } from '@/player/core/transitions';
 import { useOnlineStore } from '@/stores/online';
 import { usePlayerStore } from '@/stores/player';
 import { useToastStore } from '@/stores/toast';

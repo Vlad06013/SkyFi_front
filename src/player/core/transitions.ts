@@ -2,10 +2,13 @@ import type { AnySnapshot, PlaySource, RepeatMode } from '@/types';
 
 /**
  * Движок переходов плеера: чистые функции
- * resolveNext/resolvePrevious по текущему состоянию. Без Pinia и сети —
- * обвязка живёт в сторе. Очередь приоритетнее контекста; repeat=one
- * перебивает очередь только на автопереходе; конец контекста при
- * repeat=off — сигнал fallback в избранное (плеер не остаётся пустым).
+ * resolveNext/resolvePrevious по состоянию ядра. Без DOM, Pinia и
+ * сети — обвязка живёт в runtime. Очередь приоритетнее контекста;
+ * repeat=one перебивает очередь только на автопереходе; конец
+ * контекста при repeat=off — сигнал fallback в избранное (плеер не
+ * остаётся пустым). Переехал из lib/playback-engine.ts (2026-12-13,
+ * шаг 1 рефактора плеера); офлайн-переходы из stores/player.ts
+ * присоединены сюда же — это те же чистые решения.
  */
 
 export interface EngineContext {
@@ -17,7 +20,7 @@ export interface EngineContext {
   previous: AnySnapshot | null;
   repeatMode: RepeatMode;
   shuffleEnabled: boolean;
-  /** Эффективный shuffle_seed (серверный либо статический фолбэк стора). */
+  /** Эффективный shuffle_seed (серверный либо статический фолбэк рантайма). */
   seed: string;
   /** Снапшоты pending-элементов серверной очереди в порядке следования. */
   queuePending: AnySnapshot[];
@@ -59,7 +62,7 @@ export function hashString(input: string): number {
  * Порядок контекста с учётом shuffle: hash-сортировка по
  * hash(seed, source_type + source_id). Один seed + один список =
  * одинаковый порядок на всех устройствах; при выключенном shuffle —
- * исходный порядок.
+ * исходный порядок. Копия: исходный массив не мутирует.
  */
 export function orderedContext(items: AnySnapshot[], shuffleEnabled: boolean, seed: string): AnySnapshot[] {
   if (!shuffleEnabled) return items;
@@ -72,6 +75,7 @@ export function orderedContext(items: AnySnapshot[], shuffleEnabled: boolean, se
   });
 }
 
+/** Совпадение двух снапшотов по ключу; null не совпадает ни с чем. */
 function sameSnapshot(a: AnySnapshot | null, b: AnySnapshot | null): boolean {
   return a != null && b != null && snapshotKey(a) === snapshotKey(b);
 }
@@ -88,6 +92,7 @@ function nextInContext(items: AnySnapshot[], current: AnySnapshot | null): AnySn
   return items[index + 1] ?? null;
 }
 
+/** Предыдущий элемент контекста; у начала списка — null. */
 function previousInContext(items: AnySnapshot[], current: AnySnapshot | null): AnySnapshot | null {
   if (!items.length) return null;
   const index = current ? items.findIndex((item) => sameSnapshot(item, current)) : -1;
@@ -95,6 +100,13 @@ function previousInContext(items: AnySnapshot[], current: AnySnapshot | null): A
   return items[index - 1];
 }
 
+/**
+ * Следующий шаг онлайн-воспроизведения. Порядок правил:
+ * repeat=one удерживает только автопереход; очередь приоритетнее
+ * контекста, пока не пуста; после очереди — возврат в previous_*
+ * (сервер их только хранит, ставит сам фронт); конец контекста —
+ * repeat=all циклится (волна — нет), иначе fallback в избранное.
+ */
 export function resolveNext(ctx: EngineContext, reason: NextReason): EngineAction {
   // repeat=one удерживает только автопереход; ручной next идёт дальше.
   if (reason === 'ended' && ctx.repeatMode === 'one' && ctx.current) {
@@ -129,6 +141,11 @@ export function resolveNext(ctx: EngineContext, reason: NextReason): EngineActio
   return { action: 'fallback_favorites' };
 }
 
+/**
+ * Шаг назад. Уже ушли от начала (позиция больше порога) — рестарт
+ * текущего в 0; из очереди — возврат в previous_*; в начале контекста
+ * рестарт всегда, независимо от repeat.
+ */
 export function resolvePrevious(ctx: EngineContext, positionSeconds: number): EngineAction {
   // Уже ушли от начала — первый «назад» возвращает этот трек в 0.
   // У нуля — предыдущий. Иначе с начала трека предыдущий недоступен.
@@ -151,9 +168,9 @@ export function resolvePrevious(ctx: EngineContext, positionSeconds: number): En
 }
 
 /**
- * Офлайн-переход по уже отфильтрованному списку (только скачанные).
- * Шаффл перемешивает этот список. Круг по той же перемешке — запасной
- * шаг; офлайн-стор на последнем треке вместо круга роллит новый сид.
+ * Онлайн-переход по уже отфильтрованному списку (только играбельные).
+ * Круг по той же перемешке — запасной шаг; офлайн-стор на последнем
+ * треке вместо круга роллит новый сид (см. resolveOfflineNext).
  */
 export function resolvePlayableNext(
   items: AnySnapshot[],
@@ -168,7 +185,8 @@ export function resolvePlayableNext(
   return { action: 'play', snapshot: next, playbackSource: opts.playSource };
 }
 
-/** Назад по тому же отфильтрованному списку. С начала трека дальше некуда — рестарт. */
+/** Назад по тому же отфильтрованному списку. С начала трека дальше
+ *  некуда — рестарт. */
 export function resolvePlayablePrevious(
   items: AnySnapshot[],
   current: AnySnapshot | null,
@@ -181,6 +199,91 @@ export function resolvePlayablePrevious(
   const index = order.findIndex((item) => sameSnapshot(item, current));
   if (index <= 0) return { action: 'restart' };
   return { action: 'play', snapshot: order[index - 1], playbackSource: opts.playSource };
+}
+
+/** Результат офлайн-перехода «вперёд»: действие + новый сид
+ *  перемешки, если текущая доиграна до конца. */
+export interface OfflineNextResult {
+  action: EngineAction;
+  /** Не null — в состояние уходит новый shuffle_seed. */
+  nextShuffleSeed: string | null;
+}
+
+/**
+ * Офлайн-переход «вперёд» (перенос offlineNext стора). Чистый:
+ * играбельность решает вызывающий через isPlayable (рантайм смотрит
+ * downloads), сид роллит rollId. Порядок: очередь приоритетнее
+ * контекста; repeat=one удерживает только автопереход и только
+ * играбельный текущий; неиграбельное отсеяно фильтром; пустой
+ * отфильтрованный контекст — фолбэк в избранное; конец перемешки —
+ * новый сид и старт не с текущего, а не круг по той же.
+ */
+export function resolveOfflineNext(
+  ctx: EngineContext,
+  reason: NextReason,
+  isPlayable: (snapshot: AnySnapshot) => boolean,
+  rollId: () => string,
+): OfflineNextResult {
+  const queued = ctx.queuePending.find(isPlayable);
+  if (reason !== 'ended' && queued) {
+    return { action: { action: 'play', snapshot: queued, playbackSource: 'queue' }, nextShuffleSeed: null };
+  }
+  if (reason === 'ended' && ctx.repeatMode === 'one' && ctx.current && isPlayable(ctx.current)) {
+    return { action: { action: 'restart' }, nextShuffleSeed: null };
+  }
+  if (queued) {
+    return { action: { action: 'play', snapshot: queued, playbackSource: 'queue' }, nextShuffleSeed: null };
+  }
+  const items = ctx.contextItems.filter(isPlayable);
+  // В этом списке скачанного нет (волна доиграла буфер) — дальше избранное.
+  if (!items.length) {
+    return { action: { action: 'fallback_favorites' }, nextShuffleSeed: null };
+  }
+  const shuffle = ctx.shuffleEnabled && ctx.playSource !== 'wave';
+  if (shuffle && items.length > 1 && ctx.current) {
+    const order = orderedContext(items, true, ctx.seed);
+    const index = order.findIndex((item) => sameSnapshot(item, ctx.current));
+    if (index === order.length - 1) {
+      const nextSeed = rollId();
+      const fresh = orderedContext(items, true, nextSeed);
+      const start = fresh.find((item) => !sameSnapshot(item, ctx.current)) ?? fresh[0];
+      return { action: { action: 'play', snapshot: start, playbackSource: ctx.playSource }, nextShuffleSeed: nextSeed };
+    }
+  }
+  return {
+    action: resolvePlayableNext(items, ctx.current, {
+      shuffle,
+      seed: ctx.seed,
+      repeatMode: ctx.repeatMode,
+      playSource: ctx.playSource,
+      reason,
+    }),
+    nextShuffleSeed: null,
+  };
+}
+
+/**
+ * Офлайн-переход «назад» (перенос offlinePrevious стора). Текущий
+ * не играбелен офлайн (не скачан) — встаём на последний играбельный
+ * списка; иначе обычный ход по отфильтрованному списку с порогом
+ * рестарта (позицию передаёт вызывающий).
+ */
+export function resolveOfflinePrevious(
+  ctx: EngineContext,
+  positionSeconds: number,
+  isPlayable: (snapshot: AnySnapshot) => boolean,
+): EngineAction {
+  if (ctx.current && !isPlayable(ctx.current)) {
+    const items = ctx.contextItems.filter(isPlayable);
+    if (!items.length) return { action: 'fallback_favorites' };
+    return { action: 'play', snapshot: items[items.length - 1], playbackSource: ctx.playSource };
+  }
+  return resolvePlayablePrevious(
+    ctx.contextItems.filter(isPlayable),
+    ctx.current,
+    positionSeconds,
+    { shuffle: ctx.shuffleEnabled && ctx.playSource !== 'wave', seed: ctx.seed, playSource: ctx.playSource },
+  );
 }
 
 /** Симулированный шаг курсора: сыгранный элемент очереди из pending убираем. */
@@ -197,8 +300,8 @@ function advancePeek(ctx: EngineContext, snapshot: AnySnapshot, playbackSource: 
  * Соседи виртуального потока для предзагрузки ссылок (frontend.md §9):
  * прогулка тем же движком вперёд и назад по симулированному состоянию.
  * Best-effort: неточность означает лишь лишнюю прогретую ссылку или
- * пропуск одной — на воспроизведение не влияет. Текущий снапшот и дубли
- * не отдаём.
+ * пропуск одной — на воспроизведение не влияет. Текущий снапшот и
+ * дубли не отдаём.
  */
 export function peekAdjacent(
   ctx: EngineContext,

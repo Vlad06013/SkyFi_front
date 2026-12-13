@@ -6,7 +6,7 @@ import { registerNetActivity } from '@/lib/net-log';
 import { afterMediaUnlock, isAutoplayBlocked, markAutoplayBlocked } from '@/lib/media-unlock';
 import { resolveUrl } from '@/lib/endpoints';
 import { isOwnApiStream } from '@/lib/own-stream';
-import { snapshotKey } from '@/lib/playback-engine';
+import { snapshotKey } from '@/player/core/transitions';
 import { getSession } from '@/lib/session';
 import { cacheAudioUrl, getCachedStream, invalidateStream } from '@/lib/stream-url-cache';
 import { useDownloadsStore } from '@/stores/downloads';

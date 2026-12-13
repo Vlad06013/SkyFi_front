@@ -10,7 +10,7 @@ import { hlsDetach, hlsLoad, hlsResume, hlsResumeFrags, hlsSetAudioTrack, hlsSet
 import { registerNetActivity } from '@/lib/net-log';
 import { noteExternalTransport, runOwned, runOwnedAsync } from '@/lib/media-keys';
 import { afterMediaUnlock, isAutoplayBlocked, markAutoplayBlocked } from '@/lib/media-unlock';
-import { snapshotKey } from '@/lib/playback-engine';
+import { snapshotKey } from '@/player/core/transitions';
 import { holdScreenAwake, releaseScreenAwake } from '@/lib/screen-wake';
 import { clipLog } from '@/lib/clip-log';
 import { cacheVideoStreams, getCachedStream, invalidateStream } from '@/lib/stream-url-cache';

@@ -1,6 +1,6 @@
 import { ref } from 'vue';
 import { http } from '@/api/http';
-import { snapshotKey } from '@/lib/playback-engine';
+import { snapshotKey } from '@/player/core/transitions';
 import type { AnySnapshot, EchoFields, WaveFeedbackType, WaveItem, WavePayload, WaveStation, WaveStationsPayload } from '@/types';
 
 /** Обычная волна, на неё возвращает крестик у названия станции. */

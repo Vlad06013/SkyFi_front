@@ -1,7 +1,7 @@
 import { defineComponent, type PropType } from 'vue';
 import CoverSlot from '@/components/CoverSlot/CoverSlot.vue';
 import { resolveUrl } from '@/lib/endpoints';
-import { snapshotKey } from '@/lib/playback-engine';
+import { snapshotKey } from '@/player/core/transitions';
 import type { VideoSnapshot } from '@/types';
 
 export default defineComponent({

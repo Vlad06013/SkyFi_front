@@ -6,7 +6,7 @@ import { fetchSearch, fetchSearchV2 } from '@/api/search';
 import { parseSearchContextRef, searchMediaType } from '@/lib/search-source';
 import { fetchUploads } from '@/api/uploads';
 import { fetchWaveWindow } from '@/api/wave';
-import { snapshotKey } from '@/lib/playback-engine';
+import { snapshotKey } from '@/player/core/transitions';
 import type { AnySnapshot, PlaySource, SnapshotSource, SnapshotType } from '@/types';
 
 /**

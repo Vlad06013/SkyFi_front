@@ -4,7 +4,7 @@ import { fetchVideoStreams, resolveVideo } from '@/api/videos';
 import { cacheClipResolve, getCachedClipResolve } from '@/lib/clip-resolve-cache';
 import { isUnmeteredConnection, startupHeight, warmHlsStart } from '@/lib/hls-warm';
 import { warmCoverImages } from '@/lib/cover';
-import { snapshotKey } from '@/lib/playback-engine';
+import { snapshotKey } from '@/player/core/transitions';
 import { cacheAudioUrl, cacheVideoStreams, getCachedStream } from '@/lib/stream-url-cache';
 import { useAuthStore } from '@/stores/auth';
 import { useDownloadsStore } from '@/stores/downloads';

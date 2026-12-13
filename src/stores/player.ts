@@ -22,7 +22,7 @@ import {
   type EngineAction,
   type EngineContext,
   type NextReason,
-} from '@/lib/playback-engine';
+} from '@/player/core/transitions';
 import { feedbackOnFavorite, feedbackOnLeave, feedbackOnProgress, type WaveListen } from '@/lib/wave-feedback';
 import { recordNetEvent, registerNetActivity } from '@/lib/net-log';
 import { unlockMediaPlayback } from '@/lib/media-unlock';

@@ -1,5 +1,5 @@
 import type { VideoStream } from '@/api/videos';
-import { snapshotKey } from '@/lib/playback-engine';
+import { snapshotKey } from '@/player/core/transitions';
 import type { TrackSnapshot, VideoSnapshot } from '@/types';
 
 /**

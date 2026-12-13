@@ -1,6 +1,6 @@
 import Dexie, { type Table } from 'dexie';
 import type { VideoHls, VideoStream } from '@/api/videos';
-import { snapshotKey } from '@/lib/playback-engine';
+import { snapshotKey } from '@/player/core/transitions';
 import type { AnySnapshot } from '@/types';
 
 /**

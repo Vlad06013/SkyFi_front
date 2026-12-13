@@ -18,7 +18,7 @@ import { artistsLine, coverVar, snapshotCover } from '@/lib/cover';
 import { resolveUrl } from '@/lib/endpoints';
 import { friendInitial } from '@/lib/friends';
 import { openSnapshot } from '@/lib/open-snapshot';
-import { snapshotKey } from '@/lib/playback-engine';
+import { snapshotKey } from '@/player/core/transitions';
 import { PLAY_SOURCE_SINGLE } from '@/lib/play-sources';
 import { useAuthStore } from '@/stores/auth';
 import { useChatsStore } from '@/stores/chats';

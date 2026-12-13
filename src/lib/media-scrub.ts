@@ -1,5 +1,5 @@
 import { usePlayerStore } from '@/stores/player';
-import { snapshotKey } from '@/lib/playback-engine';
+import { snapshotKey } from '@/player/core/transitions';
 
 /**
  * Удержание перемотки на руле/гарнитуре. Пока кнопку держат, система шлёт

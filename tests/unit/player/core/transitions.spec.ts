@@ -1,14 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import {
   orderedContext,
-  resolvePlayableNext,
-  peekAdjacent,
   resolveNext,
+  resolveOfflineNext,
+  resolveOfflinePrevious,
+  resolvePlayableNext,
   resolvePrevious,
+  peekAdjacent,
   snapshotKey,
   SKIP_RESTART_AFTER,
   type EngineContext,
-} from '@/lib/playback-engine';
+} from '@/player/core/transitions';
 import type { AnySnapshot, RepeatMode } from '@/types';
 
 function track(title: string, sourceType: AnySnapshot['source_type'] = 'yandex_music'): AnySnapshot {
@@ -205,8 +207,109 @@ describe('orderedContext (shuffle)', () => {
   });
 });
 
+describe('resolveOfflineNext (офлайн-переход вперёд)', () => {
+  /** Играбельны только треки из списка playable. */
+  const playableOf = (playable: AnySnapshot[]) => (snapshot: AnySnapshot) =>
+    playable.some((item) => snapshotKey(item) === snapshotKey(snapshot));
+  let seedCounter = 0;
+  const rollId = () => `rolled-${++seedCounter}`;
 
-describe('playback-engine: peekAdjacent (предзагрузка ссылок)', () => {
+  it('очередь приоритетнее контекста: играбельный pending первым', () => {
+    const context = ctx({ current: A, contextItems: [A, B], queuePending: [C, D] });
+    const result = resolveOfflineNext(context, 'manual', playableOf([C]), rollId);
+    expect(result.action).toEqual({ action: 'play', snapshot: C, playbackSource: 'queue' });
+    expect(result.nextShuffleSeed).toBeNull();
+  });
+
+  it('неиграбельный pending пропускается: берём играбельный дальше', () => {
+    const context = ctx({ current: A, contextItems: [A, B], queuePending: [C, D] });
+    const result = resolveOfflineNext(context, 'manual', playableOf([D]), rollId);
+    expect(result.action).toEqual({ action: 'play', snapshot: D, playbackSource: 'queue' });
+  });
+
+  it('repeat=one на автопереходе удерживает только играбельный текущий', () => {
+    const context = ctx({ current: A, repeatMode: 'one', contextItems: [A, B] });
+    const result = resolveOfflineNext(context, 'ended', playableOf([A, B]), rollId);
+    expect(result.action).toEqual({ action: 'restart' });
+  });
+
+  it('repeat=one, текущий не скачан — стор держал repeat=one по reason: рестарт', () => {
+    // Перенос дословный: resolvePlayableNext удерживает repeat=one на
+    // ended по факту reason, играбельность текущего не перепроверяет
+    // (в приложении эту ветку раньше перехватывает continueOfflineDownloads).
+    const context = ctx({ current: A, repeatMode: 'one', contextItems: [A, B] });
+    const result = resolveOfflineNext(context, 'ended', playableOf([B]), rollId);
+    expect(result.action).toEqual({ action: 'restart' });
+    expect(result.nextShuffleSeed).toBeNull();
+  });
+
+  it('нескачанные элементы контекста отфильтрованы из перехода', () => {
+    const context = ctx({ current: A, contextItems: [A, B, C] });
+    const result = resolveOfflineNext(context, 'manual', playableOf([A, C]), rollId);
+    expect(result.action).toEqual({ action: 'play', snapshot: C, playbackSource: 'favorites' });
+  });
+
+  it('в контексте нет играбельного — фолбэк в избранное', () => {
+    const context = ctx({ current: A, contextItems: [A, B] });
+    const result = resolveOfflineNext(context, 'manual', playableOf([]), rollId);
+    expect(result.action).toEqual({ action: 'fallback_favorites' });
+  });
+
+  it('конец перемешки — новый сид и старт не с текущего (а не круг)', () => {
+    const playable = [A, B, C];
+    const order = orderedContext(playable, true, 'seed-1');
+    const last = order[order.length - 1];
+    const context = ctx({
+      current: last,
+      contextItems: playable,
+      shuffleEnabled: true,
+      seed: 'seed-1',
+    });
+    const result = resolveOfflineNext(context, 'manual', playableOf(playable), rollId);
+    expect(result.action.action).toBe('play');
+    if (result.action.action !== 'play') return;
+    expect(snapshotKey(result.action.snapshot)).not.toBe(snapshotKey(last));
+    expect(result.nextShuffleSeed).toBe('rolled-1');
+    // Новый порядок построен именно на новом сиде.
+    const fresh = orderedContext(playable, true, 'rolled-1');
+    expect(result.action.snapshot).toBe(fresh.find((item) => snapshotKey(item) !== snapshotKey(last)));
+  });
+});
+
+describe('resolveOfflinePrevious (офлайн-переход назад)', () => {
+  const playableOf = (playable: AnySnapshot[]) => (snapshot: AnySnapshot) =>
+    playable.some((item) => snapshotKey(item) === snapshotKey(snapshot));
+
+  it('текущий не скачан — встаём на последний играбельный списка', () => {
+    const context = ctx({ current: A, contextItems: [A, B, C] });
+    expect(resolveOfflinePrevious(context, 0, playableOf([B, C]))).toEqual({
+      action: 'play',
+      snapshot: C,
+      playbackSource: 'favorites',
+    });
+  });
+
+  it('текущий не скачан и играбельного нет — фолбэк в избранное', () => {
+    const context = ctx({ current: A, contextItems: [A, B] });
+    expect(resolveOfflinePrevious(context, 0, playableOf([]))).toEqual({ action: 'fallback_favorites' });
+  });
+
+  it('позиция за порогом — рестарт, даже офлайн', () => {
+    const context = ctx({ current: B, contextItems: [A, B, C] });
+    expect(resolveOfflinePrevious(context, 10, playableOf([A, B, C]))).toEqual({ action: 'restart' });
+  });
+
+  it('у начала трека — играбельный предыдущий из отфильтрованного списка', () => {
+    const context = ctx({ current: C, contextItems: [A, B, C] });
+    expect(resolveOfflinePrevious(context, 1, playableOf([A, C]))).toEqual({
+      action: 'play',
+      snapshot: A,
+      playbackSource: 'favorites',
+    });
+  });
+});
+
+describe('peekAdjacent (предзагрузка ссылок)', () => {
   it('вперёд: очередь приоритетнее контекста, ходим по pending подряд', () => {
     const context = ctx({
       current: track('cur'),
