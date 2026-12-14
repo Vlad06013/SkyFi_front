@@ -1,7 +1,6 @@
 import { acceptHMRUpdate, defineStore } from 'pinia';
 import { computed, ref, watch } from 'vue';
 import { ApiError, isOfflineError } from '@/api/http';
-import * as devicesApi from '@/api/devices';
 import * as playerApi from '@/api/player';
 import * as queueApi from '@/api/queue';
 import * as waveApi from '@/api/wave';
@@ -30,11 +29,26 @@ import { invalidateClipResolve } from '@/lib/clip-resolve-cache';
 import { clearPlayerCache, loadPlayerCache, savePlayerCache } from '@/lib/library-cache';
 import { readPlayerDevicePrefs, writePlayerDevicePrefs } from '@/lib/player-prefs';
 import {
+  applyCommandState as applyCommandStateSync,
+  applyServerState as applyServerStateSync,
+  applyServerStateMerged as applyServerStateMergedSync,
+  applySocketState as applySocketStateSync,
+  activateDevice as activateDeviceSync,
+  applyActiveDevice as applyActiveDeviceSync,
+  ensureActiveForPlayback as ensureActiveForPlaybackSync,
+  getLastPositionPushSeconds,
+  initServerSync,
+  isApplyingServer,
+  isServerStateApplied,
+  resync as resyncServer,
+  resetServerSync,
+  setLastPositionPushSeconds,
+} from '@/player/runtime/server-sync';
+import {
   clearOfflineSession,
   continueOfflineDownloads as continueOfflineDownloadsSession,
   isOfflinePlayback,
   isOfflinePlayable,
-  isOfflineSession,
   leavingOfflineWave as leavingOfflineWaveSession,
   downloadedFavorites as downloadedFavoritesSession,
   markOfflineSession,
@@ -47,7 +61,6 @@ import { onRealtimeReconnect } from '@/realtime';
 import { useAuthStore } from '@/stores/auth';
 import { useDevicesStore } from '@/stores/devices';
 import { useDownloadsStore } from '@/stores/downloads';
-import { useFavoritesStore } from '@/stores/favorites';
 import { useOnlineStore } from '@/stores/online';
 import { useToastStore } from '@/stores/toast';
 import type { AnySnapshot, EchoFields, PlaySource, PlayerStatePayload, PlayerStateView, QueueItem, RepeatMode, TrackSnapshot, VideoSnapshot, WaveItem } from '@/types';
@@ -86,8 +99,6 @@ export const usePlayerStore = defineStore('player', () => {
   }
 
   const state = ref<PlayerStateView>(freshPlayerState());
-  /** Серверный стейт уже применялся. До этого version-gate не работает. */
-  let serverStateApplied = false;
   /** Пока кеш не поднят, пустой стартовый стейт в базу не пишем. */
   let persistReady = false;
   /** Чей кеш уже поднят: чужой стейт в памяти не записываем на нового пользователя. */
@@ -227,248 +238,35 @@ export const usePlayerStore = defineStore('player', () => {
   }
 
   async function resync() {
-    if (isOfflinePlayback()) return;
-    try {
-      const payload = await playerApi.fetchPlayerState();
-      // Слияние по владению (frontend.md §5): reconnect АКТИВНОГО устройства —
-      // воспроизведение остаётся локальным, иначе позиция откатывалась бы к
-      // последнему репорту. Пульт и холодный старт — полная подмена зеркала.
-      const mine = useDevicesStore().myDeviceUuid;
-      const stillActive = serverStateApplied && mine != null && payload.state?.active_device_id === mine;
-      // Фактический источник звука держим локальным и когда сервер уже
-      // обнулил active_device_id (presence протухло, пока сеть душила
-      // heartbeat): force-подмена серверным замером отматывала бы песню.
-      const playingHere = mine != null && audioPlaying.value && canCommand.value;
-      // Офлайн-сессия (играли/паузили без сети): локальный транспорт —
-      // правда, серверный стейт протух ещё до офлайна (баг 10).
-      const offlineLocal = isOfflineSession() && mine != null && canCommand.value;
-      if (stillActive || playingHere || offlineLocal) applyServerStateMerged(payload);
-      else applyServerState(payload, { force: true });
-      // Офлайн-фолбэк (волна оборвалась → играет скачанное избранное)
-      // доигрывает текущий трек, но контекст у него — скачанное
-      // подмножество. Сеть вернулась: пересобираем контекст по полному
-      // избранному, иначе дальше играло бы только скачанное и нескачанное
-      // не вернулось бы в плеер. Текущий трек не трогаем (баг 36).
-      if (shouldResumeWaveAfterCurrent() && !isOfflinePlayback() && state.value.play_source === 'favorites') {
-        const full = useFavoritesStore().tracks;
-        if (full.length) contextItems.value = full;
-      }
-    } catch {
-      /* resync — лучшее, что могли */
-    }
-  }
-
-  /**
-   * Reconnect активного устройства: координация (version, active_device_id,
-   * очередь, контекст-указатели, presence) — из сервера; трек, позиция и
-   * is_playing — локальные (мы истина воспроизведения, сервер отстаёт на
-   * интервал репорта; команды пульта из мёртвой зоны догонятся следующими
-   * ивентами — «последняя команда побеждает»).
-   */
-  /** Пока применяем серверный стейт, скачок позиции не считается прослушиванием волны. */
-  let applyingServer = false;
-
-  /** Локальная позиция в стейт (целые секунды): иначе сырой position_seconds
-   *  (последний seek/репорт) устаревает, и пауза/слияние прыгали на него. */
-  function writeLocalPosition() {
-    state.value = { ...state.value, position_seconds: Math.round(extrapolatedPosition.value) };
+    return resyncServer();
   }
 
   function applyServerStateMerged(payload: PlayerStatePayload) {
-    if (!payload?.state) return;
-    serverStateApplied = true;
-    applyingServer = true;
-    state.value = {
-      ...payload.state,
-      current_snapshot: state.value.current_snapshot,
-      is_playing: state.value.is_playing,
-      // Скачанное после обрыва потока доигрывает своим списком: серверный
-      // play_source (волна) подхватится только когда этот трек кончится.
-      ...(shouldResumeWaveAfterCurrent() ? { play_source: state.value.play_source } : {}),
-    };
-    // Позицию НЕ пересаживаем из стейта и якорь не двигаем: у активного
-    // устройства элемент — источник правды (timeupdate), обрывать плавный
-    // ход экстраполяции каждый репорт — прогресс дёргался бы раз в 10 с.
-    writeLocalPosition();
-    applyClipsEnabled(payload.state.clips_enabled);
-    queue.value = sortQueue(payload.queue ?? []);
-    queueLoaded.value = true;
-    useDevicesStore().applyServerDevices(payload.state.devices);
-    queueMicrotask(() => {
-      applyingServer = false;
-    });
-    void syncContextWithSource();
+    return applyServerStateMergedSync(payload);
   }
 
-  // --- Активное устройство: активация и авто-активация (api.md §4)
-
-  /**
-   * Активация устройства (api.md §4). Ответ — полный стейт плеера: применяем
-   * сразу, своё эхо playback.device.changed роутер глушит. Активное в стейте
-   * переключаем оптимистично, при ошибке — откат.
-   */
   async function activateDevice(deviceUuid: string): Promise<boolean> {
-    const prevActive = state.value.active_device_id;
-    applyActiveDevice(deviceUuid);
-    try {
-      const payload = await withDevice((fields) => devicesApi.activateDevice(deviceUuid, fields));
-      if (!payload) {
-        applyActiveDevice(prevActive);
-        toastUnregistered();
-        return false;
-      }
-      // Само-реактивация посреди воспроизведения: серверная позиция в ответе
-      // — последний репорт (до 10 с отстаёт), force-подмена отматывала бы
-      // играющий элемент. Факт воспроизведения остаётся локальным. То же для
-      // офлайн-сессии: старт скачанного мог ещё не заиграть (audioPlaying
-      // false), но локальный трек уже выбран и подменять его нельзя (баг 14).
-      const mine = useDevicesStore().myDeviceUuid;
-      if (mine != null && deviceUuid === mine && (audioPlaying.value || isOfflineSession())) {
-        applyServerStateMerged(payload);
-      } else {
-        applyServerState(payload, { force: true });
-      }
-      return true;
-    } catch (cause) {
-      applyActiveDevice(prevActive);
-      toastError(cause, 'Не удалось переключить устройство');
-      return false;
-    }
+    return activateDeviceSync(deviceUuid);
   }
 
-  /**
-   * Перед «играй здесь» (/play, resume): активное устройство могло умереть
-   * без бродкаста — потерю presence бэк наружу не вещает (api.md §4/§17).
-   * Освежаем стейт; онлайн-активного нет — активируемся сами, иначе
-   * остаёмся пультом чужого активного устройства.
-   */
   async function ensureActiveForPlayback() {
-    const devices = useDevicesStore();
-    if (!devices.myDeviceUuid) return;
-    await resync();
-    if (isActiveDevice.value) return;
-    const active = state.value.active_device_id;
-    const activeOnline =
-      active != null && state.value.devices.some((device) => device.device_uuid === active);
-    if (!activeOnline) await activateDevice(devices.myDeviceUuid);
+    return ensureActiveForPlaybackSync();
   }
 
-  /**
-   * Сокет playback.device.changed/disconnected: активное устройство сменилось
-   * вне команд плеера — патчим стейт, версию не трогаем (ближайший стейт
-   * с бэка перезапишет). Аудио-движок отреагирует вотчером isActiveDevice.
-   */
   function applyActiveDevice(deviceUuid: string | null) {
-    if (state.value.active_device_id === deviceUuid) return;
-    state.value = { ...state.value, active_device_id: deviceUuid };
-  }
-
-  // --- Применение состояния: ответ команды (force) → сокет (version-gate) →
-  // --- reconnect (пульт — подмена, активное — слияние по владению)
-
-  /**
-   * Позиция — целые секунды, тикают таймером (1 с). Штампа свежести замера
-   * у стейта нет (api.md §5): экстраполяция от своего anchor'а, отличник
-   * чужого обновления — совпадение позиции с нашей последней отправкой.
-   */
-
-  function anchorPosition() {
-    anchor.value = Math.round(state.value.position_seconds);
-    anchorAt = Date.now();
+    applyActiveDeviceSync(deviceUuid);
   }
 
   function applyServerState(payload: PlayerStatePayload, opts: { force?: boolean } = {}) {
-    if (!payload?.state) return;
-    // Версии монотонны (бэк-фикс 2026-11-25): устаревшие и дубли отсекаем.
-    if (!opts.force && serverStateApplied && payload.state.version <= state.value.version) return;
-    serverStateApplied = true;
-    applyingServer = true;
-    state.value = payload.state;
-    useDevicesStore().applyServerDevices(payload.state.devices);
-    // Полная подмена — серверный стейт теперь локальная правда: офлайн-
-    // расхождение (если было) закрыто, resync снова может подменять.
-    clearOfflineSession();
-    // Полная подмена — результат чужой команды (или холодного старта):
-    // позиция сервера теперь такая, следующие broadcast'ы будут нести её же.
-    lastPositionPushSeconds = payload.state.position_seconds;
-    applyClipsEnabled(payload.state.clips_enabled);
-    // Сокет-репорты позиции несут ту же очередь — не пересоздаём массив,
-    // чтобы список очереди не перерисовывался на каждый репорт.
-    const nextQueue = sortQueue(payload.queue ?? []);
-    if (!sameQueue(nextQueue, queue.value)) queue.value = nextQueue;
-    queueLoaded.value = true;
-    anchorPosition();
-    queueMicrotask(() => {
-      applyingServer = false;
-    });
-    // Автопауза выключена: код на месте, вызов не стартует.
-    // reconcileBoot();
-    void syncContextWithSource();
+    applyServerStateSync(payload, opts);
   }
 
-  /** Очередь совпадает по содержимому: сокет-стейты тащат очередь каждый
-   *  репорт новыми объектами — без сравнения список перерисовывался бы. */
-  function sameQueue(a: QueueItem[], b: QueueItem[]): boolean {
-    return (
-      a.length === b.length &&
-      a.every(
-        (item, index) =>
-          item.id === b[index].id && item.position === b[index].position && item.status === b[index].status,
-      )
-    );
-  }
-
-  /**
-   * Ответ своей команды, не меняющей транспорт (repeat/shuffle/clips), на
-   * активном устройстве: координация (версия, режимы, очередь) — из сервера,
-   * а трек/позиция/is_playing — локальные. Force-подмена пересаживала якорь
-   * на серверный замер позиции (последний репорт, до 10 с назад) — движок
-   * отматывал элемент, и каждый клик shuffle дёргал звук (баг 11). Свои
-   * команды по сокету и так глушатся эхо-фильтром роутера. Пульт — зеркало:
-   * полная подмена.
-   */
   function applyCommandState(payload: PlayerStatePayload) {
-    if (serverStateApplied && isActiveDevice.value) applyServerStateMerged(payload);
-    else applyServerState(payload, { force: true });
+    applyCommandStateSync(payload);
   }
 
-  /** Сокет-ивент playback.state.updated (эхо и дедуп уже отсеял роутер):
-   *  пейлоад — тот же JSON, что GET /player (state + queue, api.md §17).
-   *  Активное устройство — источник истины воспроизведения: координацию
-   *  (версию, очередь, режимы, активное устройство) берём с сервера, а свой
-   *  трек/позицию/is_playing протухшим замером не подменяем — ивент шлётся
-   *  и по регистрации устройства, с позицией последнего репорта, и её
-   *  применение дёргало бы звук назад. Транспорт совпал и позиция в стейте —
-   *  та, что мы сами отправляли (последний репорт/seek), — слияние. Позиция
-   *  чужая (пульт seek'нул/поставил паузу) или транспорт не совпал — целиком. */
   function applySocketState(payload: PlayerStatePayload) {
-    if (!payload?.state) return;
-    if (serverStateApplied && payload.state.version <= state.value.version) return;
-    if (serverStateApplied && isActiveDevice.value) {
-      const mine = state.value;
-      const theirs = payload.state;
-      const sameTransport =
-        theirs.is_playing === mine.is_playing &&
-        (theirs.current_snapshot ? snapshotKey(theirs.current_snapshot) : '') ===
-          (mine.current_snapshot ? snapshotKey(mine.current_snapshot) : '');
-      if (sameTransport) {
-        // Позиция, которую мы сами отправляли (репорт/seek), а штамп сервер
-        // свежит при любом broadcast'е: по штампу такой ивент не отличить
-        // от чужой команды, а force-применение отматывало играющий элемент
-        // к округлённому репорту («буксование»). Своя позиция — слиянием.
-        const ownPosition =
-          lastPositionPushSeconds == null || Math.abs(theirs.position_seconds - lastPositionPushSeconds) <= 1.5;
-        console.debug(
-          `[player] socket ${ownPosition ? 'merged (своя позиция)' : 'force (чужая позиция)'}` +
-            ` позиция=${theirs.position_seconds} push=${lastPositionPushSeconds} версия=${theirs.version}`,
-        );
-        if (ownPosition) {
-          applyServerStateMerged(payload);
-          return;
-        }
-      }
-    }
-    applyServerState(payload);
+    applySocketStateSync(payload);
   }
 
   // --- Контекст (resolver): favorites/uploads/волна —
@@ -868,19 +666,19 @@ export const usePlayerStore = defineStore('player', () => {
     if (!canCommand.value || isOfflinePlayback()) return;
     // Рестарт владеет транспортом: поздний ответ прежнего /play его не откатывает.
     const token = ++playToken;
-    const prevPush = lastPositionPushSeconds;
-    lastPositionPushSeconds = 0;
+    const prevPush = getLastPositionPushSeconds();
+    setLastPositionPushSeconds(0);
     try {
       const payload = await withDevice((fields) => playerApi.seekTo(0, fields));
       if (token !== playToken) return;
       if (!payload) {
-        lastPositionPushSeconds = prevPush;
+        setLastPositionPushSeconds(prevPush);
         return;
       }
       applyServerState(payload, { force: true });
     } catch (cause) {
       if (token !== playToken) return;
-      lastPositionPushSeconds = prevPush;
+      setLastPositionPushSeconds(prevPush);
       toastError(cause, 'Не удалось перезапустить трек');
     }
   }
@@ -998,8 +796,8 @@ export const usePlayerStore = defineStore('player', () => {
     }
     // /play стартует трек с 0 и на сервере: housekeeping-broadcast'ы будут
     // нести 0 — позиция наша, слияние по владению, не подмена.
-    const prevPush = lastPositionPushSeconds;
-    lastPositionPushSeconds = 0;
+    const prevPush = getLastPositionPushSeconds();
+    setLastPositionPushSeconds(0);
     try {
       const extra: { context_ref?: string | null; shuffle_seed?: string | null } = {
         shuffle_seed: opts.rollSeed === false ? undefined : crypto.randomUUID(),
@@ -1010,7 +808,7 @@ export const usePlayerStore = defineStore('player', () => {
       );
       if (token !== playToken) return;
       if (!payload) {
-        lastPositionPushSeconds = prevPush;
+        setLastPositionPushSeconds(prevPush);
         // Скачанное уже звучит из файла: незарегистрированное устройство
         // (та же мёртвая сеть) — не повод откатывать трек и тостить.
         if (localSound) return;
@@ -1036,7 +834,7 @@ export const usePlayerStore = defineStore('player', () => {
     } catch (cause) {
       // Отменён следующим тапом или уже неактуален — не ошибка, молча выходим.
       if (token !== playToken || controller.signal.aborted) return;
-      lastPositionPushSeconds = prevPush;
+      setLastPositionPushSeconds(prevPush);
       // Мёртвый бэк не откатывает скачанный трек: он играет из файла,
       // а офлайн-сессия сохранит его при reconnect-resync (баги 10/14).
       if (localSound && isServerUnreachable(cause)) return;
@@ -1191,16 +989,16 @@ export const usePlayerStore = defineStore('player', () => {
       is_playing: wantPlaying,
     };
     anchorPosition();
-    const prevPush = lastPositionPushSeconds;
+    const prevPush = getLastPositionPushSeconds();
     try {
-      if (wasPlaying) lastPositionPushSeconds = Math.round(extrapolatedPosition.value);
+      if (wasPlaying) setLastPositionPushSeconds(Math.round(extrapolatedPosition.value));
       const payload = await withDevice((fields) =>
         wasPlaying
           ? playerApi.pausePlayback(fields, Math.round(extrapolatedPosition.value))
           : playerApi.resumePlayback(fields),
       );
       if (!payload) {
-        lastPositionPushSeconds = prevPush;
+        setLastPositionPushSeconds(prevPush);
         // Скачанное переживает мёртвый бэк локально (та же логика, что в playSnapshot).
         if (state.value.current_snapshot && isOfflinePlayable(state.value.current_snapshot)) {
           markOfflineSession();
@@ -1216,7 +1014,7 @@ export const usePlayerStore = defineStore('player', () => {
       }
       applyServerState(payload, { force: true });
     } catch (cause) {
-      lastPositionPushSeconds = prevPush;
+      setLastPositionPushSeconds(prevPush);
       if (
         state.value.current_snapshot &&
         isOfflinePlayable(state.value.current_snapshot) &&
@@ -1276,6 +1074,19 @@ export const usePlayerStore = defineStore('player', () => {
 
   const anchor = ref(state.value.position_seconds);
   let anchorAt = Date.now();
+
+  /** Экстраполяция: якорь пересаживаем на серверную позицию (целые секунды). */
+  function anchorPosition() {
+    anchor.value = Math.round(state.value.position_seconds);
+    anchorAt = Date.now();
+  }
+
+  /** Локальная позиция в стейт (целые секунды): иначе сырой position_seconds
+   *  (последний seek/репорт) устаревает, и пауза/слияние прыгали на него. */
+  function writeLocalPosition() {
+    state.value = { ...state.value, position_seconds: Math.round(extrapolatedPosition.value) };
+  }
+
   /** 1-секундный тикер: двигает экстраполированную позицию и шлёт периодический репорт. */
   const nowTick = ref(Date.now());
   let positionTimer: ReturnType<typeof setInterval> | null = null;
@@ -1302,14 +1113,6 @@ export const usePlayerStore = defineStore('player', () => {
   /** Свой ориентир для периодичности: слияние по владению position_seconds не
    *  пересаживает, сравнивать с ним было бы «отставанием от протухшего замера». */
   let lastReportedSeconds = 0;
-  /**
-   * Последняя позиция, которую мы сами отправили на сервер (периодический
-   * репорт, seek, пауза с позицией, /play). Штампа времени у стейта нет,
-   * а позиция в нём — последний наш репорт: по одной позиции такой ивент
-   * не отличить от seek'а с пульта. Отличник — совпадение позиции
-   * с нашей последней отправкой.
-   */
-  let lastPositionPushSeconds: number | null = null;
 
   async function reportPosition() {
     const now = Date.now();
@@ -1319,8 +1122,8 @@ export const usePlayerStore = defineStore('player', () => {
     console.debug(`[player] report: шлём ${seconds} с (прошлый репорт ${lastReportedSeconds})`);
     lastReportAt = now;
     lastReportedSeconds = seconds;
-    const prevPush = lastPositionPushSeconds;
-    lastPositionPushSeconds = seconds;
+    const prevPush = getLastPositionPushSeconds();
+    setLastPositionPushSeconds(seconds);
     try {
       // Ответ на свой репорт: координация из сервера, а position_seconds
       // пишем локальную точную — не округлённый серверный замер (протухает
@@ -1331,7 +1134,7 @@ export const usePlayerStore = defineStore('player', () => {
       applyServerStateMerged(payload);
       writeLocalPosition();
     } catch {
-      lastPositionPushSeconds = prevPush;
+      setLastPositionPushSeconds(prevPush);
       /* следующий тик повторит */
     }
   }
@@ -1453,13 +1256,13 @@ export const usePlayerStore = defineStore('player', () => {
   function pauseToServer() {
     const fields = echo();
     if (!fields) return;
-    const prevPush = lastPositionPushSeconds;
-    lastPositionPushSeconds = Math.round(extrapolatedPosition.value);
+    const prevPush = getLastPositionPushSeconds();
+    setLastPositionPushSeconds(Math.round(extrapolatedPosition.value));
     void playerApi
       .pausePlayback(fields, Math.round(extrapolatedPosition.value))
       .then((payload) => applyServerState(payload, { force: true }))
       .catch(() => {
-        lastPositionPushSeconds = prevPush;
+        setLastPositionPushSeconds(prevPush);
         /* следующий виток догонит */
       });
   }
@@ -1846,7 +1649,7 @@ export const usePlayerStore = defineStore('player', () => {
   });
 
   watch(progress, (value) => {
-    if (applyingServer || !waveListen || !isActiveDevice.value || !audioPlaying.value) return;
+    if (isApplyingServer() || !waveListen || !isActiveDevice.value || !audioPlaying.value) return;
     if (feedbackOnProgress(waveListen, value / 100) !== 'like') return;
     postWaveFeedback('like');
   });
@@ -1883,12 +1686,12 @@ export const usePlayerStore = defineStore('player', () => {
     const seconds = Math.round(pendingSeekSeconds);
     pendingSeekSeconds = null;
     if (!canCommand.value || isOfflinePlayback()) return;
-    const prevPush = lastPositionPushSeconds;
-    lastPositionPushSeconds = seconds;
+    const prevPush = getLastPositionPushSeconds();
+    setLastPositionPushSeconds(seconds);
     void withDevice((fields) => playerApi.seekTo(seconds, fields)).catch((cause) => {
       // Позиция на бэк не доехала: метка «наша позиция у сервера» неверна,
       // иначе следующий housekeeping-ивент снялся бы как чужой seek.
-      lastPositionPushSeconds = prevPush;
+      setLastPositionPushSeconds(prevPush);
       // Скачанное мотается локально и без бэка: офлайн-сессия, без тоста (баг 14).
       if (state.value.current_snapshot && isOfflinePlayable(state.value.current_snapshot) && isServerUnreachable(cause)) {
         markOfflineSession();
@@ -2149,7 +1952,7 @@ export const usePlayerStore = defineStore('player', () => {
     waveListen = null;
     nextShuffleSeed = null;
     resetPlayerSession();
-    lastPositionPushSeconds = null;
+    setLastPositionPushSeconds(null);
     lastReportedSeconds = 0;
     lastReportAt = 0;
     state.value = freshPlayerState();
@@ -2171,6 +1974,36 @@ export const usePlayerStore = defineStore('player', () => {
     useDownloadsStore().cancelActive();
   }
 
+  // Серверное зеркало живёт вне стора (src/player/runtime/server-sync.ts):
+  // стейт и локальные помощники получает через этот мост.
+  initServerSync({
+    getState: () => state.value,
+    replaceState: (next) => {
+      state.value = next;
+    },
+    getQueue: () => queue.value,
+    setQueue: (items) => {
+      queue.value = items;
+    },
+    setQueueLoaded: (value) => {
+      queueLoaded.value = value;
+    },
+    setContextItems: (items) => {
+      contextItems.value = items;
+    },
+    isAudioPlaying: () => audioPlaying.value,
+    isActiveDevice: () => isActiveDevice.value,
+    canCommand: () => canCommand.value,
+    anchorPosition,
+    writeLocalPosition,
+    applyServerDevices: (devices) => useDevicesStore().applyServerDevices(devices),
+    applyClipsEnabled,
+    syncContextWithSource: () => void syncContextWithSource(),
+    toastError,
+    toastUnregistered,
+    withDevice,
+  });
+
   // Офлайн-сессия живёт вне стора (src/player/runtime/session.ts):
   // обратную связь (play/стейт/правки) она получает через этот мост.
   initPlayerSession({
@@ -2187,7 +2020,7 @@ export const usePlayerStore = defineStore('player', () => {
     if (!persistReady) return;
     const userId = useAuthStore().user?.id;
     if (!userId) return;
-    if (!serverStateApplied && hydratedUserId !== userId) return;
+    if (!isServerStateApplied() && hydratedUserId !== userId) return;
     void savePlayerCache(userId, {
       state: state.value,
       queue: queue.value,
@@ -2200,7 +2033,7 @@ export const usePlayerStore = defineStore('player', () => {
   /** Последняя копия до ответа сервера. Холодный GET /player её заменяет. */
   async function hydratePlayer(userId: number) {
     const row = await loadPlayerCache(userId);
-    if (!row?.state || serverStateApplied || useAuthStore().user?.id !== userId) return;
+    if (!row?.state || isServerStateApplied() || useAuthStore().user?.id !== userId) return;
     state.value = row.state;
     queue.value = sortQueue(row.queue ?? []);
     queueLoaded.value = true;
@@ -2252,7 +2085,7 @@ export const usePlayerStore = defineStore('player', () => {
         } else {
           persistReady = false;
           hydratedUserId = null;
-          serverStateApplied = false;
+          resetServerSync();
           teardownLocalPlayback();
           void clearPlayerCache();
           unbindReconnect?.();

@@ -269,8 +269,16 @@ tests/e2e/specs/player/     — слой 2: реальный браузер «д
    теперь источник истины downloads store (`items`, поднят с бутом),
    избранное лишь задаёт порядок. Спеки: `tests/unit/player/runtime/`
    (24 кейса).
-4. `server-sync` вынести из стора. Самый рискованный шаг: e2e-чек
-   до и после.
+4. ✅ `runtime/server-sync.ts` (2026-12-13). Весь серверный контур
+   стора (resync, applyServerState слияние, activateDevice, Command/
+   Socket-ветки, version-gate) переехал за мост `ServerSyncBridge`;
+   стор только делегирует. Спека
+   `tests/unit/player/runtime/server-sync.spec.ts`.
+   **Урок:** `initServerSync` обязан звать `resetServerSync()` — модульное
+   состояние привязано к жизни стора, иначе reconnect-тесты стора падают
+   от протухшего моста. В спеке держатель `world` не деструктурировать
+   (`const { state } = world` даёт снимок; читать `world.state`).
+   Юниты 823/823, vue-tsc и eslint чистые, cypress baseline зелёный.
 5. Перенос `drivers/audio`, `drivers/video` по файлам.
 6. `adapters/*`.
 7. Схлопывание старого стора, удаление фасадной обвязки.
