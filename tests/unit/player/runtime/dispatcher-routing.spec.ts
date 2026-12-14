@@ -42,14 +42,16 @@ function spyDriver() {
   const seek = vi.fn();
   const play = vi.fn();
   const pause = vi.fn();
+  const load = vi.fn();
+  const stop = vi.fn();
   const driver: PlaybackDriver = {
-    load: vi.fn(),
+    load,
     play,
     pause,
     seek,
-    stop: vi.fn(),
+    stop,
   };
-  return { driver, seek, play, pause };
+  return { driver, seek, play, pause, load, stop };
 }
 
 describe('runtime/dispatcher: маршрутизация команд стора (7b)', () => {
@@ -184,5 +186,81 @@ describe('runtime/dispatcher: транспорт через ядро (7c)', () =
     // Диспетчер не поднят (null): команда теряется, как и у seek.
     await player.togglePlay();
     expect(player.state.is_playing).toBe(false);
+  });
+});
+
+describe('runtime/dispatcher: play-зеркало и ended-факты (7d)', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    bindPlayerDispatcher(null);
+    pausePlaybackMock.mockReset();
+    resumePlaybackMock.mockReset();
+    vi.mocked(playerApi.playSnapshot).mockReset();
+  });
+
+  function bound() {
+    const { driver, play, pause, load, stop } = spyDriver();
+    const dispatcher = createDispatcher({
+      core: { isOffline: () => false, isPlayableOffline: () => false, rollId: () => 's' },
+      driver,
+    });
+    bindPlayerDispatcher(dispatcher);
+    return { dispatcher, play, pause, load, stop };
+  }
+
+  /** Активное авторизованное устройство: canCommand и isActiveDevice true. */
+  function activePlayer() {
+    useAuthStore().user = { id: 1 } as never;
+    useDevicesStore().myDeviceUuid = 'uuid-1';
+    const player = usePlayerStore();
+    player.state = {
+      ...player.state,
+      current_snapshot: track,
+      is_playing: true,
+      active_device_id: 'uuid-1',
+    };
+    return player;
+  }
+
+  it('playSnapshot зеркалит выбор в ядро: current/wantPlaying/позиция, driver.load', async () => {
+    const { dispatcher, load } = bound();
+    const player = activePlayer();
+    vi.mocked(playerApi.playSnapshot).mockResolvedValue({
+      state: { ...player.state, is_playing: true },
+      queue: [],
+    } as never);
+
+    await player.playSnapshot(track, 'favorites');
+
+    expect(dispatcher.state().current?.source_id).toBe('t1');
+    expect(dispatcher.state().wantPlaying).toBe(true);
+    expect(dispatcher.state().positionSeconds).toBe(0);
+    // Эффект ядра resolve-and-load исполнен драйвером (дубль локального
+    // запуска движок по ключу отсекает — здесь просто факт исполнения).
+    expect(load).toHaveBeenCalledWith(track, 0);
+  });
+
+  it('факт ended доходит до стора через onCommand; ядру не уходит (нет эффектов)', () => {
+    const player = activePlayer();
+    const { driver, play, pause, load, stop } = spyDriver();
+    // Вайринг как в main.ts: onCommand заводит факт в стор, ядру не шлём.
+    const dispatcher = createDispatcher({
+      core: { isOffline: () => false, isPlayableOffline: () => false, rollId: () => 's' },
+      driver,
+      onCommand: (command) => {
+        if (command.type === 'track-ended') player.handleTrackEnded();
+      },
+    });
+    bindPlayerDispatcher(dispatcher);
+    const spy = vi.spyOn(player, 'handleTrackEnded').mockImplementation(() => undefined);
+
+    dispatcher.handleDriverEvent({ type: 'ended', snapshot: track });
+
+    expect(spy).toHaveBeenCalledTimes(1);
+    // Стор решение не вернул ядру: applyNext не вызывался — драйвер чист.
+    expect(play).not.toHaveBeenCalled();
+    expect(pause).not.toHaveBeenCalled();
+    expect(load).not.toHaveBeenCalled();
+    expect(stop).not.toHaveBeenCalled();
   });
 });

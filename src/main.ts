@@ -109,7 +109,9 @@ void useLayoutStore(pinia)
         useAudioPlayback();
         // Диспетчер ядра: эффекты ядра исполняются через PlaybackDriver'ы
         // (аудио+видео в маршрутизаторе); факты элемента доходят до ядра.
-        // Команды стора переключаются по одной (seek/restart — первые).
+        // Команды стора переключаются по одной (seek/restart/транспорт —
+        // уже через ядро; play — зеркалирование).
+        const playerStore = usePlayerStore(pinia);
         const dispatcher = createDispatcher({
           core: {
             isOffline: () => isOfflinePlayback(),
@@ -117,6 +119,14 @@ void useLayoutStore(pinia)
             rollId: () => crypto.randomUUID(),
           },
           driver: combineDrivers(createAudioDriver(), createVideoDriver()),
+          onCommand: (command) => {
+            // Факт «ended» превращён ядром в просьбу о переходе. Стор
+            // добавляет офлайн/волна-обвязку; ядру команду НЕ возвращаем:
+            // у зеркала нет очереди/контекста — applyNext ядра выбрал бы
+            // переход по своим (пустым) данным, двойное решение. Переезд
+            // решения переходов в ядро — шаг 8 (adapters).
+            if (command.type === 'track-ended') playerStore.handleTrackEnded();
+          },
         });
         bindPlayerDispatcher(dispatcher);
         setAudioDriverEvents((event) => dispatcher.handleDriverEvent(event));

@@ -144,16 +144,23 @@ describe('плеер: snapshot → test_audio → звук (baseline)', () => {
     cy.wait('@play');
     cy.wait('@getUrl');
 
-    // Факт звука: элемент сигналил playing, output свёл ключ снапшота.
+    // Факт звука: элемент сигналил playing, output свёл ключ снапшота;
+    // зеркало ядра выучило выбор (7d: current/wantPlaying/позиция).
     cy.window().should((win) => {
       const w = win as unknown as {
         __player: { audioPlaying: boolean };
         __skyfiOutput: { snapshot(): { sounding: boolean; soundingKey: string | null } };
+        __playerDispatcher?: {
+          state(): { current: { source_id: string } | null; wantPlaying: boolean; positionSeconds: number };
+        };
       };
       expect(w.__player.audioPlaying, 'audioPlaying со стора').to.eq(true);
       const out = w.__skyfiOutput.snapshot();
       expect(out.sounding, 'output.sounding').to.eq(true);
       expect(out.soundingKey, 'output.soundingKey').to.eq(KEY);
+      expect(w.__playerDispatcher?.state().current?.source_id, 'current ядра').to.eq('e2e-audio-1');
+      expect(w.__playerDispatcher?.state().wantPlaying, 'wantPlaying ядра').to.eq(true);
+      expect(w.__playerDispatcher?.state().positionSeconds, 'positionSeconds ядра').to.eq(0);
     });
 
     // Декодирование идёт: позиция ползёт.

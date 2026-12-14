@@ -695,6 +695,30 @@ export const usePlayerStore = defineStore('player', () => {
   }
 
   /**
+   * Зеркалирование выбранного снапшота в ядро (7d): стор остаётся
+   * координатором (серверный раундтрип ниже), ядро учит current/позицию/
+   * wantPlaying — ими позже начнёт решать переходы (шаг 8). rollSeed false:
+   * сид для сервера роллит стор сам, зеркало сидом пока не пользуется.
+   * Эффект resolve-and-load ядра дублирует локальный запуск движка — тот
+   * повтор по ключу не пропускает, источник в элементе один.
+   */
+  function mirrorPlayToCore(
+    snapshot: AnySnapshot,
+    playbackSource: PlaySource,
+    opts: { contextItems?: AnySnapshot[]; contextRef?: string | null },
+  ) {
+    dispatchPlayerCommand({
+      type: 'play',
+      snapshot,
+      source: playbackSource,
+      contextRef: opts.contextRef,
+      contextItems: opts.contextItems,
+      position: 0,
+      rollSeed: false,
+    });
+  }
+
+  /**
    * Прямой запуск (api.md §5). Пользовательский тап — rollSeed: ролл сида
    * детерминированного shuffle; переходы движка ключ не трогают. Тап из
    * списка передаёт contextItems — движок строит переходы сразу, без
@@ -753,6 +777,7 @@ export const usePlayerStore = defineStore('player', () => {
         play_source: playbackSource,
       };
       anchorPosition();
+      mirrorPlayToCore(snapshot, playbackSource, opts);
       return;
     }
     // Быстрое листание: каждый запуск — новый токен. Летящий /play прежнего
@@ -781,6 +806,7 @@ export const usePlayerStore = defineStore('player', () => {
         play_source: playbackSource,
       };
       anchorPosition();
+      mirrorPlayToCore(snapshot, playbackSource, opts);
     }
     // Пока синхронизация скачанного летит, локальный транспорт — правда:
     // resync/само-активация сливают стейт по владению, а не подменяют его
@@ -827,6 +853,9 @@ export const usePlayerStore = defineStore('player', () => {
         applyServerStateMerged(payload);
         return;
       }
+      // Пессимистичный старт (пульт/до активации): сервер принял команду —
+      // зеркало ядра учит выбор (в оптимистичной ветке оно уже выучено).
+      mirrorPlayToCore(snapshot, playbackSource, opts);
       applyServerState(payload, { force: true });
     } catch (cause) {
       // Отменён следующим тапом или уже неактуален — не ошибка, молча выходим.

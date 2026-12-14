@@ -382,7 +382,27 @@ tests/e2e/specs/player/     — слой 2: реальный браузер «д
    catch-all и ответ без state молча схлопывался. Спеки:
    dispatcher-routing.spec.ts +4 кейса (pause/resume/откат/без диспетчера),
    мок '@/api/player' по образцу stores/player.spec. Юниты 845/845,
-   vue-tsc и eslint чистые, все три cypress-спека зелёные. Новые механизмы
+   vue-tsc и eslint чистые, все три cypress-спека зелёные.
+   Инкремент 7d: play-зеркало и ended-факты через диспетчер. Стор по-прежнему
+   координатор, но выбор зеркалируется в ядро (`mirrorPlayToCore` в трёх
+   точках playSnapshot: офлайн-ветка, оптимистичный флип, пессимистичный
+   старт после ответа сервера — третью поймал baseline: до активации
+   устройства isActiveDevice=false и зеркало молчало): ядро учит
+   current/позицию/wantPlaying (сидом пока не пользуется, rollSeed false).
+   Эффект resolve-and-load дублирует локальный запуск — движок по ключу
+   повтор не пропускает. Факт ended с элемента: драйвер эмитит и молчит
+   (прямой вызов store.handleTrackEnded убран), main.ts заводит onCommand
+   диспетчера в store.handleTrackEnded; ядру команду НЕ возвращаем —
+   у зеркала нет очереди/контекста, applyNext ядра решил бы переход по
+   своим пустым данным (двойное решение). Переезд решения в ядро — шаг 8.
+   E2E: новый спек `tests/e2e/specs/player/track-ended.cy.ts` — 1.mp3
+   (3.239 с) доигрывает реально до конца, факт идёт по цепочке
+   (ассерт по логу __skyfiDebug: [audio] факт ended → [dispatcher]),
+   стор обрабатывает переход (фолбэк в пустое избранное → тост в DOM).
+   Baseline дополнен ассертами зеркала (current/wantPlaying/positionSeconds).
+   Спеки: dispatcher-routing.spec.ts +2 кейса (play-зеркало, ended через
+   onCommand без возврата в ядро). Юниты 847/847, vue-tsc и eslint чистые,
+   все четыре cypress-спека плеера зелёные. Новые механизмы
    слоя покрыты отладочными логами (lib/debug-log, конвенция
    frontend.md §2.3): dispatcher (команды/эффекты/sync/факты), драйверы
    (граница команд + факты элементов + ветки load), output (переключения

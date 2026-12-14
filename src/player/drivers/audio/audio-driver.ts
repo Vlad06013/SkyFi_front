@@ -202,8 +202,9 @@ function bindAudioEvents(el: HTMLAudioElement) {
       snapshotKey(store.effectiveCurrent) === appliedKey
     ) {
       debugLog('audio', 'факт ended', { key: appliedKey, at: el.currentTime.toFixed(2) });
+      // Переход решает стор, до которого факт доходит через onCommand
+      // диспетчера (main.ts): драйвер только эмитит, молча и по гейтам.
       eventSink({ type: 'ended', snapshot: store.effectiveCurrent });
-      store.handleTrackEnded();
     }
   });
   el.addEventListener('loadedmetadata', () => {
