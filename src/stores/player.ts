@@ -9,6 +9,7 @@ import type { ClipAudioTrack } from '@/player/drivers/video/hls-driver';
 import { fetchFavorites } from '@/api/favorites';
 import { trackCover, warmCoverImages } from '@/lib/cover';
 import { fetchContextPage, resolveContext } from '@/lib/context-resolver';
+import { pendingSnapshots, snapshotId, sortQueue } from '@/player/core/queue';
 import {
   orderedContext,
   peekAdjacent,
@@ -173,6 +174,26 @@ export const usePlayerStore = defineStore('player', () => {
   let contextNextPage = 2;
   /** Токен гонок контекста: применяет результат только последний запрос. */
   let contextToken = 0;
+
+  /**
+   * Зеркало списков в ядре (8a): queuePending (только pending, playing_now/
+   * played/skipped отсекаем) и материализованный контекст. Синхронный
+   * вотчер — единая точка для всех мутаций: мосты server-sync
+   * (setQueue/setContextItems/resync), локальные enqueue/reorder/remove,
+   * офлайн-добавки (id < 0), dropFromQueue, резолв/пагинация/волна и
+   * гидратация кеша. flush: 'sync' — playSnapshot/skipNext в том же тике
+   * уже видят свежие списки, а не прошлый кадр.
+   */
+  watch(
+    [queue, contextItems],
+    ([items, ctx]) => {
+      syncPlayerDispatcher({
+        queuePending: pendingSnapshots(items),
+        contextItems: ctx,
+      });
+    },
+    { flush: 'sync' },
+  );
 
   // --- Роли и команды (api.md §1.6: эхо-поля всегда с uuid устройства)
 
@@ -383,9 +404,7 @@ export const usePlayerStore = defineStore('player', () => {
       seed:
         state.value.shuffle_seed ??
         `static:${useAuthStore().user?.id ?? 0}:${state.value.play_source}:${state.value.context_ref ?? ''}`,
-      queuePending: queue.value
-        .filter((item) => item.status === 'pending' && item.snapshot)
-        .map((item) => item.snapshot as AnySnapshot),
+      queuePending: pendingSnapshots(queue.value),
       contextItems: contextItems.value,
     };
   }
@@ -1381,10 +1400,6 @@ export const usePlayerStore = defineStore('player', () => {
 
   // --- Очередь (api.md §6)
 
-  function sortQueue(items: QueueItem[]): QueueItem[] {
-    return [...items].sort((a, b) => a.position - b.position);
-  }
-
   /** Ленивый первичный GET очереди: стор живёт и без авторизации, поэтому не в конструкторе. */
   async function ensureQueue() {
     if (queueLoaded.value) return;
@@ -1458,10 +1473,6 @@ export const usePlayerStore = defineStore('player', () => {
     } catch (cause) {
       toastError(cause, 'Не удалось изменить порядок');
     }
-  }
-
-  function snapshotId(snapshot: AnySnapshot | null | undefined) {
-    return snapshot && 'source_id' in snapshot ? snapshot.source_id : null;
   }
 
   /**
