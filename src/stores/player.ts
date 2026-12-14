@@ -864,6 +864,16 @@ export const usePlayerStore = defineStore('player', () => {
     await playSnapshot(snapshot, playbackSource, opts);
   }
 
+  /**
+   * Транспортный приказ элементу — через ядро (7c): стор решает, когда и
+   * что менять, ядро отражает намерение (wantPlaying) и исполняет приказ
+   * драйвером. Явные pause/resume, не toggle: стор — источник правды о
+   * намерении, зеркалу не нужно знать прежнее состояние.
+   */
+  function dispatchTransport(wantPlaying: boolean) {
+    dispatchPlayerCommand({ type: wantPlaying ? 'resume' : 'pause' });
+  }
+
   /** Второй toggle в тот же клик (кнопка паузы в клипе сносит иконку, клик проваливается на экран). */
   let lastToggleAt = 0;
 
@@ -896,6 +906,7 @@ export const usePlayerStore = defineStore('player', () => {
         is_playing: !state.value.is_playing,
       };
       anchorPosition();
+      dispatchTransport(state.value.is_playing);
       return;
     }
     if (!canCommand.value) {
@@ -905,6 +916,7 @@ export const usePlayerStore = defineStore('player', () => {
         is_playing: !state.value.is_playing,
       };
       anchorPosition();
+      dispatchTransport(state.value.is_playing);
       return;
     }
     const wasPlaying = state.value.is_playing;
@@ -974,6 +986,7 @@ export const usePlayerStore = defineStore('player', () => {
         is_playing: wantPlaying,
       };
       anchorPosition();
+      dispatchTransport(wantPlaying);
       return;
     }
     const wasPlaying = !wantPlaying;
@@ -986,6 +999,7 @@ export const usePlayerStore = defineStore('player', () => {
       is_playing: wantPlaying,
     };
     anchorPosition();
+    dispatchTransport(wantPlaying);
     const prevPush = getLastPositionPushSeconds();
     try {
       if (wasPlaying) setLastPositionPushSeconds(Math.round(extrapolatedPosition.value));
@@ -1006,6 +1020,7 @@ export const usePlayerStore = defineStore('player', () => {
           is_playing: wasPlaying,
         };
         anchorPosition();
+        dispatchTransport(wasPlaying);
         toastUnregistered();
         return;
       }
@@ -1025,6 +1040,7 @@ export const usePlayerStore = defineStore('player', () => {
         is_playing: wasPlaying,
       };
       anchorPosition();
+      dispatchTransport(wasPlaying);
       toastError(cause, 'Не удалось переключить воспроизведение');
       void resync();
     }

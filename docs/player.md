@@ -365,7 +365,24 @@ tests/e2e/specs/player/     — слой 2: реальный браузер «д
    сторож — `tests/e2e/specs/player/test-audio-durations.cy.ts` (эталонные
    длительности по декодеру: 1.mp3=3.239, 2.mp3=25.025, 3.mp3=12.826).
    Юниты 841/841, vue-tsc и eslint чистые, все три cypress-спека плеера
-   зелёные (baseline с seek, video-baseline, durations). Новые механизмы
+   зелёные (baseline с seek, video-baseline, durations).
+   Инкремент 7c: транспорт (pause/resume) через ядро. Стор — по-прежнему
+   единственный решальщик (офлайн-ветки, серверный раундтрип, откаты), но
+   приказ элементу идёт через ядро: `dispatchTransport(wantPlaying)`
+   шлёт явные `pause`/`resume` (не toggle: стор — источник правды о
+   намерении) в 6 точках: togglePlay (офлайн-флип, флип без canCommand),
+   commitTransport (оптимистичный флип, офлайн-ветка, два отката по
+   ошибке/пустому ответу). Ядро отражает намерение в wantPlaying и
+   исполняет driver-play/driver-pause; вотчер is_playing драйвера пока
+   живёт параллельно (снимается позже, когда ядро станет решальщиком).
+   E2E-baseline дополнен паузой/возобновлением: is_playing/audioPlaying/
+   wantPlaying вниз, позиция замерла (700 мс), resume → всё вверх, звук
+   продолжается (rms>0.001). Баг мока, пойманный шагом: resume идёт на
+   `player/resume` (не player/play) — без явного перехвата запрос падал в
+   catch-all и ответ без state молча схлопывался. Спеки:
+   dispatcher-routing.spec.ts +4 кейса (pause/resume/откат/без диспетчера),
+   мок '@/api/player' по образцу stores/player.spec. Юниты 845/845,
+   vue-tsc и eslint чистые, все три cypress-спека зелёные. Новые механизмы
    слоя покрыты отладочными логами (lib/debug-log, конвенция
    frontend.md §2.3): dispatcher (команды/эффекты/sync/факты), драйверы
    (граница команд + факты элементов + ветки load), output (переключения

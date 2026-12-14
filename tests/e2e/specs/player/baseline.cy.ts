@@ -59,6 +59,10 @@ describe('плеер: snapshot → test_audio → звук (baseline)', () => {
   /** uuid устройства из PATCH activate: play/seek обязаны повторять его,
    *  иначе isActiveDevice падает и движок глушит себя перед стартом. */
   let activeUuid = 'unknown-device';
+  /** Последняя позиция из pause: resume-ответ обязан её эхом нести, иначе
+   *  force-применение отматывало бы элемент к 0 (тот же класс бага мока,
+   *  что и у seek). */
+  let lastPosition = 0;
 
   beforeEach(() => {
     cy.clearSkyFiSession();
@@ -91,10 +95,21 @@ describe('плеер: snapshot → test_audio → звук (baseline)', () => {
     cy.intercept('POST', '**/player/play', (req) => {
       req.reply(envelope({ state: playerState({ is_playing: true, active_device_id: activeUuid, version: 3 }), queue: [] }));
     }).as('play');
+    // Resume — ОТДЕЛЬНЫЙ эндпоинт (player/resume, не player/play): мокаем
+    // явно, иначе запрос уходил в catch-all и ответ без state схлопывался.
+    cy.intercept('POST', '**/player/resume', (req) => {
+      req.reply(envelope({ state: playerState({ is_playing: true, position_seconds: lastPosition, active_device_id: activeUuid, version: 6 }), queue: [] }));
+    }).as('resume');
+    cy.intercept('POST', '**/player/pause', (req) => {
+      const body = req.body as { position_seconds?: number };
+      lastPosition = body.position_seconds ?? lastPosition;
+      req.reply(envelope({ state: playerState({ is_playing: false, position_seconds: lastPosition, active_device_id: activeUuid, version: 5 }), queue: [] }));
+    }).as('pause');
     cy.intercept('POST', '**/player/seek', (req) => {
       // Ответ обязан эхом нести запрошенную позицию: иначе applyServerState
       // силой дёргал бы элемент назад (баг мока, не плеера).
       const body = req.body as { position_seconds?: number };
+      lastPosition = body.position_seconds ?? lastPosition;
       req.reply(envelope({ state: playerState({ position_seconds: body.position_seconds ?? 0, is_playing: true, active_device_id: activeUuid, version: 4 }), queue: [] }));
     }).as('seek');
     cy.intercept('GET', '**/favorites', envelope({ tracks: [] })).as('getFavorites');
@@ -180,6 +195,59 @@ describe('плеер: snapshot → test_audio → звук (baseline)', () => {
     cy.window().should((win) => {
       const rms = (win as unknown as { __skyfiOutput: { rms(): number } }).__skyfiOutput.rms();
       expect(rms, 'rms сигнала после seek').to.be.greaterThan(0.001);
+    });
+
+    // Pause/resume по новому пути (7c: стор → диспетчер → драйвер → элемент):
+    // транспорт опускается, зеркало ядра отражает намерение, элемент встаёт.
+    cy.window().then((win) => {
+      (win as unknown as { __player: { togglePlay(): Promise<void> } }).__player.togglePlay();
+    });
+    cy.wait('@pause');
+    cy.window().should((win) => {
+      const w = win as unknown as {
+        __player: { state: { is_playing: boolean }; audioPlaying: boolean };
+        __playerDispatcher?: { state(): { wantPlaying: boolean } };
+      };
+      expect(w.__player.state.is_playing, 'is_playing после toggle').to.eq(false);
+      expect(w.__player.audioPlaying, 'audioPlaying после toggle').to.eq(false);
+      expect(w.__playerDispatcher?.state().wantPlaying, 'wantPlaying ядра').to.eq(false);
+    });
+    // Элемент реально встал: позиция не ползёт, пока стоит пауза.
+    cy.window().then((win) => {
+      const frozenAt = (win as unknown as { __skyfiOutput: { elementTime(): number | null } }).__skyfiOutput.elementTime();
+      cy.wrap(frozenAt).as('frozenAt');
+    });
+    cy.wait(700);
+    cy.get('@frozenAt').then((frozenAt) => {
+      cy.window().should((win) => {
+        const time = (win as unknown as { __skyfiOutput: { elementTime(): number | null } }).__skyfiOutput.elementTime();
+        expect(time, 'позиция на паузе не ползёт').to.be.closeTo(Number(frozenAt), 0.15);
+      });
+    });
+    // Resume: транспорт возвращается, воспроизведение продолжается с позиции.
+    cy.window().then((win) => {
+      const w = win as unknown as { __player: { togglePlay(): Promise<void> } };
+      // Промис дожидается ответа сервера: реджект/тихий ранний return
+      // падают здесь, а не по таймауту cy.wait.
+      return w.__player.togglePlay();
+    });
+    cy.wait('@resume');
+    cy.window().should((win) => {
+      const w = win as unknown as {
+        __player: { state: { is_playing: boolean }; audioPlaying: boolean };
+        __playerDispatcher?: { state(): { wantPlaying: boolean } };
+      };
+      expect(w.__player.state.is_playing, 'is_playing после resume').to.eq(true);
+      expect(w.__playerDispatcher?.state().wantPlaying, 'wantPlaying ядра после resume').to.eq(true);
+      expect(w.__player.audioPlaying, 'audioPlaying после resume').to.eq(true);
+    });
+    cy.window().should((win) => {
+      const time = (win as unknown as { __skyfiOutput: { elementTime(): number | null } }).__skyfiOutput.elementTime();
+      expect(time, 'currentTime после resume').to.be.greaterThan(4);
+    });
+    cy.window().should((win) => {
+      const rms = (win as unknown as { __skyfiOutput: { rms(): number } }).__skyfiOutput.rms();
+      expect(rms, 'rms сигнала после resume').to.be.greaterThan(0.001);
     });
   });
 });

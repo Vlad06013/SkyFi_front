@@ -2,8 +2,29 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { bindPlayerDispatcher, createDispatcher } from '@/player/runtime/dispatcher';
 import type { PlaybackDriver } from '@/player/drivers/types';
+import { useAuthStore } from '@/stores/auth';
+import { useDevicesStore } from '@/stores/devices';
 import { usePlayerStore } from '@/stores/player';
 import type { TrackSnapshot } from '@/types';
+
+vi.mock('@/api/player', () => ({
+  fetchPlayerState: vi.fn(),
+  playSnapshot: vi.fn(),
+  pausePlayback: vi.fn(),
+  resumePlayback: vi.fn(),
+  seekTo: vi.fn(),
+  patchPlaybackOptions: vi.fn(),
+}));
+
+vi.mock('@/api/devices', () => ({
+  fetchDevices: vi.fn(),
+  activateDevice: vi.fn(),
+}));
+
+import * as playerApi from '@/api/player';
+
+const pausePlaybackMock = vi.mocked(playerApi.pausePlayback);
+const resumePlaybackMock = vi.mocked(playerApi.resumePlayback);
 
 const track: TrackSnapshot = {
   type: 'track',
@@ -35,6 +56,8 @@ describe('runtime/dispatcher: маршрутизация команд стора
   beforeEach(() => {
     setActivePinia(createPinia());
     bindPlayerDispatcher(null);
+    pausePlaybackMock.mockReset();
+    resumePlaybackMock.mockReset();
   });
 
   it('store.seek: кламп стора + driver.seek дёргается через диспетчер', () => {
@@ -77,5 +100,89 @@ describe('runtime/dispatcher: маршрутизация команд стора
     expect(seek).toHaveBeenCalledWith(0);
     expect(player.state.position_seconds).toBe(0);
     expect(player.state.is_playing).toBe(true);
+  });
+});
+
+describe('runtime/dispatcher: транспорт через ядро (7c)', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    bindPlayerDispatcher(null);
+    pausePlaybackMock.mockReset();
+    resumePlaybackMock.mockReset();
+  });
+
+  function bound() {
+    const { driver, play, pause } = spyDriver();
+    const dispatcher = createDispatcher({
+      core: { isOffline: () => false, isPlayableOffline: () => false, rollId: () => 's' },
+      driver,
+    });
+    bindPlayerDispatcher(dispatcher);
+    return { dispatcher, play, pause };
+  }
+
+  /** Активное авторизованное устройство: canCommand и isActiveDevice true. */
+  function activePlayer() {
+    useAuthStore().user = { id: 1 } as never;
+    useDevicesStore().myDeviceUuid = 'uuid-1';
+    const player = usePlayerStore();
+    player.state = {
+      ...player.state,
+      current_snapshot: track,
+      is_playing: true,
+      active_device_id: 'uuid-1',
+    };
+    return player;
+  }
+
+  it('togglePlay на играющем: driver.pause, is_playing и wantPlaying вниз', async () => {
+    const { dispatcher, play, pause } = bound();
+    const player = activePlayer();
+    // Факт звука есть: иначе togglePlay решит «рассинхрон» и пнет движок.
+    player.setAudioPlaying(true);
+    pausePlaybackMock.mockResolvedValue({ state: { ...player.state, is_playing: false }, queue: [] } as never);
+
+    await player.togglePlay();
+
+    expect(pause).toHaveBeenCalledTimes(1);
+    expect(play).not.toHaveBeenCalled();
+    expect(player.state.is_playing).toBe(false);
+    expect(dispatcher.state().wantPlaying).toBe(false);
+  });
+
+  it('togglePlay на паузе: driver.play, is_playing и wantPlaying вверх', async () => {
+    const { dispatcher, play, pause } = bound();
+    const player = activePlayer();
+    player.state = { ...player.state, is_playing: false };
+    resumePlaybackMock.mockResolvedValue({ state: { ...player.state, is_playing: true }, queue: [] } as never);
+
+    await player.togglePlay();
+
+    expect(play).toHaveBeenCalledTimes(1);
+    expect(pause).not.toHaveBeenCalled();
+    expect(player.state.is_playing).toBe(true);
+    expect(dispatcher.state().wantPlaying).toBe(true);
+  });
+
+  it('ошибка паузы: откат возвращает транспорт — driver.play после driver.pause', async () => {
+    const { play, pause } = bound();
+    const player = activePlayer();
+    player.setAudioPlaying(true);
+    pausePlaybackMock.mockRejectedValue(new Error('network down'));
+
+    await player.togglePlay();
+
+    expect(pause).toHaveBeenCalledTimes(1);
+    expect(play).toHaveBeenCalledTimes(1);
+    expect(player.state.is_playing).toBe(true);
+  });
+
+  it('транспорт без диспетчера: стейт меняется, драйвер молчит', async () => {
+    const player = activePlayer();
+    player.setAudioPlaying(true);
+    pausePlaybackMock.mockResolvedValue({ state: { ...player.state, is_playing: false }, queue: [] } as never);
+    // Диспетчер не поднят (null): команда теряется, как и у seek.
+    await player.togglePlay();
+    expect(player.state.is_playing).toBe(false);
   });
 });
