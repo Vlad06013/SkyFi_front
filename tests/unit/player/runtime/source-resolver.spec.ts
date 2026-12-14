@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fetchAudioUrl } from '@/api/audio';
-import { resolveUrl } from '@/lib/endpoints';
 import { isOwnApiStream } from '@/lib/own-stream';
 import { getSession } from '@/lib/session';
 import { getCachedStream, cacheAudioUrl } from '@/lib/stream-url-cache';
@@ -12,7 +11,7 @@ import {
 } from '@/player/runtime/source-resolver';
 import { useDownloadsStore } from '@/stores/downloads';
 import { useOnlineStore } from '@/stores/online';
-import type { AnySnapshot, TrackSnapshot } from '@/types';
+import type { TrackSnapshot } from '@/types';
 
 vi.mock('@/api/audio', () => ({ fetchAudioUrl: vi.fn() }));
 vi.mock('@/lib/endpoints', () => ({ resolveUrl: vi.fn((url: string) => url) }));

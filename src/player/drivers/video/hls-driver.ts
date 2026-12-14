@@ -5,11 +5,11 @@ import { clipLog } from '@/lib/clip-log';
 import { forgetWarmUrl, isUnmeteredConnection, readWarmBody, startupHeight } from '@/lib/hls-warm';
 
 /**
- * HLS-движок (api.md §8.1): обёртка над hls.js — отложенный импорт
- * библиотеки, жизненный цикл плеера, аудиодорожки (дубляжи из EXT-X-MEDIA
- * манифеста) и качество (ABR с потолком или фиксированный уровень).
- * Оркестрацией владеет useVideoPlayback: ретраи, фолбэк на прогрессив,
- * позиция — снаружи.
+ * HLS-движок (src/player/drivers/video/hls-driver.ts; api.md §8.1): обёртка
+ * над hls.js — отложенный импорт библиотеки, жизненный цикл плеера,
+ * аудиодорожки (дубляжи из EXT-X-MEDIA манифеста) и качество (ABR с
+ * потолком или фиксированный уровень). Оркестрацией владеет video-driver:
+ * ретраи, фолбэк на прогрессив, позиция — снаружи.
  */
 
 /** Аудиодорожка клипа для UI: маппинг EXT-X-MEDIA манифеста (hls.audioTracks). */

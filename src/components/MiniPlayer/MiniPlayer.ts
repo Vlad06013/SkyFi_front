@@ -1,7 +1,8 @@
 import { computed, defineComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { storeToRefs } from 'pinia';
 import { usePlayerStore } from '@/stores/player';
-import { clipBuffering, clipBufferPercent, clipFrameReady, clipSurface, setMiniClipHost } from '@/composables/useVideoPlayback';
+import { clipBuffering, clipBufferPercent } from '@/player/drivers/video/video-buffer';
+import { clipFrameReady, clipSurface, setMiniClipHost } from '@/player/drivers/video/video-driver';
 import ClipLikeMenu from '@/components/ClipLikeMenu/ClipLikeMenu.vue';
 import ClipSpinner from '@/components/ClipSpinner/ClipSpinner.vue';
 import CoverMark from '@/components/CoverMark/CoverMark.vue';

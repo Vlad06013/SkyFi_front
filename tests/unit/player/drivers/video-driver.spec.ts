@@ -4,8 +4,12 @@ import { effectScope } from 'vue';
 import * as playerApi from '@/api/player';
 import * as audioApi from '@/api/audio';
 import * as videosApi from '@/api/videos';
-import { useAudioPlayback } from '@/composables/useAudioPlayback';
-import { getClipVideoElement, useVideoPlayback, clipBuffering, clipBufferPercent, clipFrameReady } from '@/composables/useVideoPlayback';
+import { useAudioPlayback } from '@/player/drivers/audio/audio-driver';
+import { getClipVideoElement } from '@/player/drivers/elements';
+import { useVideoPlayback } from '@/player/drivers/video/video-driver';
+import { useClipResolve } from '@/player/runtime/clips/resolve';
+import { clipBuffering, clipBufferPercent } from '@/player/drivers/video/video-buffer';
+import { clipFrameReady } from '@/player/drivers/video/video-driver';
 import { useAuthStore } from '@/stores/auth';
 import { useDevicesStore } from '@/stores/devices';
 import { usePlayerStore } from '@/stores/player';
@@ -43,7 +47,7 @@ vi.mock('@/api/audio', () => ({
   fetchAudioUrl: vi.fn(),
 }));
 
-vi.mock('@/lib/hls-engine', () => ({
+vi.mock('@/player/drivers/video/hls-driver', () => ({
   hlsDetach: vi.fn(),
   hlsLoad: vi.fn(async () => true),
   hlsResume: vi.fn(),
@@ -86,7 +90,7 @@ const video: VideoSnapshot = {
   watch_url: null,
 };
 
-describe('useVideoPlayback: транспорт чистого видео', () => {
+describe('player/drivers/video-driver: транспорт чистого видео', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
     vi.useFakeTimers();
@@ -137,6 +141,7 @@ describe('useVideoPlayback: транспорт чистого видео', () =>
     scope.run(() => {
       useAudioPlayback();
       useVideoPlayback();
+      useClipResolve();
     });
 
     playSnapshotMock.mockResolvedValue(serverState(player, true));
@@ -183,6 +188,7 @@ describe('useVideoPlayback: транспорт чистого видео', () =>
     scope.run(() => {
       useAudioPlayback();
       useVideoPlayback();
+      useClipResolve();
     });
 
     // Свои id: кеши потоков/резолва модульные и живут между тестами.
@@ -229,6 +235,7 @@ describe('useVideoPlayback: транспорт чистого видео', () =>
     scope.run(() => {
       useAudioPlayback();
       useVideoPlayback();
+      useClipResolve();
     });
     // Свой id и URL: кеши потоков/резолва и src элемента-синглтона живут между тестами.
     const pultVideo: VideoSnapshot = { ...video, source_id: 'v-pult' };
@@ -272,6 +279,7 @@ describe('useVideoPlayback: транспорт чистого видео', () =>
     scope.run(() => {
       useAudioPlayback();
       useVideoPlayback();
+      useClipResolve();
     });
     const pultTrack: TrackSnapshot = { ...track, source_id: 't-pult' };
     resolveVideoMock.mockResolvedValue({
@@ -308,6 +316,7 @@ describe('useVideoPlayback: транспорт чистого видео', () =>
     scope.run(() => {
       useAudioPlayback();
       useVideoPlayback();
+      useClipResolve();
     });
 
     const offlineVideo: VideoSnapshot = { ...video, source_id: 'v-offline' };
@@ -354,6 +363,7 @@ describe('useVideoPlayback: транспорт чистого видео', () =>
     scope.run(() => {
       useAudioPlayback();
       useVideoPlayback();
+      useClipResolve();
     });
 
     const flapTrack: TrackSnapshot = { ...track, source_id: 't-flap' };
@@ -438,7 +448,7 @@ describe('useVideoPlayback: транспорт чистого видео', () =>
   });
 
   it('вне буфера спиннер показывает долю сегмента на этой позиции', async () => {
-    const { hlsResumeFrags } = await import('@/lib/hls-engine');
+    const { hlsResumeFrags } = await import('@/player/drivers/video/hls-driver');
     vi.mocked(hlsResumeFrags).mockReturnValue([{ start: 10, end: 15, loaded: 400, total: 1000 }]);
 
     const scope = effectScope();

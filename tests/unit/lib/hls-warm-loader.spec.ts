@@ -1,6 +1,6 @@
 import { XhrLoader } from 'hls.js';
 import { afterEach, describe, expect, it } from 'vitest';
-import { warmLoader } from '@/lib/hls-engine';
+import { warmLoader } from '@/player/drivers/video/hls-driver';
 import { clearWarmBodies, rememberWarmBody } from '@/lib/hls-warm';
 
 const url = 'https://cdn.example/seg.mp4';

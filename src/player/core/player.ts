@@ -4,7 +4,6 @@ import {
   resolveOfflinePrevious,
   resolvePrevious,
   snapshotKey,
-  SKIP_RESTART_AFTER,
   type EngineAction,
 } from '@/player/core/transitions';
 import { buildEngineContext } from '@/player/core/context';
@@ -14,7 +13,6 @@ import type {
   CoreDeps,
   CorePlaybackState,
   PlayerCommand,
-  PlayerEffect,
   PlayerEvent,
 } from '@/player/core/types';
 import type { AnySnapshot, PlaySource } from '@/types';

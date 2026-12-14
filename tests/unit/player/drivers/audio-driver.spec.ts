@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { flushPromises } from '@vue/test-utils';
 import { fetchAudioUrl } from '@/api/audio';
-import { getAudioElement, useAudioPlayback } from '@/composables/useAudioPlayback';
+import { useAudioPlayback } from '@/player/drivers/audio/audio-driver';
+import { getAudioElement } from '@/player/drivers/elements';
 import { useAuthStore } from '@/stores/auth';
 import { useDevicesStore } from '@/stores/devices';
 import { useOnlineStore } from '@/stores/online';
@@ -47,7 +48,7 @@ const trackA = {
 
 const trackB = { ...trackA, source_id: 'b2', title: 'B' } as const;
 
-describe('composables/useAudioPlayback', () => {
+describe('player/drivers/audio-driver', () => {
   let pauseSpy: ReturnType<typeof vi.spyOn>;
   let loadSpy: ReturnType<typeof vi.spyOn>;
   let playSpy: ReturnType<typeof vi.spyOn>;

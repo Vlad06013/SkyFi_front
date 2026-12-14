@@ -279,9 +279,49 @@ tests/e2e/specs/player/     — слой 2: реальный браузер «д
    от протухшего моста. В спеке держатель `world` не деструктурировать
    (`const { state } = world` даёт снимок; читать `world.state`).
    Юниты 823/823, vue-tsc и eslint чистые, cypress baseline зелёный.
-5. Перенос `drivers/audio`, `drivers/video` по файлам.
-6. `adapters/*`.
-7. Схлопывание старого стора, удаление фасадной обвязки.
+5. ✅ `drivers/` по файлам (2026-12-14). Переезд без переписывания:
+   `composables/useAudioPlayback.ts` (626 строк) распилен на
+   `drivers/elements.ts` (синглтоны <audio>/<video>, пересоздание под
+   WebView, парковка, монтирование; громкость — параметром, политики нет),
+   `drivers/audio/audio-buffer.ts` (факты буфера: край файла, офлайн-дыра,
+   stall-вотч) и `drivers/audio/audio-driver.ts` (политика трека:
+   loadSnapshot, глушение хвоста, автоплей-гейты, вотчеры).
+   `composables/useVideoPlayback.ts` (1222 строки) — на
+   `drivers/video/video-buffer.ts` (clipBuffering/Percent, процент
+   сегментов, чистые helpers), `drivers/video/video-driver.ts` (потоки,
+   HLS-выбор, первый кадр, хосты, резолв — временно, шаг 6) и
+   `drivers/video/hls-driver.ts` (переезд `lib/hls-engine.ts`, стёрт).
+   Граница буфер/драйвер проведена по «факты параметризованы, решения у
+   драйвера»: buffer-модули не тянут состояние драйвера (appliedKey,
+   resumeAt — параметры). Старые composable и lib/hls-engine удалены в том
+   же коммите; импорты переключены (main.ts, output.ts, NowPlaying,
+   MiniPlayer, Home, спеки). Спеки переехали:
+   `tests/unit/player/drivers/{audio-driver,video-driver,hls-driver}.spec.ts`.
+   Резолв клипов и качество/дорожки из драйвера — следующим шагом 6
+   (runtime/clips/), раньше адаптеров. Юниты 823/823, vue-tsc чисто.
+   Known pre-existing: 2 eslint-ошибки в NowPlaying.ts (scrubPaint,
+   paintScrub) — из HEAD, к переезду отношения не имеют (пофикшены шагом 6).
+6. ✅ `runtime/clips/` (2026-12-14). Клип-логика выведена из video-driver
+   и стора по файлам плана: `resolve.ts` — резолв «трек → видео» +
+   вотчер `useClipResolve()` (main.ts зовёт после useVideoPlayback:
+   порядок «резолв до потоков»), `selection.ts` — чистое «что играет»
+   (clipPlaybackVideoFor/clipActiveFor/effectiveSnapshotFor), `quality.ts`
+   — пункты селекта и клампы, `tracks.ts` — выбор/сброс аудиодорожки.
+   Стор делегирует геттеры и мутаторы чистым функциям (источник правды
+   по правилам — clips/, по форме стейта — стор). Драйвер отдал ~250 строк
+   (resolveClip/applyClipResolve/вотчер): loadVideo/refreshStreams/
+   scheduleTtlRefresh/maybeHintCookies — экспорты драйвера, шов
+   clips → drivers односторонний (цикла нет). Спека чистых helpers:
+   `tests/unit/player/runtime/clips.spec.ts`; video-driver.spec зовёт
+   useClipResolve вместе с useVideoPlayback. Заодно: 2 pre-existing
+   eslint-ошибки NowPlaying (scrubPaint/paintScrub), неиспользуемые
+   SKIP_RESTART_AFTER/PlayerEffect в core/player.ts и лишние импорты
+   source-resolver.spec. Юниты 831/831, vue-tsc и eslint чистые,
+   cypress baseline зелёный. video-driver — 1029 строк, внутри только
+   транспорт+поверхность; при желании дробим дальше (streams/surface) —
+   вне текущего плана.
+7. `adapters/*`.
+8. Схлопывание старого стора, удаление фасадной обвязки.
 
 ## Согласовано (2026-12-13)
 

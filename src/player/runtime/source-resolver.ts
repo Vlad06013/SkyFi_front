@@ -10,7 +10,7 @@ import type { AnySnapshot, TrackSnapshot } from '@/types';
 
 /**
  * Резолвер источника звука для снапшота (runtime). Переехал из
- * composables/useAudioPlayback.ts (шаг 3 рефактора): единственное
+ * src/player/drivers/audio/audio-driver (шаг 3 рефактора): единственное
  * место, знающее, откуда берётся звук — локальный файл скачанного,
  * кеш stream URL, get-url, blob-скачивание своего потока. Движок
  * получил готовую ссылку — не знает ни про сеть, ни про файлы.

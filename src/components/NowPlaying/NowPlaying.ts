@@ -11,10 +11,11 @@ import SeekBar from '@/components/SeekBar/SeekBar.vue';
 import type { BufferedRange } from '@/components/SeekBar/SeekBar';
 import SnapshotRow from '@/components/SnapshotRow/SnapshotRow.vue';
 import SourceBadge from '@/components/SourceBadge/SourceBadge.vue';
-import { getAudioElement } from '@/composables/useAudioPlayback';
+import { getAudioElement, getClipVideoElement } from '@/player/drivers/elements';
 import { useLyrics } from '@/composables/useLyrics';
 import { useMediaMenu } from '@/composables/useMediaMenu';
-import { clipBuffering, clipBufferPercent, clipFrameReady, clipSurface, getClipVideoElement, setClipHost } from '@/composables/useVideoPlayback';
+import { clipBuffering, clipBufferPercent } from '@/player/drivers/video/video-buffer';
+import { clipFrameReady, clipSurface, setClipHost } from '@/player/drivers/video/video-driver';
 import { useClipChoices } from '@/composables/useClipChoices';
 import { useRevealTimer } from '@/composables/useRevealTimer';
 import { useCoverFallback } from '@/composables/useCoverFallback';
@@ -233,7 +234,7 @@ export default defineComponent({
     const rootEl = ref<HTMLElement | null>(null);
     const scrubCanvas = ref<HTMLCanvasElement | null>(null);
     const scrubBox = ref({ left: '50%', top: '40%' });
-    let scrubPaint = 0;
+    const scrubPaint = 0;
     let scrubBlocked = false;
 
     function placeScrub(ratio: number) {
@@ -242,8 +243,9 @@ export default defineComponent({
     }
 
     /** Раскадровка выключена: drawImage с видео на телевизоре снимает кадр
-     *  с быстрого слоя. Окошко в шаблоне тоже закомментировано. */
-    function paintScrub() {
+     *  с быстрого слоя. Окошко в шаблоне тоже закомментировано.
+     *  Подчёркивание — код оставлен на возврат фичи, сейчас не зовётся. */
+    function _paintScrub() {
       if (scrubBlocked) return;
       const video = getClipVideoElement();
       const canvas = scrubCanvas.value;
@@ -270,7 +272,7 @@ export default defineComponent({
     watch(scrubSeconds, (seconds) => {
       if (seconds == null || !durationSeconds.value) return;
       placeScrub(seconds / durationSeconds.value);
-      // paintScrub(); — выключено вместе с окошком раскадровки.
+      // _paintScrub(); — выключено вместе с окошком раскадровки.
       void scrubPaint;
     });
     const qualityOpen = ref(false);

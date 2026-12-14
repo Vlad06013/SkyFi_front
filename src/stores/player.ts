@@ -5,7 +5,7 @@ import * as playerApi from '@/api/player';
 import * as queueApi from '@/api/queue';
 import * as waveApi from '@/api/wave';
 import type { VideoHls, VideoStream } from '@/api/videos';
-import type { ClipAudioTrack } from '@/lib/hls-engine';
+import type { ClipAudioTrack } from '@/player/drivers/video/hls-driver';
 import { fetchFavorites } from '@/api/favorites';
 import { trackCover, warmCoverImages } from '@/lib/cover';
 import { fetchContextPage, resolveContext } from '@/lib/context-resolver';
@@ -26,6 +26,9 @@ import { feedbackOnFavorite, feedbackOnLeave, feedbackOnProgress, type WaveListe
 import { recordNetEvent, registerNetActivity } from '@/lib/net-log';
 import { unlockMediaPlayback } from '@/lib/media-unlock';
 import { invalidateClipResolve } from '@/lib/clip-resolve-cache';
+import { clipPlaybackVideoFor, clipActiveFor, effectiveSnapshotFor } from '@/player/runtime/clips/selection';
+import { clipQualityOptions, clampQualityToStreams, normalizeHlsHeights } from '@/player/runtime/clips/quality';
+import { pickAvailableAudioTrack } from '@/player/runtime/clips/tracks';
 import { clearPlayerCache, loadPlayerCache, savePlayerCache } from '@/lib/library-cache';
 import { readPlayerDevicePrefs, writePlayerDevicePrefs } from '@/lib/player-prefs';
 import {
@@ -121,11 +124,7 @@ export const usePlayerStore = defineStore('player', () => {
   const clipAudioId = ref<string | null>(null);
   /** Дорожки текущего манифеста (присылает hls-движок); пусто — селектор не показываем. */
   const clipAudioTracks = ref<ClipAudioTrack[]>([]);
-  const clipQualities = computed(() => {
-    if (clipHlsHeights.value.length) return [...clipHlsHeights.value].sort((a, b) => b - a);
-    const qualities = new Set([...clipQualityLadder, ...clipStreams.value.map((stream) => stream.quality)]);
-    return [...qualities].sort((a, b) => b - a);
-  });
+  const clipQualities = computed(() => clipQualityOptions(clipQualityLadder, clipStreams.value, clipHlsHeights.value));
   /**
    * Клип для текущего трека (режим клипов, api.md §8): видео из /videos/resolve.
    * Серверный current_snapshot не трогаем — клип локальная подмена потока,
@@ -140,23 +139,20 @@ export const usePlayerStore = defineStore('player', () => {
   /** Ручной bind: сброс клипа текущего трека, чтобы резолв пошёл заново. */
   const clipResolveNonce = ref(0);
   /** Эффективное видео для видео-движка: чистое видео из выдачи или клип на треке. */
-  const clipPlaybackVideo = computed<VideoSnapshot | null>(() => {
-    const snap = current.value;
-    if (snap?.type === 'video') return snap;
-    if (snap && clipMode.value && clipVideo.value && clipTrackKey.value === snapshotKey(snap)) {
-      return clipVideo.value;
-    }
-    return null;
-  });
+  const clipPlaybackVideo = computed<VideoSnapshot | null>(() =>
+    clipPlaybackVideoFor(current.value, clipMode.value, clipVideo.value, clipTrackKey.value),
+  );
   /** Клип реально играет — аудио-движок молчит, позицию ведёт видео. */
-  const clipActive = computed(() => clipPlaybackVideo.value !== null);
+  const clipActive = computed(() => clipActiveFor(clipPlaybackVideo.value));
   /**
    * Эффективный снапшот воспроизведения: клип фактически подменяет трек —
    * движки и прогресс видят видео, очередь/волна/переходы — по-прежнему трек.
    * Позиция одна на оба снапшота: секунда N на клипе ≠ секунде N трека,
    * это осознанный компромисс (frontend.md §7).
    */
-  const effectiveCurrent = computed<AnySnapshot | null>(() => clipPlaybackVideo.value ?? current.value);
+  const effectiveCurrent = computed<AnySnapshot | null>(() =>
+    effectiveSnapshotFor(clipPlaybackVideo.value, current.value),
+  );
   const volume = ref(72);
 
   /** Серверная очередь — источник истины (api.md §6). */
@@ -1883,10 +1879,7 @@ export const usePlayerStore = defineStore('player', () => {
 
   /** Прогрессив-режим (get-url без hls): выбранное качество вне списка потоков → максимум из списка. */
   function clampClipQualityToStreams() {
-    const qualities = clipStreams.value.map((stream) => stream.quality);
-    if (qualities.length && !qualities.includes(clipQuality.value)) {
-      clipQuality.value = Math.max(...qualities);
-    }
+    clipQuality.value = clampQualityToStreams(clipQuality.value, clipStreams.value);
   }
 
   /** HLS-адаптация: сменился манифест — высоты и дорожки устарели, ждём свежие из него. */
@@ -1901,17 +1894,15 @@ export const usePlayerStore = defineStore('player', () => {
 
   /** Высоты из разобранного манифеста: пункты селекта; выбор недоступен → максимум. */
   function setClipHlsHeights(heights: number[]) {
-    const sorted = [...new Set(heights)].sort((a, b) => b - a);
-    clipHlsHeights.value = sorted;
-    if (sorted.length && !sorted.includes(clipQuality.value)) clipQuality.value = sorted[0];
+    const normalized = normalizeHlsHeights(heights, clipQuality.value);
+    clipHlsHeights.value = normalized.heights;
+    clipQuality.value = normalized.quality;
   }
 
   /** Дорожки из разобранного манифеста; выбранная не доехала — сброс на default. */
   function setClipAudioTracks(tracks: ClipAudioTrack[]) {
     clipAudioTracks.value = tracks;
-    if (clipAudioId.value != null && !tracks.some((track) => track.id === clipAudioId.value)) {
-      clipAudioId.value = null;
-    }
+    clipAudioId.value = pickAvailableAudioTrack(clipAudioId.value, tracks);
   }
 
   /** Выбор аудиодорожки (дубляж): id из манифеста; null — default. */

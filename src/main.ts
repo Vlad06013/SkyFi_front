@@ -9,12 +9,14 @@ import App from './App.vue';
 import router from './router';
 import { onUnauthorized } from '@/api/http';
 import { bindSessionRealtime, restartRealtime } from '@/realtime';
-import { useAudioPlayback } from '@/composables/useAudioPlayback';
+import { useAudioPlayback } from '@/player/drivers/audio/audio-driver';
 import { bindMediaKeys } from '@/lib/media-keys';
 import { bindMediaSession } from '@/lib/media-session';
 import { bindPlayerOutput } from '@/player/drivers/output';
 import { useStreamPrefetch } from '@/composables/useStreamPrefetch';
-import { getClipVideoElement, useVideoPlayback } from '@/composables/useVideoPlayback';
+import { getClipVideoElement } from '@/player/drivers/elements';
+import { useVideoPlayback } from '@/player/drivers/video/video-driver';
+import { useClipResolve } from '@/player/runtime/clips/resolve';
 import { useAuthStore } from '@/stores/auth';
 import { useAppStore } from '@/stores/app';
 import { useDevicesStore } from '@/stores/devices';
@@ -106,6 +108,9 @@ void useLayoutStore(pinia)
         // Нативная медиасессия: foreground-service, иначе фон глушит звук.
         bindMediaSession();
         useVideoPlayback();
+        // Резолв «трек → клип» (api.md §8): после видео-движка — порядок
+        // вотчеров резолв до подъёма потоков.
+        useClipResolve();
         // Предзагрузка stream URL: 2 трека вперёд/назад, только на активном (§9).
         useStreamPrefetch();
         // Картинки, упавшие в офлайне, догружаем на возврате сети.

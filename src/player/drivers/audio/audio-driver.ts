@@ -8,16 +8,26 @@ import { invalidateStream } from '@/lib/stream-url-cache';
 import { useOnlineStore } from '@/stores/online';
 import { noteExternalTransport, runOwned, runOwnedAsync } from '@/lib/media-keys';
 import { isOwnedBlobUrl, releaseOwnedBlob, resolveAudioSource } from '@/player/runtime/source-resolver';
+import { armStallWatch, bufferDeadOffline, noteOfflineBufferEnd } from '@/player/drivers/audio/audio-buffer';
+import {
+  audioElementHeldMedia,
+  ensureAudio,
+  getAudioElement,
+  takeElementForSource,
+} from '@/player/drivers/elements';
 import { usePlayerStore } from '@/stores/player';
 import type { AnySnapshot } from '@/types';
 
 /**
- * Аудио-движок: поток через `/audio/get-url`,
- * `ended` → движок → `/play`. Звучит только активное устройство;
- * пульт синхронизирует UI и молчит.
+ * Аудио-драйвер (src/player/drivers/audio): политика трека — что поставить
+ * в элемент, когда играть, когда молчать. Источник получает готовым от
+ * резолвера (runtime/source-resolver): локальный файл, кеш или get-url —
+ * драйверу всё равно, он играет то, что дали. Здесь слушатели элемента,
+ * автоплей-гейты, глушение исходящего хвоста, снятие потока при подмене
+ * клипом и офлайн-глушение. Звучит только активное устройство; пульт
+ * синхронизирует UI и молчит.
  */
 
-let audio: HTMLAudioElement | null = null;
 /** Ключ трека, для которого уже поднят поток — сравнение по snapshotKey,
  *  а не по идентичности объекта (каждый ответ сервера создаёт новый). */
 let loadedKey: string | null = null;
@@ -34,75 +44,139 @@ const localFailed = new Set<string>();
 /** Какая попытка play() ещё актуальна: опоздавший отказ не гасит новый прогрев. */
 let playAttempt = 0;
 
-/**
- * Элемент уже держал ресурс. Следующий поток — только в новом `<audio>`:
- * на Android WebView тот же элемент не отпускает декодер, и пауза +
- * снятие src + load() этого не лечат. На старте нового трека первые
- * кадры вывода — хвост предыдущего (кваканье на миллисекунду).
- */
-let elementHeldMedia = false;
+/** Элементы с навешанными слушателями: биндинг одноразовый на элемент. */
 const boundElements = new WeakSet<HTMLAudioElement>();
 
+/** Громкость элемента из стора, 0..1. */
 function mediaVolume(): number {
   return Math.min(1, Math.max(0, usePlayerStore().volume / 100));
 }
 
 /**
- * Конец файла реально лежит в буфере: `ended` придёт сам.
- * Дырка у края длительности (буфер кончился за секунду до файла)
- * `ended` не пришлёт — это обрыв, не конец трека.
+ * Хвост сетевого потока уже лежит в AudioTrack, сведённый текущей
+ * громкостью. Глушить элемент в тот же ход, что и play() следующего,
+ * поздно: на волне (длинный буфер, LTE) в момент старта нового слышен
+ * кусок предыдущего с той позиции, где переключили, и с той же
+ * громкостью. Скачанный файл такого хвоста не держит — в избранном
+ * этого нет. Глушим сразу на смене трека, до get-url, и не стартуем
+ * следующий, пока устройство не приняло громкость 0.
  */
-function playbackReachesFileEnd(el: HTMLAudioElement, position: number): boolean {
-  if (!Number.isFinite(el.duration) || el.duration <= 0 || position <= 0.5) return false;
-  if (el.duration - position >= 1.5 || !el.buffered.length) return false;
-  return el.buffered.end(el.buffered.length - 1) >= el.duration - 0.25;
+const DRAIN_MS = import.meta.env.VITEST ? 0 : 180;
+let silencedAt: number | null = null;
+
+/** У исходящего элемента есть что доглушить: он держал сетевой поток. */
+function hasRemoteTail(el: HTMLAudioElement): boolean {
+  if (!audioElementHeldMedia()) return false;
+  if (!el.currentSrc && !el.hasAttribute('src')) return false;
+  return !isLocalPlaybackUrl(el.currentSrc) && !isLocalPlaybackUrl(el.src);
+}
+
+/** Глушение исходящего элемента до подмены src. */
+function silenceOutgoing(el: HTMLAudioElement) {
+  if (!hasRemoteTail(el)) return;
+  el.muted = true;
+  el.volume = 0;
+  if (silencedAt == null) silencedAt = performance.now();
+}
+
+/** Отсрочка с отменой: drain обрывается скипом, не держим старт нового трека. */
+function delay(ms: number, signal: AbortSignal): Promise<boolean> {
+  if (ms <= 0 || signal.aborted) return Promise.resolve(!signal.aborted);
+  return new Promise((resolve) => {
+    const timer = window.setTimeout(() => resolve(true), ms);
+    signal.addEventListener(
+      'abort',
+      () => {
+        window.clearTimeout(timer);
+        resolve(false);
+      },
+      { once: true },
+    );
+  });
+}
+
+/** Доигрываем паузу после глушения, если get-url вернулся быстрее хвоста. */
+async function drainOutgoing(signal: AbortSignal): Promise<boolean> {
+  if (silencedAt == null) return !signal.aborted;
+  const rest = DRAIN_MS - (performance.now() - silencedAt);
+  if (rest > 0 && !(await delay(rest, signal))) return false;
+  return !signal.aborted;
 }
 
 /**
- * Поток встал без сети: впереди плейхеда (или точки seek) буфера нет.
- * `waiting`/`stalled` на WebView при упоре в край буфера часто не приходят,
- * поэтому ту же проверку зовут seek и таймер после остановки timeupdate.
+ * Поднять источник в элемент: свежий <audio> (WebView не отпускает
+ * декодер), src, позиция для loadedmetadata, старт. Глушение снято только
+ * после drain — иначе хвост выйдет в динамик на новой громкости.
  */
-function bufferDeadOffline(el: HTMLAudioElement, position = el.currentTime): boolean {
+async function commitSource(key: string, url: string, startPosition: number, signal: AbortSignal): Promise<void> {
+  if (!(await drainOutgoing(signal))) return;
   const player = usePlayerStore();
-  if (useOnlineStore().isOnline !== false) return false;
-  if (!player.isActiveDevice || !player.state.is_playing) return false;
-  const snap = player.effectiveCurrent;
-  if (!snap || snap.type !== 'track') return false;
-  if (isLocalPlaybackUrl(el.currentSrc) || isLocalPlaybackUrl(el.src)) return false;
-  if (el.ended || playbackReachesFileEnd(el, position)) return false;
-  return bufferAheadSeconds(el.buffered, position) <= 0.75;
+  if (signal.aborted) return;
+  if (!player.effectiveCurrent || snapshotKey(player.effectiveCurrent) !== key) {
+    if (loadedKey === key) loadedKey = null;
+    return;
+  }
+  // Раньше нового элемента: вотчер громкости не должен унаследовать ноль.
+  silencedAt = null;
+  const next = takeElementForSource(mediaVolume());
+  bindAudioEvents(next);
+  if (!url.startsWith('blob:')) releaseOwnedBlob();
+  appliedKey = key;
+  next.src = url;
+  // Продолжаем с общей позиции: после клипа она ушла вперёд, при обычном
+  // старте трека позиция ~0 и seek на 0 — безопасный no-op.
+  resumeAt = startPosition;
+  tryPlay(next);
 }
 
-function noteOfflineBufferEnd(el: HTMLAudioElement, position = el.currentTime) {
-  if (!bufferDeadOffline(el, position)) return;
+/**
+ * Прогрев до playing: canplay на медленной ссылке раньше звука.
+ * Отказ play() (перезагрузка без жеста, автоплей) — это не загрузка:
+ * спиннер снимаем, иначе он крутится при уже отвеченных запросах.
+ */
+function tryPlay(el: HTMLAudioElement) {
   const player = usePlayerStore();
-  if (!player.playbackStalled) player.setPlaybackStalled(true, position);
-  player.continueOfflineDownloads();
+  if (!player.isActiveDevice || !player.state.is_playing) return;
+  if (player.effectiveCurrent?.type !== 'track') return;
+  if (!el.paused && !el.ended) return;
+  if (isAutoplayBlocked()) return;
+  const attempt = ++playAttempt;
+  // Локальный файл (скачанное) стартует мгновенно: прогрев-спиннер на нём —
+  // миллисекундная вспышка, не отражающая никакой загрузки (баг 17).
+  const localFile = isLocalPlaybackUrl(el.src);
+  if (!localFile) player.setStreamWarming(true);
+  afterMediaUnlock(() => {
+    const store = usePlayerStore();
+    const stale = () => attempt !== playAttempt;
+    if (stale()) return;
+    if (!store.isActiveDevice || !store.state.is_playing || store.effectiveCurrent?.type !== 'track' || el.ended) {
+      store.setStreamWarming(false);
+      return;
+    }
+    if (!el.paused) return;
+    void runOwnedAsync(() =>
+      el.play().catch((error: unknown) => {
+        if (stale()) return;
+        if (error instanceof DOMException && error.name === 'AbortError') return;
+        if (error instanceof DOMException && error.name === 'NotAllowedError') markAutoplayBlocked();
+        store.setStreamWarming(false);
+      }),
+    );
+  });
 }
 
-/** timeupdate замолчал — проверяем, не упёрлись ли в край буфера. */
-const STALL_MS = 800;
-let stallTimer: ReturnType<typeof setTimeout> | null = null;
-
-function armStallWatch(el: HTMLAudioElement) {
-  if (import.meta.env.VITEST) return;
-  if (stallTimer != null) clearTimeout(stallTimer);
-  stallTimer = setTimeout(() => {
-    stallTimer = null;
-    if (el !== audio) return;
-    noteOfflineBufferEnd(el);
-    if (el === audio && usePlayerStore().state.is_playing) armStallWatch(el);
-  }, STALL_MS);
-}
-
+/**
+ * Слушатели аудио-элемента — источник фактов о звучании. Одноразовые на
+ * элемент: старый элемент ещё шлёт ended/pause/error после замены — живым
+ * считается только текущий singleton из elements.
+ */
 function bindAudioEvents(el: HTMLAudioElement) {
   if (boundElements.has(el)) return;
   boundElements.add(el);
   // После смены трека старый элемент ещё шлёт ended/pause/error.
   // Это уже не текущий плеер: ended дал бы лишний скип, pause снял
   // бы флаг звучания нового трека.
-  const live = () => el === audio;
+  const live = () => el === getAudioElement();
   el.addEventListener('ended', () => {
     if (!live()) return;
     const store = usePlayerStore();
@@ -199,176 +273,11 @@ function bindAudioEvents(el: HTMLAudioElement) {
   });
 }
 
-/**
- * Хвост сетевого потока уже лежит в AudioTrack, сведённый текущей
- * громкостью. Глушить элемент в тот же ход, что и play() следующего,
- * поздно: на волне (длинный буфер, LTE) в момент старта нового слышен
- * кусок предыдущего с той позиции, где переключили, и с той же
- * громкостью. Скачанный файл такого хвоста не держит — в избранном
- * этого нет. Глушим сразу на смене трека, до get-url, и не стартуем
- * следующий, пока устройство не приняло громкость 0.
- */
-const DRAIN_MS = import.meta.env.VITEST ? 0 : 180;
-let silencedAt: number | null = null;
-
-function hasRemoteTail(el: HTMLAudioElement): boolean {
-  if (!elementHeldMedia) return false;
-  if (!el.currentSrc && !el.hasAttribute('src')) return false;
-  return !isLocalPlaybackUrl(el.currentSrc) && !isLocalPlaybackUrl(el.src);
-}
-
-function silenceOutgoing(el: HTMLAudioElement) {
-  if (!hasRemoteTail(el)) return;
-  el.muted = true;
-  el.volume = 0;
-  if (silencedAt == null) silencedAt = performance.now();
-}
-
-function delay(ms: number, signal: AbortSignal): Promise<boolean> {
-  if (ms <= 0 || signal.aborted) return Promise.resolve(!signal.aborted);
-  return new Promise((resolve) => {
-    const timer = window.setTimeout(() => resolve(true), ms);
-    signal.addEventListener(
-      'abort',
-      () => {
-        window.clearTimeout(timer);
-        resolve(false);
-      },
-      { once: true },
-    );
-  });
-}
-
-/** Доигрываем паузу после глушения, если get-url вернулся быстрее хвоста. */
-async function drainOutgoing(signal: AbortSignal): Promise<boolean> {
-  if (silencedAt == null) return !signal.aborted;
-  const rest = DRAIN_MS - (performance.now() - silencedAt);
-  if (rest > 0 && !(await delay(rest, signal))) return false;
-  return !signal.aborted;
-}
-
-function mountAudio(el: HTMLAudioElement) {
-  if (typeof document === 'undefined' || el.isConnected) return;
-  const body = document.body;
-  if (!body) return;
-  let host = document.getElementById('skyfi-audio');
-  if (!host) {
-    host = document.createElement('div');
-    host.id = 'skyfi-audio';
-    host.setAttribute('aria-hidden', 'true');
-    // Не hidden: часть WebView не применяет громкость к элементу
-    // вне дерева или со скрытием, которое выключает аудиовыход.
-    host.style.cssText = 'position:fixed;width:0;height:0;overflow:hidden;pointer-events:none';
-    body.appendChild(host);
-  }
-  host.appendChild(el);
-}
-
-function createAudio(): HTMLAudioElement {
-  const el = new Audio();
-  el.preload = 'auto';
-  el.volume = mediaVolume();
+/** Аудио-элемент с гарантированно навешанными слушателями. */
+function currentAudio(): HTMLAudioElement {
+  const el = ensureAudio();
   bindAudioEvents(el);
-  mountAudio(el);
   return el;
-}
-
-function ensureAudio(): HTMLAudioElement {
-  if (!audio) audio = createAudio();
-  return audio;
-}
-
-/** Отпущенный элемент: пауза и снятие ресурса. Громкость уже 0 с момента смены трека. */
-function releaseAudio(el: HTMLAudioElement) {
-  el.muted = true;
-  el.volume = 0;
-  runOwned(() => el.pause());
-  el.removeAttribute('src');
-  el.load();
-  el.remove();
-}
-
-function replaceAudioElement(): HTMLAudioElement {
-  const prev = audio;
-  const next = createAudio();
-  // Указатель меняем до release: синхронный pause/error старого
-  // элемента уже не должен считаться событием текущего плеера.
-  audio = next;
-  if (prev) releaseAudio(prev);
-  return next;
-}
-
-/** Куда ставить новый src. Первый ресурс занимает созданный элемент,
- *  каждый следующий — свежий, прежний отпускаем. */
-function takeElementForSource(): HTMLAudioElement {
-  const current = ensureAudio();
-  if (!elementHeldMedia) {
-    elementHeldMedia = true;
-    return current;
-  }
-  return replaceAudioElement();
-}
-
-async function commitSource(key: string, url: string, startPosition: number, signal: AbortSignal): Promise<void> {
-  if (!(await drainOutgoing(signal))) return;
-  const player = usePlayerStore();
-  if (signal.aborted) return;
-  if (!player.effectiveCurrent || snapshotKey(player.effectiveCurrent) !== key) {
-    if (loadedKey === key) loadedKey = null;
-    return;
-  }
-  // Раньше нового элемента: вотчер громкости не должен унаследовать ноль.
-  silencedAt = null;
-  const next = takeElementForSource();
-  if (!url.startsWith('blob:')) releaseOwnedBlob();
-  appliedKey = key;
-  next.src = url;
-  // Продолжаем с общей позиции: после клипа она ушла вперёд, при обычном
-  // старте трека позиция ~0 и seek на 0 — безопасный no-op.
-  resumeAt = startPosition;
-  tryPlay(next);
-}
-
-/**
- * Прогрев до playing: canplay на медленной ссылке раньше звука.
- * Отказ play() (перезагрузка без жеста, автоплей) — это не загрузка:
- * спиннер снимаем, иначе он крутится при уже отвеченных запросах.
- */
-function tryPlay(el: HTMLAudioElement) {
-  const player = usePlayerStore();
-  if (!player.isActiveDevice || !player.state.is_playing) return;
-  if (player.effectiveCurrent?.type !== 'track') return;
-  if (!el.paused && !el.ended) return;
-  if (isAutoplayBlocked()) return;
-  const attempt = ++playAttempt;
-  // Локальный файл (скачанное) стартует мгновенно: прогрев-спиннер на нём —
-  // миллисекундная вспышка, не отражающая никакой загрузки (баг 17).
-  const localFile = isLocalPlaybackUrl(el.src);
-  if (!localFile) player.setStreamWarming(true);
-  afterMediaUnlock(() => {
-    const store = usePlayerStore();
-    const stale = () => attempt !== playAttempt;
-    if (stale()) return;
-    if (!store.isActiveDevice || !store.state.is_playing || store.effectiveCurrent?.type !== 'track' || el.ended) {
-      store.setStreamWarming(false);
-      return;
-    }
-    if (!el.paused) return;
-    void runOwnedAsync(() =>
-      el.play().catch((error: unknown) => {
-        if (stale()) return;
-        if (error instanceof DOMException && error.name === 'AbortError') return;
-        if (error instanceof DOMException && error.name === 'NotAllowedError') markAutoplayBlocked();
-        store.setStreamWarming(false);
-      }),
-    );
-  });
-}
-
-/** Текущий аудио-элемент — для чтения buffered в UI (шкала буфера).
- *  На каждом новом источнике это уже другой элемент. */
-export function getAudioElement(): HTMLAudioElement | null {
-  return audio;
 }
 
 // Диагностика запаса буфера трека — пара к пробе 'клип':
@@ -376,15 +285,21 @@ export function getAudioElement(): HTMLAudioElement | null {
 registerNetActivity('звук', () => {
   const store = usePlayerStore();
   if (store.clipActive || store.effectiveCurrent?.type !== 'track') return null;
-  if (!audio || !audio.hasAttribute('src')) return null;
-  return `запас ${bufferAheadSeconds(audio.buffered, audio.currentTime).toFixed(0)}с`;
+  const el = getAudioElement();
+  if (!el || !el.hasAttribute('src')) return null;
+  return `запас ${bufferAheadSeconds(el.buffered, el.currentTime).toFixed(0)}с`;
 });
 
+/**
+ * Вход драйвера: вотчеры стора → элемент. Смена эффективного снапшота,
+ * роли активного устройства, исхода резолва клипа, is_playing, громкости,
+ * сети — всё приходит сюда, драйвер только исполняет.
+ */
 export function useAudioPlayback() {
   const player = usePlayerStore();
 
   async function loadSnapshot(snapshot: AnySnapshot | null) {
-    const el = ensureAudio();
+    const el = currentAudio();
     const pendingKey = snapshot ? snapshotKey(snapshot) : null;
     // Клип-режим: звук трека не поднимаем, пока резолв не сказал «клипа нет»,
     // — иначе каждый скип играл бы трек, обрывал его и пересаживал на видео.
@@ -435,7 +350,7 @@ export function useAudioPlayback() {
     // Сразу, ещё до сети: на волне get-url по LTE длиннее хвоста динамика.
     silenceOutgoing(el);
     // Источник звука решает резолвер (runtime/source-resolver): локальный
-    // файл → кеш → get-url → blob своего потока. Движок получает готовую
+    // файл → кеш → get-url → blob своего потока. Драйвер получает готовую
     // ссылку и не знает, откуда она.
     try {
       const result = await resolveAudioSource(snapshot, {
@@ -458,7 +373,7 @@ export function useAudioPlayback() {
       if (result.status === 'offline-unplayable') {
         appliedKey = null;
         // После await элемент мог уже смениться — глушим тот, что звучит сейчас.
-        const current = ensureAudio();
+        const current = currentAudio();
         runOwned(() => current.pause());
         current.removeAttribute('src');
       }
@@ -494,7 +409,7 @@ export function useAudioPlayback() {
   watch(
     () => player.isActiveDevice && player.state.is_playing,
     (shouldPlay) => {
-      const el = ensureAudio();
+      const el = currentAudio();
       if (!player.isActiveDevice || player.effectiveCurrent?.type !== 'track') {
         runOwned(() => el.pause());
         return;
@@ -529,7 +444,7 @@ export function useAudioPlayback() {
   watch(
     () => [player.state.position_seconds, player.mediaSeek] as const,
     ([position, generation], previous) => {
-      const el = audio;
+      const el = getAudioElement();
       if (!el || !player.isActiveDevice) return;
       // Гейт по факту (appliedKey): пока летит ссылка, в элементе ещё старый
       // трек — seek'ать его по позиции нового нельзя.
@@ -563,7 +478,7 @@ export function useAudioPlayback() {
     () => {
       if (!player.isActiveDevice || !player.state.is_playing) return;
       if (player.effectiveCurrent?.type !== 'track') return;
-      const el = ensureAudio();
+      const el = currentAudio();
       if (el.error) {
         if (isLocalPlaybackUrl(el.currentSrc) || isLocalPlaybackUrl(el.src)) {
           localFailed.add(snapshotKey(player.effectiveCurrent));
@@ -581,10 +496,10 @@ export function useAudioPlayback() {
   watch(
     () => player.volume,
     () => {
-      const current = ensureAudio();
+      const current = currentAudio();
       // Пока исходящий поток слит — не возвращаем ему громкость:
       // иначе хвост снова выйдет тем уровнем, на котором переключили.
-      if (silencedAt != null && current === audio) {
+      if (silencedAt != null && current === getAudioElement()) {
         current.muted = true;
         current.volume = 0;
         return;
@@ -604,7 +519,7 @@ export function useAudioPlayback() {
     () => useOnlineStore().isOnline,
     (online, prev) => {
       if (online === false && prev !== false) {
-        const el = audio;
+        const el = getAudioElement();
         if (el) {
           noteOfflineBufferEnd(el);
           armStallWatch(el);
@@ -615,12 +530,11 @@ export function useAudioPlayback() {
       if (!player.isActiveDevice || !player.state.is_playing) return;
       const snap = player.effectiveCurrent;
       if (!snap || snap.type !== 'track') return;
-      const el = ensureAudio();
+      const el = currentAudio();
       if (appliedKey === snapshotKey(snap) && !el.error) return;
       loadedKey = null;
       appliedKey = null;
       void loadSnapshot(snap);
     },
   );
-
 }

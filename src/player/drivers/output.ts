@@ -1,5 +1,5 @@
 import { watch } from 'vue';
-import { getAudioElement } from '@/composables/useAudioPlayback';
+import { getAudioElement } from '@/player/drivers/elements';
 import { snapshotKey } from '@/player/core/transitions';
 import { usePlayerStore } from '@/stores/player';
 
@@ -9,9 +9,9 @@ import { usePlayerStore } from '@/stores/player';
  * Слой 2 тестов (cypress) ассертит его как «до звука», позже сюда
  * же ляжет эквалайзер (анализатор уже здесь, WebAudio).
  *
- * Переходный период: источник фактов — флаги стора, которые метят
- * composable-движки. Когда драйверы переедут в src/player/drivers,
- * они будут писать сюда напрямую — API модуля не изменится.
+ * Переходный период: источник фактов — флаги стора, которые метят драйверы
+ * (src/player/drivers). Когда ядро станет координатором (шаг 6–7), факты
+ * будут приходить сюда напрямую от драйверов — API модуля не изменится.
  */
 
 /** Снимок вывода: факт, а не мнение сервера. */

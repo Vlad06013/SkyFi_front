@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { mapAudioTracks, pickLevelIndex, resolveAudioTrackId } from '@/lib/hls-engine';
+import { mapAudioTracks, pickLevelIndex, resolveAudioTrackId } from '@/player/drivers/video/hls-driver';
 
 vi.mock('hls.js', () => {
   class FakeHls {
@@ -33,7 +33,7 @@ vi.mock('hls.js', () => {
   return { default: FakeHls, XhrLoader };
 });
 
-describe('lib/hls-engine: pickLevelIndex', () => {
+describe('player/drivers/hls-driver: pickLevelIndex', () => {
   // hls.levels отсортированы по высоте (по возрастанию).
   const levels = [{ height: 144 }, { height: 252 }, { height: 360 }, { height: 720 }, { height: 1080 }];
 
@@ -55,7 +55,7 @@ describe('lib/hls-engine: pickLevelIndex', () => {
   });
 });
 
-describe('lib/hls-engine: mapAudioTracks', () => {
+describe('player/drivers/hls-driver: mapAudioTracks', () => {
   it('мапит поля и склеивает дубли «Default» разных групп (YouTube)', () => {
     const tracks = mapAudioTracks([
       { id: 0, name: 'Default', lang: undefined, default: true },
@@ -81,7 +81,7 @@ describe('lib/hls-engine: mapAudioTracks', () => {
   });
 });
 
-describe('lib/hls-engine: resolveAudioTrackId', () => {
+describe('player/drivers/hls-driver: resolveAudioTrackId', () => {
   const tracks = [
     { id: '0', label: 'English', lang: 'en', default: true },
     { id: '1', label: 'Русский', lang: 'ru', default: false },
@@ -105,13 +105,13 @@ describe('lib/hls-engine: resolveAudioTrackId', () => {
   });
 });
 
-describe('lib/hls-engine: ensureHls singleton', () => {
+describe('player/drivers/hls-driver: ensureHls singleton', () => {
   // Регрессия: параллельные hlsLoad (applyHls зовётся из loadVideo и из
   // вотчера clipStreams) до резолва import создавали два инстанса — второй
   // перезаписывал singleton, не будучи аттачнутым, и качество/дорожки
   // уходили в пустышку (levels пуст): переключение качества молча умирало.
   it('параллельные hlsLoad делят один инстанс hls.js', async () => {
-    const { hlsLoad, hlsDetach } = await import('@/lib/hls-engine');
+    const { hlsLoad, hlsDetach } = await import('@/player/drivers/video/hls-driver');
     const { default: HlsCtor } = await import('hls.js');
     const fake = HlsCtor as unknown as { instances: number; attached: unknown };
     const el = document.createElement('video');
