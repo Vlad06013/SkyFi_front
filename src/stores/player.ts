@@ -60,6 +60,7 @@ import {
   shouldResumeWaveAfterCurrent,
   initPlayerSession,
 } from '@/player/runtime/session';
+import { dispatchPlayerCommand } from '@/player/runtime/dispatcher';
 import { onRealtimeReconnect } from '@/realtime';
 import { useAuthStore } from '@/stores/auth';
 import { useDevicesStore } from '@/stores/devices';
@@ -649,15 +650,15 @@ export const usePlayerStore = defineStore('player', () => {
   /** Рестарт текущего трека: позиция 0, воспроизведение продолжается. */
   async function restartTrack() {
     cancelPendingSeek();
+    // Транспортный приказ элемента — через ядро и драйвер (без бампа
+    // mediaSeek: элемент дёргает драйвер напрямую).
+    dispatchPlayerCommand({ type: 'restart' });
     state.value = {
       ...state.value,
       position_seconds: 0,
       is_playing: true,
     };
     anchorPosition();
-    // Серверная позиция часто ещё 0, а элемент уже ушёл вперёд — вотч по
-    // position_seconds тогда не стреляет, и сброс не доходит до звука.
-    mediaSeek.value += 1;
     if (isOfflinePlayback()) markOfflineSession();
     if (!canCommand.value || isOfflinePlayback()) return;
     // Рестарт владеет транспортом: поздний ответ прежнего /play его не откатывает.
@@ -1702,15 +1703,17 @@ export const usePlayerStore = defineStore('player', () => {
     if (!max) return;
     // Целые секунды — как у бэка (api.md §5): миллисекундная точность
     // прогрессу не нужна, а дёргалась от неё он постоянно.
+    const clamped = Math.round(Math.min(max, Math.max(0, seconds)));
+    // Транспортный приказ элемента — через ядро и драйвер: локальный seek
+    // обязан доехать до элемента даже < 2.5 с (мы источник правды своего
+    // звука), драйвер дёргает элемент напрямую и решает край буфера офлайн.
+    dispatchPlayerCommand({ type: 'seek', seconds: clamped });
     state.value = {
       ...state.value,
-      position_seconds: Math.round(Math.min(max, Math.max(0, seconds))),
+      position_seconds: clamped,
     };
     anchorPosition();
     if (isOfflinePlayback()) markOfflineSession();
-    // Локальный seek обязан доехать до элемента даже < 2.5 с: мы источник
-    // правды своего звука. Без бампа вотчер подгонки глушил мелкие seeks.
-    mediaSeek.value += 1;
     // Драг шлёт десятки событий в секунду — на сервер уходит только последняя
     // позиция, через короткую паузу после отпускания. Пульт тоже шлёт seek —
     // бэк вещает команду на активное устройство.

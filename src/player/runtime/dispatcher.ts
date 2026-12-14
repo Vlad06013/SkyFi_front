@@ -99,3 +99,19 @@ export function createDispatcher(deps: DispatcherDeps): PlayerDispatcher {
     },
   };
 }
+
+// --- Активный диспетчер приложения (main.ts поднимает, стор зовёт). ---
+
+let activeDispatcher: PlayerDispatcher | null = null;
+
+/** Назначить диспетчер приложения; повторный вызов сменяет (тесты/HMR). */
+export function bindPlayerDispatcher(dispatcher: PlayerDispatcher | null): void {
+  activeDispatcher = dispatcher;
+}
+
+/** Команда ядру через активный диспетчер; false — диспетчер не поднят. */
+export function dispatchPlayerCommand(command: PlayerCommand): boolean {
+  if (!activeDispatcher) return false;
+  activeDispatcher.dispatch(command);
+  return true;
+}

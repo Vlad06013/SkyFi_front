@@ -35,6 +35,7 @@ import {
   useVideoBufferMeter,
 } from '@/player/drivers/video/video-buffer';
 import { ensureVideo, getClipVideoElement, parkEl } from '@/player/drivers/elements';
+import type { PlaybackDriver } from '@/player/drivers/types';
 import type { VideoSnapshot } from '@/types';
 
 /**
@@ -1026,4 +1027,32 @@ export function useVideoPlayback() {
     [clipHost, miniClipHost, homeClipHost, () => player.clipStreams.length, () => player.clipHls, () => player.clipPlaybackVideo],
     () => syncAttachment(),
   );
+}
+
+/**
+ * PlaybackDriver (drivers/types) поверх видео-машинерии: пара аудио-
+ * драйверу в маршрутизаторе диспетчера. Позиция старта берётся из стора
+ * (loadVideo читает player.positionSeconds) — диспетчер синхронит зеркало
+ * перед dispatch, расхождения нет. Факты элемента пока не эмитим:
+ * команды видео через диспетчер — следующий инкремент.
+ */
+export function createVideoDriver(): PlaybackDriver {
+  return {
+    load(snapshot, _position) {
+      void loadVideo(snapshot && snapshot.type === 'video' ? snapshot : null);
+    },
+    play() {
+      tryPlay(ensureClipVideo());
+    },
+    pause() {
+      runOwned(() => ensureClipVideo().pause());
+    },
+    seek(seconds) {
+      const el = getClipVideoElement();
+      if (el) el.currentTime = seconds;
+    },
+    stop() {
+      void loadVideo(null);
+    },
+  };
 }

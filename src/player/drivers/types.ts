@@ -33,3 +33,18 @@ export interface PlaybackDriver {
   /** Полная остановка: снять ресурсы, замолчать. */
   stop(): void;
 }
+
+/**
+ * Драйвер-маршрутизатор: приказ уходит всем, каждый гейтит свой тип
+ * (аудио молчит на видео-снапшот и наоборот). Точка роста: сюда же лягут
+ * TV/авто-драйверы без смены диспетчера.
+ */
+export function combineDrivers(...drivers: PlaybackDriver[]): PlaybackDriver {
+  return {
+    load: (snapshot, positionSeconds) => drivers.forEach((driver) => driver.load(snapshot, positionSeconds)),
+    play: () => drivers.forEach((driver) => driver.play()),
+    pause: () => drivers.forEach((driver) => driver.pause()),
+    seek: (seconds) => drivers.forEach((driver) => driver.seek(seconds)),
+    stop: () => drivers.forEach((driver) => driver.stop()),
+  };
+}

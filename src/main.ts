@@ -11,10 +11,12 @@ import { onUnauthorized } from '@/api/http';
 import { bindSessionRealtime, restartRealtime } from '@/realtime';
 import { useAudioPlayback } from '@/player/drivers/audio/audio-driver';
 import { createAudioDriver, setAudioDriverEvents } from '@/player/drivers/audio/audio-driver';
+import { createVideoDriver } from '@/player/drivers/video/video-driver';
+import { combineDrivers } from '@/player/drivers/types';
 import { bindMediaKeys } from '@/lib/media-keys';
 import { bindMediaSession } from '@/lib/media-session';
 import { bindPlayerOutput } from '@/player/drivers/output';
-import { createDispatcher } from '@/player/runtime/dispatcher';
+import { bindPlayerDispatcher, createDispatcher } from '@/player/runtime/dispatcher';
 import { isOfflinePlayback, isOfflinePlayable } from '@/player/runtime/session';
 import { useStreamPrefetch } from '@/composables/useStreamPrefetch';
 import { getClipVideoElement } from '@/player/drivers/elements';
@@ -105,18 +107,22 @@ void useLayoutStore(pinia)
         // Плеер: серверное состояние + реконнект-рефетч + аудио-движок.
         usePlayerStore(pinia).bindServerPlayback();
         useAudioPlayback();
-        // Диспетчер ядра: эффекты ядра исполняются через PlaybackDriver
-        // аудио; факты элемента доходят до ядра (переключение команд стора
-        // на диспетчер — следующий шаг, пока onCommand не регистрируем).
+        // Диспетчер ядра: эффекты ядра исполняются через PlaybackDriver'ы
+        // (аудио+видео в маршрутизаторе); факты элемента доходят до ядра.
+        // Команды стора переключаются по одной (seek/restart — первые).
         const dispatcher = createDispatcher({
           core: {
             isOffline: () => isOfflinePlayback(),
             isPlayableOffline: (snapshot) => isOfflinePlayable(snapshot),
             rollId: () => crypto.randomUUID(),
           },
-          driver: createAudioDriver(),
+          driver: combineDrivers(createAudioDriver(), createVideoDriver()),
         });
+        bindPlayerDispatcher(dispatcher);
         setAudioDriverEvents((event) => dispatcher.handleDriverEvent(event));
+        if (import.meta.env.DEV) {
+          (window as unknown as { __playerDispatcher: typeof dispatcher }).__playerDispatcher = dispatcher;
+        }
         // Факт звука для тестов «до звука» и будущего эквалайзера.
         bindPlayerOutput();
         bindMediaKeys();

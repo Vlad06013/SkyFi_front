@@ -341,6 +341,31 @@ tests/e2e/specs/player/     — слой 2: реальный браузер «д
    `tests/unit/player/runtime/dispatcher.spec.ts` (7 кейсов на чистом ядре
    с фейковым драйвером). Юниты 838/838, vue-tsc и eslint чистые, оба
    cypress baseline зелёные.
+   Инкремент 7b: первые реальные команды через ядро. Видео — тоже
+   PlaybackDriver (`createVideoDriver` в video-driver.ts; load/play/pause/
+   seek/stop тонкими методами над loadVideo/tryPlay, факты не эмитятся —
+   видео по-прежнему сам себе координатор), оба драйвера склеены в
+   `combineDrivers` (drivers/types.ts: приказ уходит всем, каждый гейтит
+   свой тип снапшота). Стор: `seek()` и `restartTrack()` вместо бампов
+   `mediaSeek` зовут `dispatchPlayerCommand` (dispatcher.ts: держатель
+   bindPlayerDispatcher + dispatchPlayerCommand, false — диспетчер не
+   поднят); вотчеры дрейфа остались потреблять mediaSeek для серверных
+   пушей. Вайринг в main.ts: dispatcher на combineDrivers(audio, video),
+   bindPlayerDispatcher + DEV `window.__playerDispatcher`. E2E-бейзлайн
+   дополнен seek-шагом: «стор → диспетчер → драйвер → элемент», реальный
+   mp3, ассерты до звука (store=5, ядро=5, currentTime>4, rms>0.001).
+   Спеки: `tests/unit/player/runtime/dispatcher-routing.spec.ts` (3 кейса:
+   seek с клампом через драйвер, seek без диспетчера, restart через
+   skipPrevious). Баги моков, пойманные seek-шагом (эхо ответов):
+   `/play` и `/seek` обязаны отвечать `is_playing: true` и seek — ещё
+   эхом `position_seconds`, иначе дефолтный playerState() замораживал
+   элемент. Отдельный баг данных: `duration_ms` мока обязана совпадать
+   с реальным файлом потока — seek за EOF клампится элементом в конец
+   файла, трек эндится посреди теста; baseline переведён на 2.mp3 (~25 с),
+   сторож — `tests/e2e/specs/player/test-audio-durations.cy.ts` (эталонные
+   длительности по декодеру: 1.mp3=3.239, 2.mp3=25.025, 3.mp3=12.826).
+   Юниты 841/841, vue-tsc и eslint чистые, все три cypress-спека плеера
+   зелёные (baseline с seek, video-baseline, durations).
 8. `adapters/*`.
 9. Схлопывание старого стора, удаление фасадной обвязки.
 

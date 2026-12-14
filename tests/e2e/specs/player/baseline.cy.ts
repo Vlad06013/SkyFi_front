@@ -14,7 +14,10 @@ const TRACK = {
   source_id: 'e2e-audio-1',
   title: 'E2E Audio 1',
   artists: [{ name: 'E2E' }],
-  duration_ms: 6_500,
+  // Длительность ОБЯЗАНА совпадать с реальным файлом потока (2.mp3 = 25.025
+  // по декодеру, см. test-audio-durations.cy.ts): seek за EOF клампится
+  // элементом в конец файла, трек эндится — тест падает на вранье метадаты.
+  duration_ms: 25_025,
   cover_url: null,
   album: null,
   stream_url: null,
@@ -89,15 +92,19 @@ describe('плеер: snapshot → test_audio → звук (baseline)', () => {
       req.reply(envelope({ state: playerState({ is_playing: true, active_device_id: activeUuid, version: 3 }), queue: [] }));
     }).as('play');
     cy.intercept('POST', '**/player/seek', (req) => {
-      req.reply(envelope({ state: playerState({ active_device_id: activeUuid, version: 4 }), queue: [] }));
+      // Ответ обязан эхом нести запрошенную позицию: иначе applyServerState
+      // силой дёргал бы элемент назад (баг мока, не плеера).
+      const body = req.body as { position_seconds?: number };
+      req.reply(envelope({ state: playerState({ position_seconds: body.position_seconds ?? 0, is_playing: true, active_device_id: activeUuid, version: 4 }), queue: [] }));
     }).as('seek');
     cy.intercept('GET', '**/favorites', envelope({ tracks: [] })).as('getFavorites');
 
     // Поток: вместо Яндекса — короткий реальный файл с dev-сервера.
     // Абсолютный URL той же страницы: не наш API (isOwnApiStream=false),
-    // элемент берёт его как есть, без CORS.
+    // элемент берёт его как есть, без CORS. 2.mp3 (~25 с): запас хода под
+    // все ассерты и seek — 1.mp3 (~3.2 с) естественно эндится посреди теста.
     cy.intercept('POST', '**/audio/get-url', (req) => {
-      req.reply(envelope({ url: `${Cypress.config('baseUrl')}/test_audio/1.mp3`, ttlSec: 600 }));
+      req.reply(envelope({ url: `${Cypress.config('baseUrl')}/test_audio/2.mp3`, ttlSec: 600 }));
     }).as('getUrl');
 
     cy.visit('/', {
@@ -149,6 +156,30 @@ describe('плеер: snapshot → test_audio → звук (baseline)', () => {
     cy.window().should((win) => {
       const rms = (win as unknown as { __skyfiOutput: { rms(): number } }).__skyfiOutput.rms();
       expect(rms, 'rms сигнала').to.be.greaterThan(0.001);
+    });
+
+    // Seek по новому пути (стор → диспетчер ядра → PlaybackDriver → элемент):
+    // позиция прыгает на 5 с и декодирование продолжается оттуда.
+    cy.window().then((win) => {
+      (win as unknown as { __player: { seek(s: number): void } }).__player.seek(5);
+    });
+    cy.window().should((win) => {
+      const w = win as unknown as {
+        __player: { state: { position_seconds: number } };
+        __playerDispatcher?: { state(): { positionSeconds: number } };
+      };
+      expect(w.__player.state.position_seconds, 'position_seconds стора после seek').to.eq(5);
+      expect(w.__playerDispatcher?.state().positionSeconds, 'positionSeconds ядра после seek').to.eq(5);
+    });
+    cy.window().should((win) => {
+      const time = (win as unknown as {
+        __skyfiOutput: { elementTime(): number | null };
+      }).__skyfiOutput.elementTime();
+      expect(time, 'currentTime после seek(5)').to.be.greaterThan(4);
+    });
+    cy.window().should((win) => {
+      const rms = (win as unknown as { __skyfiOutput: { rms(): number } }).__skyfiOutput.rms();
+      expect(rms, 'rms сигнала после seek').to.be.greaterThan(0.001);
     });
   });
 });
