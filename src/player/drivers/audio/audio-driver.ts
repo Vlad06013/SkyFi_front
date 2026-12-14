@@ -16,6 +16,7 @@ import {
   takeElementForSource,
 } from '@/player/drivers/elements';
 import { usePlayerStore } from '@/stores/player';
+import type { DriverEvent, PlaybackDriver } from '@/player/drivers/types';
 import type { AnySnapshot } from '@/types';
 
 /**
@@ -43,6 +44,17 @@ const localFailed = new Set<string>();
 
 /** Какая попытка play() ещё актуальна: опоздавший отказ не гасит новый прогрев. */
 let playAttempt = 0;
+
+/** Позиция старта для ближайшего load(): диспетчер ядра передаёт её явно. */
+let pendingStartPosition: number | null = null;
+
+/** Приёмник фактов элемента (DriverEvent): по умолчанию тишина. */
+let eventSink: (event: DriverEvent) => void = () => undefined;
+
+/** Подписка диспетчера ядра на факты элемента; повторный вызов сменяет приёмник. */
+export function setAudioDriverEvents(sink: (event: DriverEvent) => void): void {
+  eventSink = sink;
+}
 
 /** Элементы с навешанными слушателями: биндинг одноразовый на элемент. */
 const boundElements = new WeakSet<HTMLAudioElement>();
@@ -188,6 +200,7 @@ function bindAudioEvents(el: HTMLAudioElement) {
       store.effectiveCurrent?.type === 'track' &&
       snapshotKey(store.effectiveCurrent) === appliedKey
     ) {
+      eventSink({ type: 'ended', snapshot: store.effectiveCurrent });
       store.handleTrackEnded();
     }
   });
@@ -219,6 +232,7 @@ function bindAudioEvents(el: HTMLAudioElement) {
     if (!live()) return;
     const store = usePlayerStore();
     if (store.effectiveCurrent?.type !== 'track') return;
+    eventSink({ type: 'playing', snapshot: store.effectiveCurrent });
     store.setAudioPlaying(true);
     store.setStreamWarming(false);
     store.setPlaybackStalled(false);
@@ -227,7 +241,10 @@ function bindAudioEvents(el: HTMLAudioElement) {
   el.addEventListener('pause', () => {
     if (!live()) return;
     const store = usePlayerStore();
-    if (store.effectiveCurrent?.type === 'track') store.setAudioPlaying(false);
+    if (store.effectiveCurrent?.type === 'track') {
+      eventSink({ type: 'paused', snapshot: store.effectiveCurrent });
+      store.setAudioPlaying(false);
+    }
     // Конец файла тоже шлёт pause. Это не пауза пользователя: иначе
     // она снимает is_playing раньше ended, и автопереход на скачанное
     // не стартует. Обрыв буфера — тот же случай: пауза элемента не
@@ -242,11 +259,19 @@ function bindAudioEvents(el: HTMLAudioElement) {
   });
   el.addEventListener('waiting', () => {
     if (!live()) return;
+    const store = usePlayerStore();
+    if (store.effectiveCurrent?.type === 'track' && bufferDeadOffline(el)) {
+      eventSink({ type: 'stalled', snapshot: store.effectiveCurrent, positionSeconds: el.currentTime });
+    }
     noteOfflineBufferEnd(el);
     armStallWatch(el);
   });
   el.addEventListener('stalled', () => {
     if (!live()) return;
+    const store = usePlayerStore();
+    if (store.effectiveCurrent?.type === 'track' && bufferDeadOffline(el)) {
+      eventSink({ type: 'stalled', snapshot: store.effectiveCurrent, positionSeconds: el.currentTime });
+    }
     noteOfflineBufferEnd(el);
     armStallWatch(el);
   });
@@ -256,6 +281,7 @@ function bindAudioEvents(el: HTMLAudioElement) {
     resumeAt = null;
     if (isOwnedBlobUrl(el.src) || isOwnedBlobUrl(el.currentSrc)) releaseOwnedBlob();
     if (store.effectiveCurrent?.type === 'track') {
+      eventSink({ type: 'error', snapshot: store.effectiveCurrent });
       store.setAudioPlaying(false);
       invalidateStream(store.effectiveCurrent);
     }
@@ -290,6 +316,98 @@ registerNetActivity('звук', () => {
   return `запас ${bufferAheadSeconds(el.buffered, el.currentTime).toFixed(0)}с`;
 });
 
+export async function loadSnapshot(snapshot: AnySnapshot | null) {
+  const player = usePlayerStore();
+  const el = currentAudio();
+  const pendingKey = snapshot ? snapshotKey(snapshot) : null;
+  // Клип-режим: звук трека не поднимаем, пока резолв не сказал «клипа нет»,
+  // — иначе каждый скип играл бы трек, обрывал его и пересаживал на видео.
+  // Уже играющий ЭТОТ трек (тогл режима посреди трека) не глушим: доигрывает
+  // до подмены клипом.
+  const clipHold = player.clipMode && snapshot?.type === 'track' && player.clipStatus !== 'unavailable';
+  if (clipHold && pendingKey != null && (pendingKey === appliedKey || pendingKey === loadedKey)) return;
+  // Клип подменяет трек / ждём резолв / мы пульт: аудио молчит. Поток
+  // сбрасываем целиком: вернёмся за свежей ссылкой и общей позицией (за
+  // время клипа позиция ушла вперёд — элемент с места остановки не продолжает).
+  if (!player.isActiveDevice || !snapshot || snapshot.type !== 'track' || clipHold) {
+    // Флаг звучания гасим, только когда звучал сам аудио-элемент (трек под
+    // клипом/пультом): его событие pause придёт, когда эффективный снапшот
+    // уже видео, и слушатель тип трека пропустит. Чужой флаг не трогаем:
+    // force-апдейты стейта несут снапшот новым объектом, вотчер
+    // перезапускается на том же видео — иначе ответ resume гасил бы флаг
+    // живого видео-элемента, и следующая пауза уходила бы в ветку
+    // рассинхрона (пинок движка) без запроса на бэк.
+    const owned = !el.paused || appliedKey != null;
+    runOwned(() => el.pause());
+    // Подмена/остановка: летящий запрос уже никому не нужен — отменяем.
+    loadAbort?.abort();
+    loadAbort = null;
+    loadedKey = null;
+    appliedKey = null;
+    // Пауза не останавливает докачку (preload=auto): src снимаем совсем,
+    // иначе файл трека тянется в никуда параллельно с HLS клипа.
+    if (owned) player.setAudioPlaying(false);
+    silencedAt = null;
+    if (el.hasAttribute('src')) {
+      el.removeAttribute('src');
+      el.load();
+    }
+    return;
+  }
+  const key = snapshotKey(snapshot);
+  // Бронь до ответа: параллельные вспышки вотчера (несколько апдейтов
+  // стейта подряд) с тем же треком не должны дёргать лишний fetch.
+  if (key === appliedKey || key === loadedKey) return;
+  loadedKey = key;
+  loadAbort?.abort();
+  const controller = new AbortController();
+  loadAbort = controller;
+  // Позиция для старта — с момента ТЕКУЩЕГО снапшота: пока летит ссылка,
+  // старый элемент ещё играет и его timeupdate пересаживает якорь стора на
+  // позицию старого трека — читать позицию по окончании fetch нельзя.
+  const startPosition = pendingStartPosition ?? player.positionSeconds;
+  pendingStartPosition = null;
+  // Сразу, ещё до сети: на волне get-url по LTE длиннее хвоста динамика.
+  silenceOutgoing(el);
+  // Источник звука решает резолвер (runtime/source-resolver): локальный
+  // файл → кеш → get-url → blob своего потока. Драйвер получает готовую
+  // ссылку и не знает, откуда она.
+  try {
+    const result = await resolveAudioSource(snapshot, {
+      signal: controller.signal,
+      localFailed: localFailed.has(key),
+      setLoading: (loading) => player.setEngineLoading(loading),
+    });
+    if (controller.signal.aborted) return;
+    // Пока летел запрос, эффективный снапшот мог смениться (клип,
+    // другой трек) — не грузим старое.
+    if (!player.effectiveCurrent || snapshotKey(player.effectiveCurrent) !== key) {
+      if (loadedKey === key) loadedKey = null;
+      return;
+    }
+    if (result.status === 'ready') {
+      await commitSource(key, result.url, startPosition, controller.signal);
+      return;
+    }
+    if (loadedKey === key) loadedKey = null;
+    if (result.status === 'offline-unplayable') {
+      appliedKey = null;
+      // После await элемент мог уже смениться — глушим тот, что звучит сейчас.
+      const current = currentAudio();
+      runOwned(() => current.pause());
+      current.removeAttribute('src');
+    }
+    // 'local-broken': скачан, но файл не открылся — движок больше не лезет.
+  } catch {
+    // Отменён следующим запросом — не ошибка, молча выходим.
+    if (controller.signal.aborted) return;
+    if (loadedKey === key) loadedKey = null;
+    /* ошибку команды уже показал стор */
+  } finally {
+    if (loadAbort === controller) loadAbort = null;
+  }
+}
+
 /**
  * Вход драйвера: вотчеры стора → элемент. Смена эффективного снапшота,
  * роли активного устройства, исхода резолва клипа, is_playing, громкости,
@@ -297,96 +415,6 @@ registerNetActivity('звук', () => {
  */
 export function useAudioPlayback() {
   const player = usePlayerStore();
-
-  async function loadSnapshot(snapshot: AnySnapshot | null) {
-    const el = currentAudio();
-    const pendingKey = snapshot ? snapshotKey(snapshot) : null;
-    // Клип-режим: звук трека не поднимаем, пока резолв не сказал «клипа нет»,
-    // — иначе каждый скип играл бы трек, обрывал его и пересаживал на видео.
-    // Уже играющий ЭТОТ трек (тогл режима посреди трека) не глушим: доигрывает
-    // до подмены клипом.
-    const clipHold = player.clipMode && snapshot?.type === 'track' && player.clipStatus !== 'unavailable';
-    if (clipHold && pendingKey != null && (pendingKey === appliedKey || pendingKey === loadedKey)) return;
-    // Клип подменяет трек / ждём резолв / мы пульт: аудио молчит. Поток
-    // сбрасываем целиком: вернёмся за свежей ссылкой и общей позицией (за
-    // время клипа позиция ушла вперёд — элемент с места остановки не продолжает).
-    if (!player.isActiveDevice || !snapshot || snapshot.type !== 'track' || clipHold) {
-      // Флаг звучания гасим, только когда звучал сам аудио-элемент (трек под
-      // клипом/пультом): его событие pause придёт, когда эффективный снапшот
-      // уже видео, и слушатель тип трека пропустит. Чужой флаг не трогаем:
-      // force-апдейты стейта несут снапшот новым объектом, вотчер
-      // перезапускается на том же видео — иначе ответ resume гасил бы флаг
-      // живого видео-элемента, и следующая пауза уходила бы в ветку
-      // рассинхрона (пинок движка) без запроса на бэк.
-      const owned = !el.paused || appliedKey != null;
-      runOwned(() => el.pause());
-      // Подмена/остановка: летящий запрос уже никому не нужен — отменяем.
-      loadAbort?.abort();
-      loadAbort = null;
-      loadedKey = null;
-      appliedKey = null;
-      // Пауза не останавливает докачку (preload=auto): src снимаем совсем,
-      // иначе файл трека тянется в никуда параллельно с HLS клипа.
-      if (owned) player.setAudioPlaying(false);
-      silencedAt = null;
-      if (el.hasAttribute('src')) {
-        el.removeAttribute('src');
-        el.load();
-      }
-      return;
-    }
-    const key = snapshotKey(snapshot);
-    // Бронь до ответа: параллельные вспышки вотчера (несколько апдейтов
-    // стейта подряд) с тем же треком не должны дёргать лишний fetch.
-    if (key === appliedKey || key === loadedKey) return;
-    loadedKey = key;
-    loadAbort?.abort();
-    const controller = new AbortController();
-    loadAbort = controller;
-    // Позиция для старта — с момента ТЕКУЩЕГО снапшота: пока летит ссылка,
-    // старый элемент ещё играет и его timeupdate пересаживает якорь стора на
-    // позицию старого трека — читать позицию по окончании fetch нельзя.
-    const startPosition = player.positionSeconds;
-    // Сразу, ещё до сети: на волне get-url по LTE длиннее хвоста динамика.
-    silenceOutgoing(el);
-    // Источник звука решает резолвер (runtime/source-resolver): локальный
-    // файл → кеш → get-url → blob своего потока. Драйвер получает готовую
-    // ссылку и не знает, откуда она.
-    try {
-      const result = await resolveAudioSource(snapshot, {
-        signal: controller.signal,
-        localFailed: localFailed.has(key),
-        setLoading: (loading) => player.setEngineLoading(loading),
-      });
-      if (controller.signal.aborted) return;
-      // Пока летел запрос, эффективный снапшот мог смениться (клип,
-      // другой трек) — не грузим старое.
-      if (!player.effectiveCurrent || snapshotKey(player.effectiveCurrent) !== key) {
-        if (loadedKey === key) loadedKey = null;
-        return;
-      }
-      if (result.status === 'ready') {
-        await commitSource(key, result.url, startPosition, controller.signal);
-        return;
-      }
-      if (loadedKey === key) loadedKey = null;
-      if (result.status === 'offline-unplayable') {
-        appliedKey = null;
-        // После await элемент мог уже смениться — глушим тот, что звучит сейчас.
-        const current = currentAudio();
-        runOwned(() => current.pause());
-        current.removeAttribute('src');
-      }
-      // 'local-broken': скачан, но файл не открылся — движок больше не лезет.
-    } catch {
-      // Отменён следующим запросом — не ошибка, молча выходим.
-      if (controller.signal.aborted) return;
-      if (loadedKey === key) loadedKey = null;
-      /* ошибку команды уже показал стор */
-    } finally {
-      if (loadAbort === controller) loadAbort = null;
-    }
-  }
 
   // Смена эффективного снапшота (трек/клип), роли активного устройства или
   // исхода резолва клипа (клипа нет → играем аудио) — повод подгрузить поток
@@ -537,4 +565,38 @@ export function useAudioPlayback() {
       void loadSnapshot(snap);
     },
   );
+}
+
+/**
+ * PlaybackDriver (drivers/types) поверх аудио-машинерии: шов, через
+ * который диспетчер ядра исполняет эффекты, не зная про стор и элементы.
+ * Методы тонкие — политику несут loadSnapshot/tryPlay и слушатели;
+ * факты элемента уходят в приёмник, заданный setAudioDriverEvents.
+ */
+export function createAudioDriver(): PlaybackDriver {
+  return {
+    load(snapshot, positionSeconds) {
+      pendingStartPosition = positionSeconds;
+      void loadSnapshot(snapshot);
+    },
+    play() {
+      const el = getAudioElement();
+      if (el) tryPlay(el);
+    },
+    pause() {
+      const el = getAudioElement();
+      if (el) runOwned(() => el.pause());
+    },
+    seek(seconds) {
+      const el = getAudioElement();
+      if (!el) return;
+      // Seek на край буфера офлайн: та же обвязка, что у вотчера подгонки
+      // (переход на скачанное решает стор по событию stalled/ended).
+      noteOfflineBufferEnd(el, seconds);
+      el.currentTime = seconds;
+    },
+    stop() {
+      void loadSnapshot(null);
+    },
+  };
 }

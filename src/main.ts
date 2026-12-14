@@ -10,9 +10,12 @@ import router from './router';
 import { onUnauthorized } from '@/api/http';
 import { bindSessionRealtime, restartRealtime } from '@/realtime';
 import { useAudioPlayback } from '@/player/drivers/audio/audio-driver';
+import { createAudioDriver, setAudioDriverEvents } from '@/player/drivers/audio/audio-driver';
 import { bindMediaKeys } from '@/lib/media-keys';
 import { bindMediaSession } from '@/lib/media-session';
 import { bindPlayerOutput } from '@/player/drivers/output';
+import { createDispatcher } from '@/player/runtime/dispatcher';
+import { isOfflinePlayback, isOfflinePlayable } from '@/player/runtime/session';
 import { useStreamPrefetch } from '@/composables/useStreamPrefetch';
 import { getClipVideoElement } from '@/player/drivers/elements';
 import { useVideoPlayback } from '@/player/drivers/video/video-driver';
@@ -102,6 +105,18 @@ void useLayoutStore(pinia)
         // Плеер: серверное состояние + реконнект-рефетч + аудио-движок.
         usePlayerStore(pinia).bindServerPlayback();
         useAudioPlayback();
+        // Диспетчер ядра: эффекты ядра исполняются через PlaybackDriver
+        // аудио; факты элемента доходят до ядра (переключение команд стора
+        // на диспетчер — следующий шаг, пока onCommand не регистрируем).
+        const dispatcher = createDispatcher({
+          core: {
+            isOffline: () => isOfflinePlayback(),
+            isPlayableOffline: (snapshot) => isOfflinePlayable(snapshot),
+            rollId: () => crypto.randomUUID(),
+          },
+          driver: createAudioDriver(),
+        });
+        setAudioDriverEvents((event) => dispatcher.handleDriverEvent(event));
         // Факт звука для тестов «до звука» и будущего эквалайзера.
         bindPlayerOutput();
         bindMediaKeys();

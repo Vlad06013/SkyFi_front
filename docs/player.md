@@ -236,6 +236,11 @@ tests/e2e/specs/player/     — слой 2: реальный браузер «д
 не скачиваем):
 
 - Прогрессив: `https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4`
+  (на нём же зелёный `tests/e2e/specs/player/video-baseline.cy.ts`: реальный
+  video-driver играет живой файл, ассерты — output.sounding/soundingKey,
+  currentTime и videoWidth растут; видео офлайн не скачиваем, поэтому
+  тестовые ролики — только онлайн; GET /favorites мокается полной формой
+  со все пять секций — гидрация присваивает их как есть)
 - HLS мультибитрейт (селект качества / ABR):
   `https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8`
 - HLS мультивариантный:
@@ -320,8 +325,24 @@ tests/e2e/specs/player/     — слой 2: реальный браузер «д
    cypress baseline зелёный. video-driver — 1029 строк, внутри только
    транспорт+поверхность; при желании дробим дальше (streams/surface) —
    вне текущего плана.
-7. `adapters/*`.
-8. Схлопывание старого стора, удаление фасадной обвязки.
+7. 🚧 Ядро — координатор (2026-12-14, инкремент 7a). Стор сегодня и есть
+   боевой координатор (токены гонок, оптимизм, офлайн-фолбэки — оплаченный
+   багфикс), поэтому переключение его команд на ядро идёт инкрементами, не
+   big-bang. Инкремент 7a: реальный PlaybackDriver для аудио
+   (`createAudioDriver` — load/play/pause/seek/stop тонкими методами над
+   loadSnapshot/tryPlay; loadSnapshot поднят на уровень модуля; факты
+   элемента (playing/paused/ended/stalled/error) эмитятся в приёмник
+   setAudioDriverEvents) + диспетчер ядра (`runtime/dispatcher.ts`:
+   зеркало CorePlaybackState со sync(), dispatch() → applyCommand →
+   исполнение эффектов через PlaybackDriver, ended → track-ended наружу
+   через onCommand). Вайринг в main.ts: диспетчер существует, факты
+   аудио-элемента доходят до него; onCommand не регистрируется — поведение
+   не менялось (переключение команд стора = 7b). Спеки:
+   `tests/unit/player/runtime/dispatcher.spec.ts` (7 кейсов на чистом ядре
+   с фейковым драйвером). Юниты 838/838, vue-tsc и eslint чистые, оба
+   cypress baseline зелёные.
+8. `adapters/*`.
+9. Схлопывание старого стора, удаление фасадной обвязки.
 
 ## Согласовано (2026-12-13)
 
