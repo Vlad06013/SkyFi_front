@@ -1,5 +1,6 @@
 import * as devicesApi from '@/api/devices';
 import * as playerApi from '@/api/player';
+import { debugLog } from '@/lib/debug-log';
 import { sameQueue, sortQueue } from '@/player/core/queue';
 import { snapshotKey } from '@/player/core/transitions';
 import {
@@ -135,6 +136,10 @@ export async function resync(): Promise<void> {
     // Офлайн-сессия (играли/паузили без сети): локальный транспорт —
     // правда, серверный стейт протух ещё до офлайна (баг 10).
     const offlineLocal = isOfflineSession() && mine != null && b.canCommand();
+    debugLog('server-sync', 'resync: выбор пути', {
+      stillActive, playingHere, offlineLocal,
+      version: payload.state?.version,
+    });
     if (stillActive || playingHere || offlineLocal) applyServerStateMerged(payload);
     else applyServerState(payload, { force: true });
     // Офлайн-фолбэк (волна оборвалась → играет скачанное избранное)
@@ -160,6 +165,11 @@ export async function resync(): Promise<void> {
 export function applyServerStateMerged(payload: PlayerStatePayload): void {
   const b = requireBridge();
   if (!payload?.state) return;
+  debugLog('server-sync', 'применение: слияние по владению', {
+    version: payload.state.version,
+    is_playing: payload.state.is_playing,
+    position: payload.state.position_seconds,
+  });
   serverStateApplied = true;
   applyingServer = true;
   const prev = b.getState();
@@ -244,6 +254,7 @@ export async function ensureActiveForPlayback(): Promise<void> {
 export function applyActiveDevice(deviceUuid: string | null): void {
   const b = requireBridge();
   if (b.getState().active_device_id === deviceUuid) return;
+  debugLog('server-sync', 'активное устройство сменилось', { deviceUuid });
   b.replaceState({ ...b.getState(), active_device_id: deviceUuid });
 }
 
@@ -256,7 +267,19 @@ export function applyActiveDevice(deviceUuid: string | null): void {
 export function applyServerState(payload: PlayerStatePayload, opts: { force?: boolean } = {}): void {
   const b = requireBridge();
   if (!payload?.state) return;
-  if (!opts.force && serverStateApplied && payload.state.version <= b.getState().version) return;
+  if (!opts.force && serverStateApplied && payload.state.version <= b.getState().version) {
+    debugLog('server-sync', 'применение: отсёк по версии', {
+      incoming: payload.state.version,
+      current: b.getState().version,
+    });
+    return;
+  }
+  debugLog('server-sync', 'применение: полная подмена', {
+    version: payload.state.version,
+    is_playing: payload.state.is_playing,
+    position: payload.state.position_seconds,
+    key: payload.state.current_snapshot ? snapshotKey(payload.state.current_snapshot) : null,
+  });
   serverStateApplied = true;
   applyingServer = true;
   b.replaceState(payload.state);
@@ -324,10 +347,11 @@ export function applySocketState(payload: PlayerStatePayload): void {
       // к округлённому репорту («буксование»). Своя позиция — слиянием.
       const ownPosition =
         lastPositionPushSeconds == null || Math.abs(theirs.position_seconds - lastPositionPushSeconds) <= 1.5;
-      console.debug(
-        `[player] socket ${ownPosition ? 'merged (своя позиция)' : 'force (чужая позиция)'}` +
-          ` позиция=${theirs.position_seconds} push=${lastPositionPushSeconds} версия=${theirs.version}`,
-      );
+      debugLog('server-sync', `socket: ${ownPosition ? 'merged (своя позиция)' : 'force (чужая позиция)'}`, {
+        position: theirs.position_seconds,
+        push: lastPositionPushSeconds,
+        version: theirs.version,
+      });
       if (ownPosition) {
         applyServerStateMerged(payload);
         return;

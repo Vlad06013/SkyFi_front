@@ -4,6 +4,7 @@ import { isOwnApiStream } from '@/lib/own-stream';
 import { getSession } from '@/lib/session';
 import { getCachedStream, cacheAudioUrl } from '@/lib/stream-url-cache';
 import { snapshotKey } from '@/player/core/transitions';
+import { debugLog } from '@/lib/debug-log';
 import { useDownloadsStore } from '@/stores/downloads';
 import { useOnlineStore } from '@/stores/online';
 import type { AnySnapshot, TrackSnapshot } from '@/types';
@@ -54,13 +55,22 @@ export async function resolveAudioSource(
 
   if (!opts.localFailed) {
     const local = await downloads.localUrl(snapshot as TrackSnapshot);
-    if (local) return { status: 'ready', url: local, local: true };
+    if (local) {
+      debugLog('source', 'резолв: локальный файл скачанного', { key: snapshotKey(snapshot) });
+      return { status: 'ready', url: local, local: true };
+    }
   }
   // Файл в скачанном, а локальный URL не открылся: get-url не просим,
   // даже если локальный URL не открылся (файл есть — просто бит).
-  if (downloaded) return { status: 'local-broken' };
+  if (downloaded) {
+    debugLog('source', 'резолв: скачан, но файл бит', { key: snapshotKey(snapshot) });
+    return { status: 'local-broken' };
+  }
   // Ссылка из SkyFiStreamUrls — адрес Яндекса, но офлайн ей не сыграть.
-  if (useOnlineStore().isOnline === false) return { status: 'offline-unplayable' };
+  if (useOnlineStore().isOnline === false) {
+    debugLog('source', 'резолв: офлайн, не скачан', { key: snapshotKey(snapshot) });
+    return { status: 'offline-unplayable' };
+  }
 
   const cached = getCachedStream(snapshot);
   opts.setLoading(true);
@@ -70,6 +80,9 @@ export async function resolveAudioSource(
       const fresh = await fetchAudioUrl(snapshot, opts.signal);
       cacheAudioUrl(snapshot, fresh.url, fresh.ttlSec);
       url = fresh.url;
+      debugLog('source', 'резолв: свежий get-url', { key: snapshotKey(snapshot) });
+    } else {
+      debugLog('source', 'резолв: тёплая ссылка из кеша', { key: snapshotKey(snapshot) });
     }
     const playUrl = await mediaSource(snapshotKey(snapshot), url, opts.signal);
     return { status: 'ready', url: playUrl, local: false };
@@ -106,7 +119,10 @@ export function releaseOwnedBlob(): void {
 async function mediaSource(key: string, url: string, signal: AbortSignal): Promise<string> {
   const resolved = resolveUrl(url);
   if (!isOwnApiStream(resolved)) return resolved;
-  if (ownedBlobKey === key && ownedBlobUrl) return ownedBlobUrl;
+  if (ownedBlobKey === key && ownedBlobUrl) {
+    debugLog('source', 'свой поток: blob из кеша', { key });
+    return ownedBlobUrl;
+  }
   const stored = await getSession();
   const response = await fetch(resolved, {
     signal,
@@ -116,5 +132,6 @@ async function mediaSource(key: string, url: string, signal: AbortSignal): Promi
   releaseOwnedBlob();
   ownedBlobKey = key;
   ownedBlobUrl = URL.createObjectURL(await response.blob());
+  debugLog('source', 'свой поток: blob создан', { key });
   return ownedBlobUrl;
 }

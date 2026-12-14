@@ -9,6 +9,7 @@ import type {
 } from '@/player/core/types';
 import type { DriverEvent, PlaybackDriver } from '@/player/drivers/types';
 import type { PlaySource } from '@/types';
+import { debugLog } from '@/lib/debug-log';
 
 /**
  * Диспетчер ядра (src/player/runtime): мост между чистым applyCommand и
@@ -54,21 +55,27 @@ export function createDispatcher(deps: DispatcherDeps): PlayerDispatcher {
   function executeEffect(effect: CommandResult['effects'][number]): void {
     switch (effect.type) {
       case 'resolve-and-load':
+        debugLog('dispatcher', 'эффект resolve-and-load', { key: effect.snapshot ? `${effect.snapshot.type}:${effect.snapshot.source_id}` : null, position: effect.position });
         deps.driver.load(effect.snapshot, effect.position);
         return;
       case 'driver-play':
+        debugLog('dispatcher', 'эффект driver-play');
         deps.driver.play();
         return;
       case 'driver-pause':
+        debugLog('dispatcher', 'эффект driver-pause');
         deps.driver.pause();
         return;
       case 'driver-seek':
+        debugLog('dispatcher', 'эффект driver-seek', { seconds: effect.seconds });
         deps.driver.seek(effect.seconds);
         return;
       case 'driver-stop':
+        debugLog('dispatcher', 'эффект driver-stop');
         deps.driver.stop();
         return;
       case 'load-context':
+        debugLog('dispatcher', 'эффект load-context', { source: effect.source, contextRef: effect.contextRef });
         deps.onLoadContext?.(effect.source, effect.contextRef);
         return;
     }
@@ -76,6 +83,7 @@ export function createDispatcher(deps: DispatcherDeps): PlayerDispatcher {
 
   return {
     dispatch(command, trace) {
+      debugLog('dispatcher', 'команда', { type: command.type });
       const result = applyCommand(coreState, command, deps.core, trace);
       coreState = result.state;
       for (const event of result.events) deps.onEvent?.(event);
@@ -86,15 +94,20 @@ export function createDispatcher(deps: DispatcherDeps): PlayerDispatcher {
       return coreState;
     },
     sync(patch) {
+      debugLog('dispatcher', 'sync зеркала', patch);
       coreState = { ...coreState, ...patch };
     },
     handleDriverEvent(event) {
       // Факт «элемент доиграл до конца» — единственный, что ядро умеет
       // переварить как команду. Остальные факты (playing/paused/stalled/
       // error) — правда для output/рантайма, ядру не нужны.
-      if (event.type === 'ended') deps.onCommand?.({ type: 'track-ended' });
+      if (event.type === 'ended') {
+        debugLog('dispatcher', 'факт ended → track-ended наружу');
+        deps.onCommand?.({ type: 'track-ended' });
+      }
     },
     reset() {
+      debugLog('dispatcher', 'reset');
       coreState = createInitialState();
     },
   };
@@ -111,7 +124,13 @@ export function bindPlayerDispatcher(dispatcher: PlayerDispatcher | null): void 
 
 /** Команда ядру через активный диспетчер; false — диспетчер не поднят. */
 export function dispatchPlayerCommand(command: PlayerCommand): boolean {
-  if (!activeDispatcher) return false;
+  if (!activeDispatcher) {
+    // Не поднят: main.ts ещё не отработал или тест без вайринга — приказ
+    // теряется. Логируем: молча потерянная команда — классика «не понимаю,
+    // почему не перемотало».
+    debugLog('dispatcher', 'команда без диспетчера (потеряна)', { type: command.type });
+    return false;
+  }
   activeDispatcher.dispatch(command);
   return true;
 }

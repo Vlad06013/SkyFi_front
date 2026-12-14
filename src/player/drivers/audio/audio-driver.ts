@@ -16,6 +16,7 @@ import {
   takeElementForSource,
 } from '@/player/drivers/elements';
 import { usePlayerStore } from '@/stores/player';
+import { debugLog } from '@/lib/debug-log';
 import type { DriverEvent, PlaybackDriver } from '@/player/drivers/types';
 import type { AnySnapshot } from '@/types';
 
@@ -200,6 +201,7 @@ function bindAudioEvents(el: HTMLAudioElement) {
       store.effectiveCurrent?.type === 'track' &&
       snapshotKey(store.effectiveCurrent) === appliedKey
     ) {
+      debugLog('audio', 'факт ended', { key: appliedKey, at: el.currentTime.toFixed(2) });
       eventSink({ type: 'ended', snapshot: store.effectiveCurrent });
       store.handleTrackEnded();
     }
@@ -232,6 +234,7 @@ function bindAudioEvents(el: HTMLAudioElement) {
     if (!live()) return;
     const store = usePlayerStore();
     if (store.effectiveCurrent?.type !== 'track') return;
+    debugLog('audio', 'факт playing', { key: snapshotKey(store.effectiveCurrent), at: el.currentTime.toFixed(2) });
     eventSink({ type: 'playing', snapshot: store.effectiveCurrent });
     store.setAudioPlaying(true);
     store.setStreamWarming(false);
@@ -241,6 +244,7 @@ function bindAudioEvents(el: HTMLAudioElement) {
   el.addEventListener('pause', () => {
     if (!live()) return;
     const store = usePlayerStore();
+    debugLog('audio', 'факт pause', { ended: el.ended, at: el.currentTime.toFixed(2) });
     if (store.effectiveCurrent?.type === 'track') {
       eventSink({ type: 'paused', snapshot: store.effectiveCurrent });
       store.setAudioPlaying(false);
@@ -279,6 +283,7 @@ function bindAudioEvents(el: HTMLAudioElement) {
     if (!live()) return;
     const store = usePlayerStore();
     resumeAt = null;
+    debugLog('audio', 'факт error', { code: el.error?.code, src: el.currentSrc.split('?')[0].slice(-60) });
     if (isOwnedBlobUrl(el.src) || isOwnedBlobUrl(el.currentSrc)) releaseOwnedBlob();
     if (store.effectiveCurrent?.type === 'track') {
       eventSink({ type: 'error', snapshot: store.effectiveCurrent });
@@ -325,11 +330,18 @@ export async function loadSnapshot(snapshot: AnySnapshot | null) {
   // Уже играющий ЭТОТ трек (тогл режима посреди трека) не глушим: доигрывает
   // до подмены клипом.
   const clipHold = player.clipMode && snapshot?.type === 'track' && player.clipStatus !== 'unavailable';
-  if (clipHold && pendingKey != null && (pendingKey === appliedKey || pendingKey === loadedKey)) return;
+  if (clipHold && pendingKey != null && (pendingKey === appliedKey || pendingKey === loadedKey)) {
+    debugLog('audio', 'load: клип держит трек', { key: pendingKey, clipStatus: player.clipStatus });
+    return;
+  }
   // Клип подменяет трек / ждём резолв / мы пульт: аудио молчит. Поток
   // сбрасываем целиком: вернёмся за свежей ссылкой и общей позицией (за
   // время клипа позиция ушла вперёд — элемент с места остановки не продолжает).
   if (!player.isActiveDevice || !snapshot || snapshot.type !== 'track' || clipHold) {
+    debugLog('audio', 'load: глушение элемента', {
+      key: pendingKey,
+      reason: !player.isActiveDevice ? 'пульт' : !snapshot ? 'стоп' : snapshot.type !== 'track' ? snapshot.type : 'clipHold',
+    });
     // Флаг звучания гасим, только когда звучал сам аудио-элемент (трек под
     // клипом/пультом): его событие pause придёт, когда эффективный снапшот
     // уже видео, и слушатель тип трека пропустит. Чужой флаг не трогаем:
@@ -386,16 +398,21 @@ export async function loadSnapshot(snapshot: AnySnapshot | null) {
       return;
     }
     if (result.status === 'ready') {
+      debugLog('audio', 'load: источник готов', { key, url: result.url.split('?')[0].slice(-60), startPosition });
       await commitSource(key, result.url, startPosition, controller.signal);
       return;
     }
     if (loadedKey === key) loadedKey = null;
     if (result.status === 'offline-unplayable') {
+      debugLog('audio', 'load: офлайн неиграбельно', { key });
       appliedKey = null;
       // После await элемент мог уже смениться — глушим тот, что звучит сейчас.
       const current = currentAudio();
       runOwned(() => current.pause());
       current.removeAttribute('src');
+    }
+    if (result.status === 'local-broken') {
+      debugLog('audio', 'load: скачанный файл не открылся', { key });
     }
     // 'local-broken': скачан, но файл не открылся — движок больше не лезет.
   } catch {
@@ -576,26 +593,34 @@ export function useAudioPlayback() {
 export function createAudioDriver(): PlaybackDriver {
   return {
     load(snapshot, positionSeconds) {
+      debugLog('audio', 'driver.load', { key: snapshot ? snapshotKey(snapshot) : null, position: positionSeconds });
       pendingStartPosition = positionSeconds;
       void loadSnapshot(snapshot);
     },
     play() {
+      debugLog('audio', 'driver.play');
       const el = getAudioElement();
       if (el) tryPlay(el);
     },
     pause() {
+      debugLog('audio', 'driver.pause');
       const el = getAudioElement();
       if (el) runOwned(() => el.pause());
     },
     seek(seconds) {
       const el = getAudioElement();
-      if (!el) return;
+      if (!el) {
+        debugLog('audio', 'driver.seek: элемента нет', { seconds });
+        return;
+      }
+      debugLog('audio', 'driver.seek', { seconds, at: el.currentTime.toFixed(2) });
       // Seek на край буфера офлайн: та же обвязка, что у вотчера подгонки
       // (переход на скачанное решает стор по событию stalled/ended).
       noteOfflineBufferEnd(el, seconds);
       el.currentTime = seconds;
     },
     stop() {
+      debugLog('audio', 'driver.stop');
       void loadSnapshot(null);
     },
   };

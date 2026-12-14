@@ -11,6 +11,7 @@ import { usePlayerStore } from '@/stores/player';
 import { useToastStore } from '@/stores/toast';
 import { clipBuffering } from '@/player/drivers/video/video-buffer';
 import { loadVideo, maybeHintCookies, refreshStreams, scheduleTtlRefresh } from '@/player/drivers/video/video-driver';
+import { debugLog } from '@/lib/debug-log';
 import type { TrackSnapshot, VideoSnapshot } from '@/types';
 
 /**
@@ -37,10 +38,12 @@ function applyClipResolve(
 ) {
   const player = usePlayerStore();
   if (!video) {
+    debugLog('clips', 'резолв: клипа нет, остаёмся на аудио', { track: snapshotKey(track) });
     player.setClipUnavailable();
     clipBuffering.value = false;
     return;
   }
+  debugLog('clips', 'резолв: клип найден', { track: snapshotKey(track), video: video.source_id, streams: streams.length });
   player.setClipResolved(track, video, streams, alternatives);
   const cached = getCachedStream(video);
   clipLog('resolve', {
@@ -78,6 +81,7 @@ async function resolveClip(track: TrackSnapshot) {
     resolveAbort?.abort();
     resolveAbort = null;
     if (!player.clipMode || !player.current || snapshotKey(player.current) !== key) {
+      debugLog('clips', 'резолв из кеша устарел (трек сменился/режим off)', { key });
       clipBuffering.value = false;
       return;
     }
@@ -95,6 +99,7 @@ async function resolveClip(track: TrackSnapshot) {
     cacheClipResolve(track, payload.video, payload.streams, alternatives);
     // Пока резолвили, трек мог смениться или режим выключили — старое не применяем.
     if (!player.clipMode || !player.current || snapshotKey(player.current) !== key) {
+      debugLog('clips', 'резолв устарел (трек сменился/режим off)', { key });
       if (gen === resolveGen) clipBuffering.value = false;
       return;
     }

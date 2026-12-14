@@ -2,6 +2,7 @@ import { watch } from 'vue';
 import { getAudioElement } from '@/player/drivers/elements';
 import { snapshotKey } from '@/player/core/transitions';
 import { usePlayerStore } from '@/stores/player';
+import { debugLog } from '@/lib/debug-log';
 
 /**
  * Output — единая точка факта звука: «что реально играет». Чит-модель
@@ -38,8 +39,12 @@ export function bindPlayerOutput(): void {
   watch(
     () => [player.audioPlaying, player.effectiveCurrent] as const,
     ([playing, snapshot]) => {
+      const nextKey = playing && snapshot ? snapshotKey(snapshot) : null;
+      if (nextKey !== state.soundingKey || playing !== state.sounding) {
+        debugLog('output', 'звучание переключилось', { sounding: playing, key: nextKey, was: state.soundingKey });
+      }
       state.sounding = playing;
-      state.soundingKey = playing && snapshot ? snapshotKey(snapshot) : null;
+      state.soundingKey = nextKey;
     },
     { immediate: true },
   );

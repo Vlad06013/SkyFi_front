@@ -365,7 +365,13 @@ tests/e2e/specs/player/     — слой 2: реальный браузер «д
    сторож — `tests/e2e/specs/player/test-audio-durations.cy.ts` (эталонные
    длительности по декодеру: 1.mp3=3.239, 2.mp3=25.025, 3.mp3=12.826).
    Юниты 841/841, vue-tsc и eslint чистые, все три cypress-спека плеера
-   зелёные (baseline с seek, video-baseline, durations).
+   зелёные (baseline с seek, video-baseline, durations). Новые механизмы
+   слоя покрыты отладочными логами (lib/debug-log, конвенция
+   frontend.md §2.3): dispatcher (команды/эффекты/sync/факты), драйверы
+   (граница команд + факты элементов + ветки load), output (переключения
+   звучания), source-resolver (источник по приоритетам), clips (резолв/
+   кламп качества), session (офлайн-сессия/фолбэк), server-sync (пути
+   применения серверного стейта).
 8. `adapters/*`.
 9. Схлопывание старого стора, удаление фасадной обвязки.
 

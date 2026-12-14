@@ -35,6 +35,7 @@ import {
   useVideoBufferMeter,
 } from '@/player/drivers/video/video-buffer';
 import { ensureVideo, getClipVideoElement, parkEl } from '@/player/drivers/elements';
+import { debugLog } from '@/lib/debug-log';
 import type { PlaybackDriver } from '@/player/drivers/types';
 import type { VideoSnapshot } from '@/types';
 
@@ -614,6 +615,7 @@ export async function loadVideo(snapshot: VideoSnapshot | null) {
     ttlTimer = null;
   }
   if (!snapshot) {
+    debugLog('video', 'loadVideo: стоп/глушение', { wasActiveDevice: player.isActiveDevice });
     runOwned(() => el.pause());
     releaseBuffering();
     setClipFrameReady(false);
@@ -634,9 +636,11 @@ export async function loadVideo(snapshot: VideoSnapshot | null) {
     return;
   }
   const key = snapshotKey(snapshot);
+  debugLog('video', 'loadVideo', { key, type: snapshot.type });
   if (failedStreamKey && failedStreamKey !== key) failedStreamKey = null;
   if (failedStreamKey === key) {
     clipBuffering.value = false;
+    debugLog('video', 'loadVideo: поток уже в фейле, повтор не берём', { key });
     return;
   }
   if (key === appliedKey || key === loadedKey) {
@@ -1039,19 +1043,24 @@ export function useVideoPlayback() {
 export function createVideoDriver(): PlaybackDriver {
   return {
     load(snapshot, _position) {
+      debugLog('video', 'driver.load', { key: snapshot ? snapshotKey(snapshot) : null });
       void loadVideo(snapshot && snapshot.type === 'video' ? snapshot : null);
     },
     play() {
+      debugLog('video', 'driver.play');
       tryPlay(ensureClipVideo());
     },
     pause() {
+      debugLog('video', 'driver.pause');
       runOwned(() => ensureClipVideo().pause());
     },
     seek(seconds) {
+      debugLog('video', 'driver.seek', { seconds });
       const el = getClipVideoElement();
       if (el) el.currentTime = seconds;
     },
     stop() {
+      debugLog('video', 'driver.stop');
       void loadVideo(null);
     },
   };

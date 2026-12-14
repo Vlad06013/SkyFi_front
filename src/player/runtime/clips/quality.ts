@@ -1,4 +1,5 @@
 import type { VideoStream } from '@/api/videos';
+import { debugLog } from '@/lib/debug-log';
 
 /**
  * Лестница качеств клипа (src/player/runtime/clips): какие пункты селекта
@@ -28,7 +29,9 @@ export function clipQualityOptions(
 export function clampQualityToStreams(quality: number, streams: VideoStream[]): number {
   const qualities = streams.map((stream) => stream.quality);
   if (qualities.length && !qualities.includes(quality)) {
-    return Math.max(...qualities);
+    const clamped = Math.max(...qualities);
+    debugLog('clips', 'качество недоступно, кламп к максимуму', { wanted: quality, got: clamped });
+    return clamped;
   }
   return quality;
 }
@@ -41,6 +44,7 @@ export function clampQualityToStreams(quality: number, streams: VideoStream[]): 
 export function normalizeHlsHeights(heights: number[], quality: number): { heights: number[]; quality: number } {
   const sorted = [...new Set(heights)].sort((a, b) => b - a);
   if (sorted.length && !sorted.includes(quality)) {
+    debugLog('clips', 'качество нет в манифесте, кламп к высшей высоте', { wanted: quality, got: sorted[0] });
     return { heights: sorted, quality: sorted[0] };
   }
   return { heights: sorted, quality };

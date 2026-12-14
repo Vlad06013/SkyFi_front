@@ -1,4 +1,5 @@
 import { snapshotKey } from '@/player/core/transitions';
+import { debugLog } from '@/lib/debug-log';
 import { useDownloadsStore } from '@/stores/downloads';
 import { useFavoritesStore } from '@/stores/favorites';
 import { useOnlineStore } from '@/stores/online';
@@ -66,11 +67,13 @@ export function isOfflineSession(): boolean {
 
 /** Пометить расхождение: любая локальная транспортная правка в офлайне. */
 export function markOfflineSession(): void {
+  if (!offlineSession) debugLog('session', 'офлайн-сессия: расхождение с сервером');
   offlineSession = true;
 }
 
 /** Закрыть расхождение: серверный стейт снова правда (полная подмена). */
 export function clearOfflineSession(): void {
+  if (offlineSession) debugLog('session', 'офлайн-сессия: закрыта');
   offlineSession = false;
 }
 
@@ -168,6 +171,7 @@ export function continueOfflineDownloads(opts: { force?: boolean; manual?: boole
   fallbackInflight = (async () => {
     const downloaded = downloadedFavorites();
     if (!downloaded.length || !isOfflinePlayback()) {
+      debugLog('session', 'офлайн-фолбэк: скачанного нет', { manual });
       if (manual) {
         useToastStore().show('Трек не скачан', 'в офлайне играет только скачанное', true);
       } else if (
@@ -177,10 +181,12 @@ export function continueOfflineDownloads(opts: { force?: boolean; manual?: boole
       ) {
         // Буфер кончился, скачанного нет: ползунок замер, а значок
         // остаётся «играет» — пока is_playing не снять.
+        debugLog('session', 'офлайн-фолбэк: буфер кончился, is_playing снят');
         session.patchState({ is_playing: false });
       }
       return;
     }
+    debugLog('session', 'офлайн-фолбэк: переключение на скачанное', { key: snapshotKey(downloaded[0]), count: downloaded.length });
     await session.play(downloaded[0], 'favorites', { contextItems: downloaded });
     const landed = session.getState().current_snapshot;
     if (

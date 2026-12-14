@@ -4,12 +4,14 @@ import legacy from '@vitejs/plugin-legacy'
 import basicSsl from '@vitejs/plugin-basic-ssl'
 import vue from '@vitejs/plugin-vue'
 import { createRequire } from 'node:module'
+import fs from 'node:fs'
 import https from 'node:https'
 import type { RequestListener } from 'node:http'
 import type { SecureServerOptions } from 'node:http2'
 import os from 'node:os'
 import path from 'node:path'
 import { defineConfig, loadEnv } from 'vite'
+import type { Plugin } from 'vite'
 
 // Vite поднимает HTTPS как HTTP/2. Проброс Keenetic приносит первую
 // страницу (сплэш SkyFi в index.html) и рвёт мультиплекс: .vue и .ts
@@ -57,6 +59,60 @@ async function recognizeHome(wanHost: string): Promise<boolean> {
 }
 
 // https://vitejs.dev/config/
+
+/** Куда складывать отладочные логи клиента (src/lib/debug-log.ts). */
+const DEBUG_LOG_DIR = path.resolve(import.meta.dirname, 'logs')
+const DEBUG_LOG_FILE = path.join(DEBUG_LOG_DIR, 'debug.log')
+/** Ротация: старше лимита — сдвиг в debug.log.old (одна копия). */
+const DEBUG_LOG_MAX_BYTES = 2 * 1024 * 1024
+
+/**
+ * Приём логов клиента в файл: браузер шлёт строки на /__skyfi-debug-log
+ * (fire-and-forget, только когда VITE_APP_DEBUG=true). Middleware живёт
+ * только на dev-сервере; в прод-сборке эндпоинта нет, клиент молчит.
+ */
+function debugLogPlugin(): Plugin {
+  return {
+    name: 'skyfi-debug-log',
+    apply: 'serve',
+    configureServer(server) {
+      server.middlewares.use('/__skyfi-debug-log', (req, res) => {
+        if (req.method !== 'POST') {
+          res.statusCode = 405
+          res.end()
+          return
+        }
+        const chunks: Buffer[] = []
+        req.on('data', (chunk: Buffer) => chunks.push(chunk))
+        req.on('end', () => {
+          try {
+            const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { line?: unknown }
+            if (typeof body.line === 'string' && body.line.length > 0) {
+              fs.mkdirSync(DEBUG_LOG_DIR, { recursive: true })
+              try {
+                if (fs.existsSync(DEBUG_LOG_FILE) && fs.statSync(DEBUG_LOG_FILE).size > DEBUG_LOG_MAX_BYTES) {
+                  fs.renameSync(DEBUG_LOG_FILE, `${DEBUG_LOG_FILE}.old`)
+                }
+              } catch {
+                // Ротация не критична: не пишем, но и не падаем.
+              }
+              fs.appendFileSync(DEBUG_LOG_FILE, `${body.line}\n`)
+            }
+          } catch {
+            // Битое тело — пропускаем, клиент не ждёт ответа.
+          }
+          res.statusCode = 204
+          res.end()
+        })
+        req.on('error', () => {
+          res.statusCode = 204
+          res.end()
+        })
+      })
+    },
+  }
+}
+
 export default defineConfig(async ({ command, mode }) => {
   const env = loadEnv(mode, process.cwd())
   const wanApi = new URL(env.VITE_API_URL)
@@ -86,6 +142,8 @@ export default defineConfig(async ({ command, mode }) => {
 
   return {
     plugins: [
+      // Приём отладочных логов клиента в logs/debug.log (lib/debug-log).
+      debugLogPlugin(),
       // HTTPS нужен для getUserMedia (сканер QR) и clipboard (копирование
       // кодов/ссылок): браузер даёт доступ только в secure context
       // (https или localhost). На LAN-адресе http://192.168.x.x не работает.
