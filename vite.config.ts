@@ -12,6 +12,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { defineConfig, loadEnv } from 'vite'
 import type { Plugin } from 'vite'
+import { WebSocketServer } from 'ws'
 
 // Vite поднимает HTTPS как HTTP/2. Проброс Keenetic приносит первую
 // страницу (сплэш SkyFi в index.html) и рвёт мультиплекс: .vue и .ts
@@ -67,48 +68,42 @@ const DEBUG_LOG_FILE = path.join(DEBUG_LOG_DIR, 'debug.log')
 const DEBUG_LOG_MAX_BYTES = 2 * 1024 * 1024
 
 /**
- * Приём логов клиента в файл: браузер шлёт строки на /__skyfi-debug-log
- * (fire-and-forget, только когда VITE_APP_DEBUG=true). Middleware живёт
- * только на dev-сервере; в прод-сборке эндпоинта нет, клиент молчит.
+ * Приём логов клиента в файл: браузер держит ОДНО WebSocket-соединение
+ * на /__skyfi-debug-log-ws и шлёт строки кадрами (только когда
+ * VITE_APP_DEBUG=true). В списке запросов DevTools — одно соединение,
+ * спама нет. Только dev-сервер; в прод-сборке эндпоинта нет, клиент молчит.
+ * ws — зависимость vite (node_modules/ws), отдельно не ставим.
  */
 function debugLogPlugin(): Plugin {
   return {
     name: 'skyfi-debug-log',
     apply: 'serve',
     configureServer(server) {
-      server.middlewares.use('/__skyfi-debug-log', (req, res) => {
-        if (req.method !== 'POST') {
-          res.statusCode = 405
-          res.end()
-          return
-        }
-        const chunks: Buffer[] = []
-        req.on('data', (chunk: Buffer) => chunks.push(chunk))
-        req.on('end', () => {
-          try {
-            const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { line?: unknown }
-            if (typeof body.line === 'string' && body.line.length > 0) {
-              fs.mkdirSync(DEBUG_LOG_DIR, { recursive: true })
-              try {
-                if (fs.existsSync(DEBUG_LOG_FILE) && fs.statSync(DEBUG_LOG_FILE).size > DEBUG_LOG_MAX_BYTES) {
-                  fs.renameSync(DEBUG_LOG_FILE, `${DEBUG_LOG_FILE}.old`)
-                }
-              } catch {
-                // Ротация не критична: не пишем, но и не падаем.
+      // Post-hook: httpServer гарантированно поднят (не middleware mode).
+      return () => {
+        const wss = new WebSocketServer({ noServer: true })
+        wss.on('connection', (ws) => {
+          ws.on('message', (data) => {
+            const line = data.toString()
+            if (!line) return
+            fs.mkdirSync(DEBUG_LOG_DIR, { recursive: true })
+            try {
+              if (fs.existsSync(DEBUG_LOG_FILE) && fs.statSync(DEBUG_LOG_FILE).size > DEBUG_LOG_MAX_BYTES) {
+                fs.renameSync(DEBUG_LOG_FILE, `${DEBUG_LOG_FILE}.old`)
               }
-              fs.appendFileSync(DEBUG_LOG_FILE, `${body.line}\n`)
+            } catch {
+              // Ротация не критична: не пишем, но и не падаем.
             }
-          } catch {
-            // Битое тело — пропускаем, клиент не ждёт ответа.
-          }
-          res.statusCode = 204
-          res.end()
+            fs.appendFileSync(DEBUG_LOG_FILE, `${line}\n`)
+          })
         })
-        req.on('error', () => {
-          res.statusCode = 204
-          res.end()
+        server.httpServer?.on('upgrade', (req, socket, head) => {
+          if (!req.url?.startsWith('/__skyfi-debug-log-ws')) return
+          wss.handleUpgrade(req, socket, head, (ws) => {
+            wss.emit('connection', ws, req)
+          })
         })
-      })
+      }
     },
   }
 }
