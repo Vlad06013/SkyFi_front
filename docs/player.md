@@ -402,7 +402,23 @@ tests/e2e/specs/player/     — слой 2: реальный браузер «д
    Baseline дополнен ассертами зеркала (current/wantPlaying/positionSeconds).
    Спеки: dispatcher-routing.spec.ts +2 кейса (play-зеркало, ended через
    onCommand без возврата в ядро). Юниты 847/847, vue-tsc и eslint чистые,
-   все четыре cypress-спека плеера зелёные. Новые механизмы
+   все четыре cypress-спека плеера зелёные.
+   Инкремент 7e: зеркало не расходится с реальностью. Дыра: серверные
+   подмены (remote-пауза/скип, ответы команд, сокеты) меняли стор мимо
+   команд ядру, зеркало оставалось на прежних фактах — шаг 8 решал бы
+   ядром по протухшим данным. Закрыто в choke-point `replaceState` (мост
+   initServerSync): каждая серверная подмена/патч подтягивает зеркало
+   (syncPlayerDispatcher: current/playSource/previous*/contextRef/режимы/
+   wantPlaying/позиция; shuffle_seed null НЕ затирает сид — {...state,
+   ...patch} перезаписал бы undefined). Logout-разводка
+   (teardownLocalPlayback) сбрасывает зеркало (resetPlayerDispatcher).
+   Ручные next/previous зеркалятся косвенно — их решения заканчиваются
+   в playSnapshot/restartTrack (7b/7d), отдельной команды ядру не нужно.
+   E2E-дискриминатор в baseline: ответ pause несёт repeat_mode/shuffle
+   (play-команда их не трогает) — зеркало обязано выучить их только
+   через sync. Спеки: dispatcher-routing.spec.ts +2 кейса (факты из
+   applyServerState, сид не затирается). Юниты 849/849, vue-tsc и eslint
+   чистые, все четыре cypress-спека плеера зелёные. Новые механизмы
    слоя покрыты отладочными логами (lib/debug-log, конвенция
    frontend.md §2.3): dispatcher (команды/эффекты/sync/факты), драйверы
    (граница команд + факты элементов + ветки load), output (переключения

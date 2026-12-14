@@ -103,7 +103,10 @@ describe('плеер: snapshot → test_audio → звук (baseline)', () => {
     cy.intercept('POST', '**/player/pause', (req) => {
       const body = req.body as { position_seconds?: number };
       lastPosition = body.position_seconds ?? lastPosition;
-      req.reply(envelope({ state: playerState({ is_playing: false, position_seconds: lastPosition, active_device_id: activeUuid, version: 5 }), queue: [] }));
+      // repeat/shuffle в ответе — детерминированный дискриминатор синка:
+      // play-команда их не трогает, так что в зеркале они могли появиться
+      // только через replaceState-sync (7e).
+      req.reply(envelope({ state: playerState({ is_playing: false, position_seconds: lastPosition, active_device_id: activeUuid, version: 5, repeat_mode: 'all', shuffle_enabled: true }), queue: [] }));
     }).as('pause');
     cy.intercept('POST', '**/player/seek', (req) => {
       // Ответ обязан эхом нести запрошенную позицию: иначе applyServerState
@@ -213,11 +216,17 @@ describe('плеер: snapshot → test_audio → звук (baseline)', () => {
     cy.window().should((win) => {
       const w = win as unknown as {
         __player: { state: { is_playing: boolean }; audioPlaying: boolean };
-        __playerDispatcher?: { state(): { wantPlaying: boolean } };
+        __playerDispatcher?: {
+          state(): { wantPlaying: boolean; repeatMode: string; shuffleEnabled: boolean };
+        };
       };
       expect(w.__player.state.is_playing, 'is_playing после toggle').to.eq(false);
       expect(w.__player.audioPlaying, 'audioPlaying после toggle').to.eq(false);
       expect(w.__playerDispatcher?.state().wantPlaying, 'wantPlaying ядра').to.eq(false);
+      // Дискриминатор replaceState-sync (7e): play-команда режимы не трогает,
+      // в зеркале они могли появиться только из серверного ответа.
+      expect(w.__playerDispatcher?.state().repeatMode, 'repeatMode ядра из серверного ответа').to.eq('all');
+      expect(w.__playerDispatcher?.state().shuffleEnabled, 'shuffleEnabled ядра из серверного ответа').to.eq(true);
     });
     // Элемент реально встал: позиция не ползёт, пока стоит пауза.
     cy.window().then((win) => {

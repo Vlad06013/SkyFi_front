@@ -60,7 +60,7 @@ import {
   shouldResumeWaveAfterCurrent,
   initPlayerSession,
 } from '@/player/runtime/session';
-import { dispatchPlayerCommand } from '@/player/runtime/dispatcher';
+import { dispatchPlayerCommand, resetPlayerDispatcher, syncPlayerDispatcher } from '@/player/runtime/dispatcher';
 import { onRealtimeReconnect } from '@/realtime';
 import { useAuthStore } from '@/stores/auth';
 import { useDevicesStore } from '@/stores/devices';
@@ -1991,6 +1991,7 @@ export const usePlayerStore = defineStore('player', () => {
     waveListen = null;
     nextShuffleSeed = null;
     resetPlayerSession();
+    resetPlayerDispatcher();
     setLastPositionPushSeconds(null);
     lastReportedSeconds = 0;
     lastReportAt = 0;
@@ -2019,6 +2020,24 @@ export const usePlayerStore = defineStore('player', () => {
     getState: () => state.value,
     replaceState: (next) => {
       state.value = next;
+      // Зеркало ядра (7e): единый choke-point серверных подмен — учим его
+      // фактам, иначе remote-правки с другого устройства расходили бы
+      // зеркало с реальностью (решения ядром, шаг 8, требуют честного
+      // зеркала). Ключи с null/undefined пропускаем: {...state, ...patch}
+      // перезаписал бы их явным undefined.
+      const patch: Parameters<typeof syncPlayerDispatcher>[0] = {
+        current: next.current_snapshot,
+        playSource: next.play_source,
+        contextRef: next.context_ref,
+        repeatMode: next.repeat_mode,
+        shuffleEnabled: next.shuffle_enabled,
+        wantPlaying: next.is_playing,
+        positionSeconds: next.position_seconds,
+      };
+      if (next.previous_play_source != null) patch.previousSource = next.previous_play_source;
+      if (next.previous_play_source_snapshot != null) patch.previous = next.previous_play_source_snapshot;
+      if (next.shuffle_seed != null) patch.shuffleSeed = next.shuffle_seed;
+      syncPlayerDispatcher(patch);
     },
     getQueue: () => queue.value,
     setQueue: (items) => {

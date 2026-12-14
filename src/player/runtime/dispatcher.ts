@@ -134,3 +134,19 @@ export function dispatchPlayerCommand(command: PlayerCommand): boolean {
   activeDispatcher.dispatch(command);
   return true;
 }
+
+/**
+ * Подтянуть зеркало ядра из фактов стора (7e): серверные подмены и патчи
+ * (remote-пауза/скип, ответы команд, сокеты) доходят до стора через
+ * replaceState — там же зеркало учит current/транспорт/режимы. Без этого
+ * remote-изменения расходили бы зеркало с реальностью, и решения ядра
+ * (шаг 8) шли бы по протухшим данным. Зовётся только из стора.
+ */
+export function syncPlayerDispatcher(patch: Partial<CorePlaybackState>): void {
+  activeDispatcher?.sync(patch);
+}
+
+/** Сброс зеркала в начальное состояние (logout/смена пользователя). */
+export function resetPlayerDispatcher(): void {
+  activeDispatcher?.reset();
+}

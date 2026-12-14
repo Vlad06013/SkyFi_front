@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { bindPlayerDispatcher, createDispatcher } from '@/player/runtime/dispatcher';
+import { applyServerState } from '@/player/runtime/server-sync';
 import type { PlaybackDriver } from '@/player/drivers/types';
 import { useAuthStore } from '@/stores/auth';
 import { useDevicesStore } from '@/stores/devices';
@@ -262,5 +263,60 @@ describe('runtime/dispatcher: play-зеркало и ended-факты (7d)', () 
     expect(pause).not.toHaveBeenCalled();
     expect(load).not.toHaveBeenCalled();
     expect(stop).not.toHaveBeenCalled();
+  });
+});
+
+describe('runtime/dispatcher: синхронизация зеркала из серверных подмен (7e)', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    bindPlayerDispatcher(null);
+  });
+
+  function boundDispatcher() {
+    const { driver } = spyDriver();
+    const dispatcher = createDispatcher({
+      core: { isOffline: () => false, isPlayableOffline: () => false, rollId: () => 's' },
+      driver,
+    });
+    bindPlayerDispatcher(dispatcher);
+    return dispatcher;
+  }
+
+  it('applyServerState: зеркало учит current/транспорт/позицию/режимы', async () => {
+    const dispatcher = boundDispatcher();
+    const player = usePlayerStore();
+    // Remote-пауза с позицией 42 и включённым повтором: стор и зеркало
+    // обязаны увидеть одни и те же факты (эффектов у sync нет).
+    applyServerState(
+      {
+        state: {
+          ...player.state,
+          current_snapshot: track,
+          is_playing: false,
+          position_seconds: 42,
+          repeat_mode: 'all',
+          shuffle_enabled: true,
+          shuffle_seed: 'seed-1',
+        },
+        queue: [],
+      } as never,
+      { force: true },
+    );
+    expect(dispatcher.state().current?.source_id).toBe('t1');
+    expect(dispatcher.state().wantPlaying).toBe(false);
+    expect(dispatcher.state().positionSeconds).toBe(42);
+    expect(dispatcher.state().repeatMode).toBe('all');
+    expect(dispatcher.state().shuffleEnabled).toBe(true);
+    expect(dispatcher.state().shuffleSeed).toBe('seed-1');
+  });
+
+  it('shuffle_seed null в серверном стейте не затирает сид зеркала', () => {
+    const dispatcher = boundDispatcher();
+    const player = usePlayerStore();
+    applyServerState({ state: { ...player.state, shuffle_seed: 'keep-me' }, queue: [] } as never, { force: true });
+    expect(dispatcher.state().shuffleSeed).toBe('keep-me');
+    // Серверный стейт без сида (null): патч не должен перезаписать ключ.
+    applyServerState({ state: { ...player.state, shuffle_seed: null }, queue: [] } as never, { force: true });
+    expect(dispatcher.state().shuffleSeed).toBe('keep-me');
   });
 });
