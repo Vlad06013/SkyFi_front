@@ -14,7 +14,7 @@ import type { UploadDraft } from '@/components/UploadForm/UploadForm';
 import { sortRowStyle, startListSort, type ListSortState } from '@/lib/list-sort';
 import { isOfflineError } from '@/api/http';
 import { plural } from '@/lib/plural';
-import { openSnapshot } from '@/lib/open-snapshot';
+import { openSnapshot, playOrToggle, playSnapshot } from '@/player/adapters/ui';
 import { PLAY_SOURCE_FAVORITES, PLAY_SOURCE_SINGLE, PLAY_SOURCE_UPLOADS } from '@/lib/play-sources';
 import { artistsLine, snapshotCover, trackCover } from '@/lib/cover';
 import { fold } from '@/lib/download-search';
@@ -365,7 +365,7 @@ export default defineComponent({
       if (snapshot.type === 'playlist') openPlaylist(snapshot);
       else if (snapshot.type === 'album') openAlbum(snapshot);
       else if (snapshot.type === 'artist') openArtist(snapshot);
-      player.playSnapshot(tracks.value[0], PLAY_SOURCE_FAVORITES, { contextItems: tracks.value });
+      void playSnapshot(tracks.value[0], PLAY_SOURCE_FAVORITES, { contextItems: tracks.value });
     }
 
     /** Сортировка драгом — только по полному списку: индексы строк
@@ -545,7 +545,6 @@ export default defineComponent({
       listSentinel,
       sortDrag,
       sortEnabled,
-      player,
       favorites,
       playSourceFavorites: PLAY_SOURCE_FAVORITES,
       playSourceUploads: PLAY_SOURCE_UPLOADS,
@@ -573,6 +572,7 @@ export default defineComponent({
       openPlaylist,
       openAlbum,
       openArtist,
+      playOrToggle,
       openSnapshotMenu,
       open,
       items,

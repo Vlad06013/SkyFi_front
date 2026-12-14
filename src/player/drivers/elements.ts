@@ -1,4 +1,4 @@
-import { runOwned } from '@/lib/media-keys';
+import { runOwned } from '@/player/adapters/media-keys';
 
 /**
  * Карантин платформенных костылей медиа-элементов (src/player/drivers).

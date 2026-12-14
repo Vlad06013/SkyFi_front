@@ -26,7 +26,7 @@ import {
   type SearchPill,
   type SearchView,
 } from '@/lib/search-source';
-import { openSnapshot, type OpenPlayOptions } from '@/lib/open-snapshot';
+import { openSnapshot, type OpenPlayOptions } from '@/player/adapters/ui';
 import { PLAY_SOURCE_SEARCH } from '@/lib/play-sources';
 import type { MenuContext, MenuEntity } from '@/lib/media-menu';
 import { usePlayerStore } from '@/stores/player';

@@ -17,7 +17,7 @@ import CoverSlot from '@/components/CoverSlot/CoverSlot.vue';
 import { artistsLine, coverVar, snapshotCover } from '@/lib/cover';
 import { resolveUrl } from '@/lib/endpoints';
 import { friendInitial } from '@/lib/friends';
-import { openSnapshot } from '@/lib/open-snapshot';
+import { openSnapshot, playOrToggle } from '@/player/adapters/ui';
 import { snapshotKey } from '@/player/core/transitions';
 import { PLAY_SOURCE_SINGLE } from '@/lib/play-sources';
 import { useAuthStore } from '@/stores/auth';
@@ -173,7 +173,7 @@ export default defineComponent({
     }
 
     function toggleSnap(snapshot: AnySnapshot) {
-      void player.playOrToggle(snapshot, PLAY_SOURCE_SINGLE);
+      void playOrToggle(snapshot, PLAY_SOURCE_SINGLE);
     }
 
     async function scrollBottom() {

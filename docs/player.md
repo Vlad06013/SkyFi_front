@@ -139,7 +139,8 @@ src/player/
       video-buffer.ts       — буфер сегментов, процент, waiting
       hls-driver.ts         — переезд hls-engine.ts
   adapters/                 — входы (транспорт → команды)
-    ui.ts                   — тапы по спискам (обвязка open-snapshot)
+    ui.ts                   — тапы по спискам (open-snapshot) + команды UI
+                              вместо прямых вызовов API стора из компонентов
     media-keys.ts           — гарнитура/клавиатура
     media-session.ts        — локскрин/foreground service
     media-unlock.ts         — разблокировка автоплея по жесту
@@ -515,13 +516,43 @@ tests/e2e/specs/player/     — слой 2: реальный браузер «д
        на моке очереди (`3.mp3`, честные `duration_ms` и эхо `/play`).
        Юниты 883/883, vue-tsc и eslint по изменённым файлам чистые,
        все 5 cypress-спеков плеера зелёные.
-   8d. Адаптеры входов. Тонкий слой src/player/adapters/: UI-
-       события, медиаклавиши и сокетные пуши нормализуются в
-       PlayerCommand/синк-патчи на границе; публичное API стора
-       перестаёт быть точкой входа для компонентов (компоненты
-       зовут адаптеры). Проверка: юниты адаптеров, полный e2e-
-       прогон; ручной прогон пользователем обязателен (шаг
-       трогает все точки входа).
+   8d. 🚧 Адаптеры входов (2026-12-14, код + автотесты готовы; ЖДЁТ
+       ручного прогона пользователем). Все 7 файлов src/player/adapters/
+       на месте, старые файлы удалены в том же изменении:
+       - Переезд без переписывания (git mv): `lib/media-keys.ts`,
+         `lib/media-session.ts`, `lib/media-unlock.ts`, `lib/tv-remote.ts`
+         → `adapters/*`; `lib/open-snapshot.ts` → `adapters/ui.ts`.
+         Импорты переключены в main.ts, драйверах, elements.ts, сторе,
+         TabsLayout, media-scrub.spec.
+       - `adapters/ui.ts`: помимо `openSnapshot` экспортирует команды UI
+         (`playSnapshot`, `playOrToggle`, `togglePlay`, `skipNext`,
+         `skipPrevious`, `seek`/`seekRatio`, `toggleRepeat`/`toggleShuffle`/
+         `toggleClips`, качество/дорожка клипа, `setVolume`,
+         `openExpanded`/`closeExpanded`, `joinWave`/`selectWaveStation`,
+         очередь, `activateDevice`). Компоненты и страницы (Home,
+         NowPlaying, MiniPlayer, Library, Search, SearchV2, Playlist,
+         Album, Artist, Friend, Chat, SimilarTracks, MediaActionSheet,
+         WaveStations, useMediaMenu, TabsLayout) больше не вызывают
+         командные методы стора — только адаптер (реактивные данные
+         по-прежнему читают через storeToRefs).
+       - `adapters/realtime.ts`: нормализация плеерных сокетов
+         (`state.updated`, `queue.updated`, `wave.updated`,
+         `active_device`, `friend.queue.item.added`); роутер и эхо/дедуп
+         в `src/realtime/` не тронуты, хендлеры делегируют в адаптер.
+       - `adapters/notifications.ts`: тап по уведомлению очереди
+         (`openPlayerQueueTarget` — revealQueue + фолбэк на /home без
+         текущего трека и без повторного push на /home); ветка `'queue'`
+         в `lib/notify.ts` делегирует сюда.
+       Спеки: `tests/unit/player/adapters/` (`ui.spec.ts`,
+       `media-keys.spec.ts`, `realtime.spec.ts`, `notifications.spec.ts`
+       + переехавшая `tv-remote.spec.ts`). Юниты 899/899, vue-tsc и
+       eslint по изменённым файлам чистые. Полный e2e-прогон: все 5
+       спеков плеера зелёные; `auth.cy.ts`, `fixes-auth.cy.ts`,
+       `search-details.cy.ts` падают одинаково и на чистом HEAD —
+       живой дев-бэк отвечает 422 на GET /user / логин (окружение,
+       не регрессия фронта). **Осталось:** ручной прогон пользователем
+       (тапы по спискам, мини/полный плеер, свайпы, клавиатура/гарнитура,
+       TV-пульт, сокеты второго устройства).
    8e. Снятие параллельных путей. Когда решения в ядре — гасим
        дубли: вотчер is_playing в audio-driver (параллелен 7c с),
        вотчер подгонки дрейфа (оставить только серверные пуши),

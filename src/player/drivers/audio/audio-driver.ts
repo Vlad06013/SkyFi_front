@@ -2,11 +2,11 @@ import { watch } from 'vue';
 import { bufferAheadSeconds } from '@/lib/buffer-ranges';
 import { isLocalPlaybackUrl } from '@/lib/download-files';
 import { registerNetActivity } from '@/lib/net-log';
-import { afterMediaUnlock, isAutoplayBlocked, markAutoplayBlocked } from '@/lib/media-unlock';
+import { afterMediaUnlock, isAutoplayBlocked, markAutoplayBlocked } from '@/player/adapters/media-unlock';
 import { snapshotKey } from '@/player/core/transitions';
 import { invalidateStream } from '@/lib/stream-url-cache';
 import { useOnlineStore } from '@/stores/online';
-import { noteExternalTransport, runOwned, runOwnedAsync } from '@/lib/media-keys';
+import { noteExternalTransport, runOwned, runOwnedAsync } from '@/player/adapters/media-keys';
 import { isOwnedBlobUrl, releaseOwnedBlob, resolveAudioSource } from '@/player/runtime/source-resolver';
 import { armStallWatch, bufferDeadOffline, noteOfflineBufferEnd } from '@/player/drivers/audio/audio-buffer';
 import {

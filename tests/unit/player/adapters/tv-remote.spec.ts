@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { nearestInDirection, tvRemoteAction, type TvArrow } from '@/lib/tv-remote';
+import { nearestInDirection, tvRemoteAction, type TvArrow } from '@/player/adapters/tv-remote';
 
 function el(x: number, y: number, className = ''): HTMLElement {
   const node = document.createElement('button');

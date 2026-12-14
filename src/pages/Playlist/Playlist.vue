@@ -42,7 +42,7 @@
         :source-id="track.source_id"
         :cover="trackCover(track)"
         :liked="favorites.has(track)"
-        @open="player.playOrToggle(track, playSourcePlaylist, { contextItems: tracks, contextRef: playlist?.source_id ?? null })"
+        @open="playOrToggle(track, playSourcePlaylist, { contextItems: tracks, contextRef: playlist?.source_id ?? null })"
         @menu="openSnapshotMenu($event, track, 'my-playlist-track')"
       />
       <div v-if="!tracks.length" class="empty">

@@ -1,5 +1,6 @@
 import { computed, defineComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { storeToRefs } from 'pinia';
+import { openExpanded, skipNext, skipPrevious, togglePlay } from '@/player/adapters/ui';
 import { usePlayerStore } from '@/stores/player';
 import { clipBuffering, clipBufferPercent } from '@/player/drivers/video/video-buffer';
 import { clipFrameReady, clipSurface, setMiniClipHost } from '@/player/drivers/video/video-driver';
@@ -33,7 +34,7 @@ export default defineComponent({
     const clipCover = computed(() => resolveUrl(clipPlaybackVideo.value?.cover_url));
     /** Фактическое воспроизведение (не мнение сервера) — для иконки плеера. */
     const playing = computed(() => player.isPlaying);
-    const { togglePlay, openExpanded, skipRestartAfter } = player;
+    const { skipRestartAfter } = player;
     const { pair, trackLine, videoLine, trackLiked, videoLiked, liked, likeMenu, onHeart, closeLikeMenu, likeSide } =
       useResolvedClip();
     const { entityLinkPending, openArtist, openTrackAlbum } = useEntityLink();
@@ -173,7 +174,7 @@ export default defineComponent({
         return;
       }
       settleToEdge(2, () => {
-        player.skipNext();
+        skipNext();
         centerInstant();
       });
     }
@@ -186,12 +187,12 @@ export default defineComponent({
       }
       // Рестарт без смены панели: контент не меняется, коммитим сразу.
       if (restartOnly) {
-        player.skipPrevious();
+        void skipPrevious();
         scrollToSlot(1);
         return;
       }
       settleToEdge(0, () => {
-        player.skipPrevious();
+        void skipPrevious();
         centerInstant();
       });
     }

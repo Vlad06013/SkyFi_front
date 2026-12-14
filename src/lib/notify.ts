@@ -1,6 +1,5 @@
 import type { Router } from 'vue-router';
-import { revealQueue } from '@/lib/player-reveal';
-import { usePlayerStore } from '@/stores/player';
+import { openPlayerQueueTarget } from '@/player/adapters/notifications';
 
 /**
  * Соц-события на экране: тост шлют хендлеры, здесь только короткий сигнал.
@@ -40,8 +39,7 @@ export function openSocialTarget(router: Router, target: SocialTarget): void {
     go(router, `/chats/${target.peerId}`);
     return;
   }
-  revealQueue();
-  if (!usePlayerStore().current) go(router, '/home');
+  openPlayerQueueTarget(router);
 }
 
 let audioCtx: AudioContext | null = null;

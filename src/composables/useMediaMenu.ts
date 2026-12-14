@@ -13,6 +13,7 @@ import {
 import { isOfflineError } from '@/api/http';
 import { extractVideoAudio } from '@/api/uploads';
 import { applyExtractUpdate } from '@/realtime/handlers/extract';
+import { enqueueSnapshot, playSnapshot } from '@/player/adapters/ui';
 import { usePlayerStore } from '@/stores/player';
 import { useFavoritesStore } from '@/stores/favorites';
 import { useOnlineStore } from '@/stores/online';
@@ -97,7 +98,7 @@ export function useMediaMenu(hooks: {
       toast.show(snapshot.title, 'уже в очереди');
       return;
     }
-    const added = await player.enqueueSnapshot(snapshot);
+    const added = await enqueueSnapshot(snapshot);
     if (added) {
       toast.show(`${snapshot.title} — ${entity.value.artist}`, 'добавлено в очередь');
     }
@@ -190,7 +191,7 @@ export function useMediaMenu(hooks: {
     }
     if (action === 'listen') {
       if (target.snapshot && (target.snapshot.type === 'track' || target.snapshot.type === 'video')) {
-        player.playSnapshot(target.snapshot);
+        void playSnapshot(target.snapshot);
       }
       hooks.onListen?.(target);
       return;

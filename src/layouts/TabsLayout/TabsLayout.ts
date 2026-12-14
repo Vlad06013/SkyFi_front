@@ -6,8 +6,9 @@ import NowPlaying from '@/components/NowPlaying/NowPlaying.vue';
 import { refreshActivePage } from '@/composables/usePageRefresh';
 import { useAppUpdateStore } from '@/stores/app-update';
 import { useLayoutStore } from '@/stores/layout';
+import { bindTvRemote } from '@/player/adapters/tv-remote';
+import { closeExpanded, openExpanded, seek } from '@/player/adapters/ui';
 import { usePlayerStore } from '@/stores/player';
-import { bindTvRemote } from '@/lib/tv-remote';
 
 export default defineComponent({
   name: 'TabsLayout',
@@ -113,20 +114,19 @@ export default defineComponent({
       bodyEl.value?.removeEventListener('touchmove', onPullMove);
     });
 
-    const player = usePlayerStore();
     let unbindRemote: (() => void) | null = null;
     onMounted(() => {
       unbindRemote = bindTvRemote(
         () => useLayoutStore().profile === 'tv',
         {
           get expanded() {
-            return player.expanded;
+            return usePlayerStore().expanded;
           },
-          openExpanded: () => player.openExpanded(),
-          closeExpanded: () => player.closeExpanded(),
-          position: () => player.state.position_seconds,
-          duration: () => player.durationSeconds,
-          seek: (seconds: number) => player.seek(seconds),
+          openExpanded,
+          closeExpanded,
+          position: () => usePlayerStore().state.position_seconds,
+          duration: () => usePlayerStore().durationSeconds,
+          seek,
         },
       );
     });

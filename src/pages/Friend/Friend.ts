@@ -22,6 +22,7 @@ import { resolveUrl } from '@/lib/endpoints';
 import { friendInitial, friendTone } from '@/lib/friends';
 import { PLAY_SOURCE_SINGLE } from '@/lib/play-sources';
 import { sortRowStyle, startListSort, type ListSortState } from '@/lib/list-sort';
+import { playOrToggle, playSnapshot } from '@/player/adapters/ui';
 import { useFriendsStore } from '@/stores/friends';
 import { usePlayerStore } from '@/stores/player';
 import { useToastStore } from '@/stores/toast';
@@ -210,7 +211,7 @@ export default defineComponent({
     }
 
     function playNow() {
-      if (snapshot.value) player.playSnapshot(snapshot.value, PLAY_SOURCE_SINGLE);
+      if (snapshot.value) void playSnapshot(snapshot.value, PLAY_SOURCE_SINGLE);
     }
 
     function openArtist(artist: ArtistSnapshot) {
@@ -304,7 +305,7 @@ export default defineComponent({
       queueRowCover,
       queueMenuContext,
       sortRowStyle,
-      player,
+      playOrToggle,
       openSnapshotMenu,
       open,
       items,

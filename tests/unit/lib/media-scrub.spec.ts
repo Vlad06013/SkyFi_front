@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { usePlayerStore } from '@/stores/player';
 import { noteMediaScrub, stopMediaScrub } from '@/lib/media-scrub';
-import { keyboardTrackKey, releaseMediaTrackKey } from '@/lib/media-keys';
+import { keyboardTrackKey, releaseMediaTrackKey } from '@/player/adapters/media-keys';
 import type { TrackSnapshot } from '@/types';
 
 const track: TrackSnapshot = {

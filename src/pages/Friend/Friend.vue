@@ -99,7 +99,7 @@
             sortable
             :dragging="sortDrag?.from === index"
             :drag-style="sortRowStyle(index, sortDrag)"
-            @open="player.playOrToggle(row, playSourceSingle)"
+            @open="playOrToggle(row, playSourceSingle)"
             @menu="openSnapshotMenu($event, row, queueMenuContext(row))"
             @sort="onSort($event, index)"
           />
@@ -130,7 +130,7 @@
           :source-id="track.source_id"
           :cover="trackCover(track)"
           :playing="isPlaying(track)"
-          @open="player.playOrToggle(track, playSourceSingle)"
+          @open="playOrToggle(track, playSourceSingle)"
           @menu="openSnapshotMenu($event, track, 'my-tracks')"
         />
         <div v-if="!favoriteTracks.length" class="empty" style="padding-top:16px">

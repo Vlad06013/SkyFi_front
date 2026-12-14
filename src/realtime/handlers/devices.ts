@@ -1,3 +1,4 @@
+import { applyPlayerActiveDevice } from '@/player/adapters/realtime';
 import { useDevicesStore } from '@/stores/devices';
 import { usePlayerStore } from '@/stores/player';
 import { useToastStore } from '@/stores/toast';
@@ -26,7 +27,7 @@ export function handleDeviceConnected(payload: PlaybackDeviceConnectedPayload) {
 /** playback.device.changed (api.md §17): смена активного устройства — патч стейта плеера. */
 export function handleDeviceChanged(payload: PlaybackDeviceChangedPayload) {
   if (payload?.device_uuid == null) return;
-  usePlayerStore().applyActiveDevice(payload.device_uuid);
+  applyPlayerActiveDevice(payload.device_uuid);
 }
 
 /** playback.device.disconnected (api.md §17): logout, удаление сессии с пульта или офлайн по сокету (разрыв + грейс). В сторе помечаем офлайн и сверяем список с бэком: удалённая сессия пропадёт. Было активным — активного больше нет. */
@@ -36,5 +37,5 @@ export function handleDeviceDisconnected(payload: PlaybackDeviceDisconnectedPayl
   const player = usePlayerStore();
   const wasActive = player.state.active_device_id === payload.device_uuid;
   recordNetEvent('presence', `устройство офлайн: ${payload.device_uuid}${wasActive ? ' (было активным)' : ''}`);
-  if (wasActive) player.applyActiveDevice(null);
+  if (wasActive) applyPlayerActiveDevice(null);
 }

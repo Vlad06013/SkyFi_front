@@ -29,6 +29,23 @@ import { resolveUrl } from '@/lib/endpoints';
 import { sortRowStyle, startListSort, type ListSortState } from '@/lib/list-sort';
 import { entityFromSnapshot } from '@/lib/media-menu';
 import { PLAY_SOURCE_QUEUE } from '@/lib/play-sources';
+import {
+  closeExpanded,
+  ensureQueue,
+  playOrToggle,
+  removeQueueItem,
+  reorderQueue,
+  seekRatio,
+  setClipAudioId,
+  setClipQuality,
+  setClipQualityAuto,
+  skipNext,
+  skipPrevious,
+  toggleClips,
+  togglePlay,
+  toggleRepeat,
+  toggleShuffle,
+} from '@/player/adapters/ui';
 import { ackQueueReveal, queueReveal, queueRevealPending } from '@/lib/player-reveal';
 import { pushBackOverlay } from '@/lib/hardware-back';
 import { flashPress } from '@/lib/press-flash';
@@ -132,23 +149,6 @@ export default defineComponent({
       if (state.value.repeat_mode === 'all') return 'повтор всех';
       return 'повтор выкл';
     });
-    const {
-      closeExpanded,
-      togglePlay,
-      toggleShuffle,
-      toggleRepeat,
-      skipNext,
-      skipPrevious,
-      seekRatio,
-      toggleClips,
-      setClipQuality,
-      setClipQualityAuto,
-      setClipAudioId,
-      ensureQueue,
-      removeQueueItem,
-      reorderQueue,
-    } = player;
-
     /** Строки очереди для UI: элементы без снапшота не рисуем. */
     const queueRows = computed(() =>
       queue.value
@@ -172,7 +172,7 @@ export default defineComponent({
      *  с source=queue — бэк сам двигает статусы (pending → playing_now,
      *  прежний — played). */
     function playFromQueue(snapshot: AnySnapshot) {
-      void player.playOrToggle(snapshot, PLAY_SOURCE_QUEUE);
+      void playOrToggle(snapshot, PLAY_SOURCE_QUEUE);
     }
 
     const layer = ref<Layer>('now');

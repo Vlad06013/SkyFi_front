@@ -1,6 +1,14 @@
 import { usePlayerStore } from '@/stores/player';
 import { noteMediaScrub, stopMediaScrub } from '@/lib/media-scrub';
 
+/**
+ * Адаптер медиа-клавиш (клавиатура, гарнитура, руль, браузерная
+ * MediaSession): нормализует нажатия/удержания в команды плеера
+ * (транспорт, next/previous, перемотка media-scrub). Здесь же счётчик
+ * owned — защита от эха собственных play()/pause() драйверов, чтобы
+ * программная пауза элемента не уходила на сервер как внешняя команда.
+ */
+
 /** Наши play/pause не должны выглядеть как нажатие медиа-клавиши. */
 let owned = 0;
 

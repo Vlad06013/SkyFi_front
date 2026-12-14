@@ -12,6 +12,7 @@ import { coverVar, artistsLine, trackCover } from '@/lib/cover';
 import { resolveUrl } from '@/lib/endpoints';
 import { PLAY_SOURCE_ARTIST } from '@/lib/play-sources';
 import { useFavoritesStore } from '@/stores/favorites';
+import { playOrToggle, playSnapshot } from '@/player/adapters/ui';
 import { usePlayerStore } from '@/stores/player';
 import type { AlbumSnapshot, ArtistSnapshot } from '@/types';
 
@@ -39,7 +40,7 @@ export default defineComponent({
 
     function playAll() {
       const first = tracks.value[0];
-      if (first) player.playSnapshot(first, PLAY_SOURCE_ARTIST, { contextItems: tracks.value });
+      if (first) void playSnapshot(first, PLAY_SOURCE_ARTIST, { contextItems: tracks.value });
     }
 
     function isPlaying(track: { source_id: string }) {
@@ -72,7 +73,7 @@ export default defineComponent({
       tab,
       chips,
       favorites,
-      player,
+      playOrToggle,
       playAll,
       isPlaying,
       coverVar,

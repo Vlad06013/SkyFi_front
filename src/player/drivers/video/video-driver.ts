@@ -15,8 +15,8 @@ import {
   setHlsHooks,
 } from '@/player/drivers/video/hls-driver';
 import { registerNetActivity } from '@/lib/net-log';
-import { noteExternalTransport, runOwned, runOwnedAsync } from '@/lib/media-keys';
-import { afterMediaUnlock, isAutoplayBlocked, markAutoplayBlocked } from '@/lib/media-unlock';
+import { noteExternalTransport, runOwned, runOwnedAsync } from '@/player/adapters/media-keys';
+import { afterMediaUnlock, isAutoplayBlocked, markAutoplayBlocked } from '@/player/adapters/media-unlock';
 import { snapshotKey } from '@/player/core/transitions';
 import { holdScreenAwake, releaseScreenAwake } from '@/lib/screen-wake';
 import { clipLog } from '@/lib/clip-log';

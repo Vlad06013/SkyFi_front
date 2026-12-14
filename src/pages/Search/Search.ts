@@ -11,7 +11,7 @@ import { isOfflineError } from '@/api/http';
 import { artistsLine, snapshotCover, trackCover } from '@/lib/cover';
 import { resolveUrl } from '@/lib/endpoints';
 import { getSearchHistory, pushSearchHistory, clearSearchHistory } from '@/lib/search-history';
-import { openSnapshot, type OpenPlayOptions } from '@/lib/open-snapshot';
+import { openSnapshot, type OpenPlayOptions } from '@/player/adapters/ui';
 import { PLAY_SOURCE_SEARCH } from '@/lib/play-sources';
 import type { MenuContext, MenuEntity } from '@/lib/media-menu';
 import { usePlayerStore } from '@/stores/player';

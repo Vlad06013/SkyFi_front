@@ -1,6 +1,6 @@
 import { notifySocial } from '@/lib/notify';
+import { refreshPlayerQueue } from '@/player/adapters/realtime';
 import { useFriendsStore } from '@/stores/friends';
-import { usePlayerStore } from '@/stores/player';
 import { useToastStore } from '@/stores/toast';
 import { useChatsStore } from '@/stores/chats';
 import type {
@@ -42,7 +42,7 @@ export function handleFriendQueueItemAdded(payload: FriendQueueItemAddedPayload)
   const name = payload.added_by?.name ?? 'Друг';
   useToastStore().show(payload.item.title, `${name} добавил в очередь`);
   notifySocial();
-  void usePlayerStore().refreshQueue();
+  refreshPlayerQueue();
 }
 
 function presenceUserId(value: unknown): number | null {

@@ -5,6 +5,7 @@ import ClipSpinner from '@/components/ClipSpinner/ClipSpinner.vue';
 import { usePageRefresh } from '@/composables/usePageRefresh';
 import { resolveUrl } from '@/lib/endpoints';
 import { useOnlineStore } from '@/stores/online';
+import { selectWaveStation } from '@/player/adapters/ui';
 import { usePlayerStore } from '@/stores/player';
 import { useYandexStore } from '@/stores/yandex';
 import type { WaveStation, WaveStationsPayload } from '@/types';
@@ -376,7 +377,7 @@ export default defineComponent({
       waveStationName.value = tile.name;
       let ok = false;
       try {
-        ok = await player.selectWaveStation(tile.id);
+        ok = await selectWaveStation(tile.id);
       } finally {
         // Перебит более новым выбором — состоянием владеет он, чужой
         // finally спиннер не снимает и откат не делает.

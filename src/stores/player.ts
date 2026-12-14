@@ -25,7 +25,7 @@ import {
 } from '@/player/core/transitions';
 import { feedbackOnFavorite, feedbackOnLeave, feedbackOnProgress, type WaveListen } from '@/lib/wave-feedback';
 import { recordNetEvent, registerNetActivity } from '@/lib/net-log';
-import { unlockMediaPlayback } from '@/lib/media-unlock';
+import { unlockMediaPlayback } from '@/player/adapters/media-unlock';
 import { invalidateClipResolve } from '@/lib/clip-resolve-cache';
 import { clipPlaybackVideoFor, clipActiveFor, effectiveSnapshotFor } from '@/player/runtime/clips/selection';
 import { clipQualityOptions, clampQualityToStreams, normalizeHlsHeights } from '@/player/runtime/clips/quality';

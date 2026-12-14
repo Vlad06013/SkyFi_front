@@ -10,7 +10,7 @@ import { useEntityDetails } from '@/composables/useEntityDetails';
 import { coverVar, artistsLine, snapshotCover, trackCover } from '@/lib/cover';
 import { playlistContextRef } from '@/lib/context-resolver';
 import { PLAY_SOURCE_PLAYLIST } from '@/lib/play-sources';
-import { usePlayerStore } from '@/stores/player';
+import { playOrToggle, playSnapshot } from '@/player/adapters/ui';
 import { useFavoritesStore } from '@/stores/favorites';
 import { useToastStore } from '@/stores/toast';
 import type { PlaylistSnapshot } from '@/types';
@@ -19,7 +19,6 @@ export default defineComponent({
   name: 'PlaylistPage',
   components: { AppBar, CoverSlot, MediaOverlays, SnapshotRow, SourceBadge },
   setup() {
-    const player = usePlayerStore();
     const favorites = useFavoritesStore();
     const toast = useToastStore();
     const { entity, tracks, hasMore, loading, loadingMore, error, retry, loadMore, sentinel } =
@@ -35,7 +34,7 @@ export default defineComponent({
     function playAll() {
       const first = tracks.value[0];
       if (first && playlist.value)
-        player.playSnapshot(first, PLAY_SOURCE_PLAYLIST, {
+        void playSnapshot(first, PLAY_SOURCE_PLAYLIST, {
           contextItems: tracks.value,
           contextRef: playlistContextRef(playlist.value.source_type, playlist.value.source_id),
         });
@@ -71,7 +70,7 @@ export default defineComponent({
       own,
       liked,
       favorites,
-      player,
+      playOrToggle,
       playAll,
       toggleLike,
       coverVar,

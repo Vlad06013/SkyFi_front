@@ -14,6 +14,7 @@ import { useChatsStore } from '@/stores/chats';
 import { useDevicesStore } from '@/stores/devices';
 import { useFavoritesStore } from '@/stores/favorites';
 import { useFriendsStore, type FriendEntry } from '@/stores/friends';
+import { activateDevice } from '@/player/adapters/ui';
 import { usePlayerStore } from '@/stores/player';
 import { useToastStore } from '@/stores/toast';
 import type { MediaSheet, MenuEntity } from '@/lib/media-menu';
@@ -193,7 +194,7 @@ export default defineComponent({
 
     async function pickDevice(deviceUuid: string) {
       const name = deviceList.value.find((device) => device.device_uuid === deviceUuid)?.name ?? '';
-      if (await playerStore.activateDevice(deviceUuid)) {
+      if (await activateDevice(deviceUuid)) {
         toast.show(name, 'играет здесь');
         close();
       }

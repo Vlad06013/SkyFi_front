@@ -1,6 +1,16 @@
 import { computed, defineComponent, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue';
 import { usePageRefresh } from '@/composables/usePageRefresh';
 import { storeToRefs } from 'pinia';
+import {
+  joinWave,
+  openExpanded,
+  playOrToggle,
+  selectWaveStation,
+  skipNext,
+  skipPrevious,
+  toggleClips,
+  togglePlay,
+} from '@/player/adapters/ui';
 import { usePlayerStore } from '@/stores/player';
 import { useOnlineStore } from '@/stores/online';
 import { useLayoutStore } from '@/stores/layout';
@@ -53,8 +63,7 @@ export default defineComponent({
       waveStationId.value = WAVE_STATION_DEFAULT;
       waveStationName.value = 'Моя волна';
       waveStationPending.value = WAVE_STATION_DEFAULT;
-      void player
-        .selectWaveStation(WAVE_STATION_DEFAULT)
+      void selectWaveStation(WAVE_STATION_DEFAULT)
         .then((ok) => {
           if (!ok && epoch === waveStationEpoch.value) {
             waveStationId.value = prev;
@@ -69,7 +78,6 @@ export default defineComponent({
     }
     /** Станция в переключении — спиннер на обложке диска, как в карусели. */
     const stationSwitching = computed(() => waveStationPending.value !== null);
-    const { togglePlay, openExpanded, skipNext, skipPrevious } = player;
     const { pair, trackLine, videoLine, trackLiked, videoLiked, liked, likeMenu, onHeart, closeLikeMenu, likeSide } =
       useResolvedClip();
     const { choices: clipChoices, currentId: clipChoiceId, busy: clipChoiceBusy, pick: pickClip } = useClipChoices();
@@ -86,7 +94,6 @@ export default defineComponent({
     const showJoinWave = computed(() => player.state.play_source !== 'wave' && online.isOnline !== false);
     /** Пилюля станции — только пока играет волна, не избранное и не плейлист. */
     const showStation = computed(() => player.state.play_source === 'wave' && waveStationName.value !== '');
-    const joinWave = player.joinWave;
 
     const heroMeta = computed(() => {
       const snap = current.value;
@@ -99,10 +106,6 @@ export default defineComponent({
         return;
       }
       void togglePlay();
-    }
-
-    function toggleClips() {
-      void player.toggleClips();
     }
 
     /** Карусель избранного: весь список, на экране по 30, как в «Моём». */
@@ -155,7 +158,7 @@ export default defineComponent({
     }
 
     function playFavorite(track: TrackSnapshot) {
-      void player.playOrToggle(track, 'favorites', { contextItems: favoriteTracks.value });
+      void playOrToggle(track, 'favorites', { contextItems: favoriteTracks.value });
     }
 
     watch([shelfEl, shelfSentinel, shelfHasMore, isTv], () => {

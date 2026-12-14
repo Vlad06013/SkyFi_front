@@ -4,7 +4,7 @@ import type { ActionHandler, MediaSessionAction, MediaSessionPlaybackState } fro
 import { watch } from 'vue';
 import { artistsLine, snapshotCover } from '@/lib/cover';
 import { noteMediaScrub, stopMediaScrub } from '@/lib/media-scrub';
-import { hardwareSkip } from '@/lib/media-keys';
+import { hardwareSkip } from '@/player/adapters/media-keys';
 import { usePlayerStore } from '@/stores/player';
 
 /**

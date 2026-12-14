@@ -9,6 +9,7 @@ import { artistsLine, coverVar, trackCover } from '@/lib/cover';
 import { PLAY_SOURCE_SINGLE } from '@/lib/play-sources';
 import { useFavoritesStore } from '@/stores/favorites';
 import { useOnlineStore } from '@/stores/online';
+import { playOrToggle } from '@/player/adapters/ui';
 import { usePlayerStore } from '@/stores/player';
 import { useToastStore } from '@/stores/toast';
 import type { SnapshotSource, TrackSnapshot, WithFavorite } from '@/types';
@@ -91,7 +92,7 @@ export default defineComponent({
     }
 
     function play(item: TrackSnapshot) {
-      void player.playOrToggle(item, PLAY_SOURCE_SINGLE, { contextItems: items.value });
+      void playOrToggle(item, PLAY_SOURCE_SINGLE, { contextItems: items.value });
     }
 
     function isLiked(item: WithFavorite<TrackSnapshot>) {

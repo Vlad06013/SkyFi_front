@@ -117,7 +117,7 @@
         :sortable="sortEnabled"
         :dragging="sortDrag?.from === index"
         :drag-style="sortRowStyle(index, sortDrag)"
-        @open="player.playOrToggle(track, playSourceFavorites, { contextItems: tracks })"
+        @open="playOrToggle(track, playSourceFavorites, { contextItems: tracks })"
         @menu="openSnapshotMenu($event, track, 'my-tracks')"
         @sort="onSort($event, index)"
       />
@@ -185,7 +185,7 @@
         :cover="resolveUrl(video.cover_url)"
         :playing="isPlayingVideo(video)"
         :duration-ms="video.duration_ms"
-        @open="player.playOrToggle(video, playSourceFavorites, { contextItems: videos })"
+        @open="playOrToggle(video, playSourceFavorites, { contextItems: videos })"
         @menu="openSnapshotMenu($event, video, 'my-videos')"
       />
     </template>
@@ -201,7 +201,7 @@
         :cover="trackCover(track)"
         :playing="isPlaying(track)"
         :duration-ms="track.duration_ms"
-        @open="player.playOrToggle(track, playSourceUploads, { contextItems: uploads })"
+        @open="playOrToggle(track, playSourceUploads, { contextItems: uploads })"
         @menu="openSnapshotMenu($event, track, 'my-uploads')"
       />
     </template>
@@ -218,7 +218,7 @@
         :playing="isPlaying(track)"
         :downloaded="true"
         :duration-ms="track.duration_ms"
-        @open="player.playOrToggle(track, playSourceSingle, { contextItems: downloaded })"
+        @open="playOrToggle(track, playSourceSingle, { contextItems: downloaded })"
         @menu="openSnapshotMenu($event, track, 'my-downloaded')"
       />
     </template>

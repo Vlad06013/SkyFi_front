@@ -41,7 +41,7 @@
         :liked="favorites.has(track)"
         :playing="isPlaying(track)"
         :highlighted="track.source_id === highlightTrackId && track.source_type === album.source_type"
-        @open="player.playOrToggle(track, playSourceAlbum, { contextItems: tracks })"
+        @open="playOrToggle(track, playSourceAlbum, { contextItems: tracks })"
         @menu="openSnapshotMenu($event, track, 'my-album-track')"
       />
       <div v-if="!tracks.length" class="empty">
