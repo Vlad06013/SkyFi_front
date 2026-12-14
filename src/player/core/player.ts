@@ -5,6 +5,7 @@ import {
   resolvePrevious,
   snapshotKey,
   type EngineAction,
+  type NextReason,
 } from '@/player/core/transitions';
 import { buildEngineContext } from '@/player/core/context';
 import type { Trace } from '@/player/core/trace';
@@ -106,7 +107,7 @@ function applyPlay(
   return {
     state: next,
     events: diffEvents(state, next, []),
-    effects: [{ type: 'resolve-and-load', snapshot, position: next.positionSeconds }],
+    effects: [{ type: 'resolve-and-load', snapshot, source, position: next.positionSeconds }],
   };
 }
 
@@ -146,13 +147,17 @@ function applyResume(state: CorePlaybackState): CommandResult {
   };
 }
 
-/** Текущий трек с начала: позиция 0, транспорт продолжается. */
+/**
+ * Текущий трек с начала: позиция 0, транспорт продолжается.
+ * seek + play вместе: после естественного ended элемент стоит на паузе,
+ * одного seek(0) мало — автоповтор repeat=one обязан возобновить звук.
+ */
 function applyRestart(state: CorePlaybackState): CommandResult {
   const next: CorePlaybackState = { ...state, positionSeconds: 0, wantPlaying: true };
   return {
     state: next,
     events: diffEvents(state, next, []),
-    effects: [{ type: 'driver-seek', seconds: 0 }],
+    effects: [{ type: 'driver-seek', seconds: 0 }, { type: 'driver-play' }],
   };
 }
 
@@ -160,9 +165,10 @@ function applyRestart(state: CorePlaybackState): CommandResult {
  * Применение решения движка переходов: play — обычная установка
  * снапшота (сид не роллим: переходы движка сид не трогают);
  * restart — сброс в 0; fallback — просьба рантайму догрузить
- * избранное (он вернёт ядру play с готовым списком); noop — пусто.
+ * избранное с учётом причины (ручной next не считает трек прослушанным
+ * в волне); noop — пусто.
  */
-function applyEngineAction(state: CorePlaybackState, action: EngineAction): CommandResult {
+function applyEngineAction(state: CorePlaybackState, action: EngineAction, reason: NextReason = 'manual'): CommandResult {
   switch (action.action) {
     case 'play':
       return applyPlay(state, action.snapshot, action.playbackSource);
@@ -172,7 +178,7 @@ function applyEngineAction(state: CorePlaybackState, action: EngineAction): Comm
       return {
         state,
         events: [],
-        effects: [{ type: 'load-context', source: 'favorites', contextRef: null }],
+        effects: [{ type: 'load-context', source: 'favorites', contextRef: null, reason }],
       };
     case 'noop':
       return { state, events: [], effects: [] };
@@ -191,14 +197,14 @@ function applyNext(state: CorePlaybackState, reason: 'manual' | 'ended', deps: C
     trace?.push('decision', `offline-next(${reason}) → ${result.action.action}`);
     if (result.nextShuffleSeed) {
       const withSeed: CorePlaybackState = { ...state, shuffleSeed: result.nextShuffleSeed };
-      const applied = applyEngineAction(withSeed, result.action);
+      const applied = applyEngineAction(withSeed, result.action, reason);
       return { ...applied, state: { ...applied.state, shuffleSeed: result.nextShuffleSeed } };
     }
-    return applyEngineAction(state, result.action);
+    return applyEngineAction(state, result.action, reason);
   }
   const action = resolveNext(ctx, reason);
   trace?.push('decision', `next(${reason}) → ${action.action}`);
-  return applyEngineAction(state, action);
+  return applyEngineAction(state, action, reason);
 }
 
 /**
@@ -267,7 +273,7 @@ export function applyCommand(
       result = {
         state: next,
         events: diffEvents(state, next, []),
-        effects: [{ type: 'resolve-and-load', snapshot: command.snapshot, position: next.positionSeconds }],
+        effects: [{ type: 'resolve-and-load', snapshot: command.snapshot, source: command.source, position: next.positionSeconds }],
       };
       break;
     }
@@ -293,10 +299,9 @@ export function applyCommand(
       result = applyRestart(state);
       break;
     case 'track-ended':
-      // Естественный конец элемента = автопереход вперёд. Особая
-      // офлайн-логика «волна доиграла буфер → скачанное» ждёт
-      // session.ts (шаг 3): там флаги resumeWaveAfterCurrent и
-      // continueOfflineDownloads, ядро их пока не видит.
+      // Естественный конец элемента = автопереход вперёд. Сессионные
+      // гейты (resumeWaveAfterCurrent / обрыв нескачанного в офлайне)
+      // уже пройдены стором до отправки команды ядру (8b).
       result = applyNext(state, 'ended', deps, trace);
       break;
     case 'stop': {

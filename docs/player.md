@@ -451,20 +451,42 @@ tests/e2e/specs/player/     — слой 2: реальный браузер «д
        файлам чисто (4 pre-existing ошибки в HEAD: YandexNotice,
        Chat/Chats multi-word, MiniPlayer.spec), все 4 cypress-спека
        плеера зелёные.
-   8b. Переходы по ended — решение ядра. handleTrackEnded сторa
-       схлопывается до session-гейтов (resumeWave/offline-fallback),
-       дальше `track-ended` идёт ЯДРУ (applyNext по transitions.ts):
-       repeat=one → эффект driver-seek(0), next → интент play.
-       Исполнение интента — стор: диспетчер маршрутизирует эффект
-       resolve-and-load в серверную координацию (playSnapshot), а
-       не напрямую в driver.load (хук в dispatcher: транспортные
-       эффекты → драйвер, play/load-context → стор). Расширение
-       контекста и исчерпание волны остаются на сторе — ядро
-       решает «что дальше» по своим данным, фолбэк в избранное —
-       эффектом load-context как задумано. Проверка: e2e-сценарий
-       «очередь из 2 треков, ended → второй играет» с ассертом,
-       что выбор сделало ядро (current ядра = второй трек), юниты
-       на маршрутизацию эффектов.
+   8b. ✅ Переходы по ended — решение ядра (2026-12-14).
+       `handleTrackEnded` стора схлопнут до session-гейтов
+       (resumeWave / офлайн-фолбэк нескачанного) + возврата команды
+       `track-ended` ядру (без диспетчера — прежний `skipNext('ended')`).
+       Эффекты ядра маршрутизирует диспетчер: транспортные →
+       PlaybackDriver, `resolve-and-load` (получил `source: PlaySource`)
+       → хук `onPlayIntent` → `playSnapshot(..., { rollSeed: false,
+       position })` (без хука — прежний `driver.load`), `load-context`
+       (получил `reason: 'manual' | 'ended'`) → `handleLoadContext`
+       стора: догрузка страницы search/playlist с повторным `next`
+       ядру → переход на следующую станцию исчерпанной волны (ручной
+       next не считает трек прослушанным) → офлайн-фолбэк / фолбэк в
+       избранное (кеш-хит загруженного избранного сохранён).
+       `repeat=one`: `applyRestart` эмитит `driver-seek(0)` +
+       `driver-play` (после `ended` элемент на паузе, одного seek мало),
+       стор по факту `driver-seek` в результате команды вызывает
+       `commitRestart()` (позиция 0 + якорь + `seekTo(0)` на сервер под
+       `playToken`, вынесено из `restartTrack`). Два тонких места:
+       - `mirrorPlayToCore` переведён с `dispatch({type:'play'})` на
+         `syncPlayerDispatcher` — зеркало уже запущенного стором трека
+         больше не испускает дубль `resolve-and-load` (иначе рекурсия
+         `playSnapshot`); откат оптимистичного `/play` откатывает и
+         зеркало (`mirrorViewToCore`).
+       - Найдена и закрыта гонка: `playSnapshot` с явным `contextItems`
+         не инвалидировал `contextToken`, и поздний ответ летящего
+         `syncContextWithSource` того же ключа затирал свежий список.
+       Офлайн-шаффл: новый сид перемешки из ядра синхронизируется в
+       `state.shuffle_seed`. Спеки:
+       `tests/unit/player/runtime/dispatcher-ended.spec.ts` (10 кейсов)
+       + обновлены `core/player.spec.ts`, `dispatcher.spec.ts`,
+       `dispatcher-routing.spec.ts`; e2e
+       `tests/e2e/specs/player/queue-ended.cy.ts` — очередь из 2 треков
+       (1.mp3 → 2.mp3 → 3.mp3), оба перехода по честному `ended` решает
+       ядро (`current`/`queuePending` ядра + звук output/rms). Юниты
+       873/873, vue-tsc и eslint по изменённым файлам чистые, все 5
+       cypress-спеков плеера зелёные.
    8c. Ручные next/previous — решение ядра. skipNext/skipPrevious
        ('manual') схлопываются до session-гейтов + команды
        {type:'next', reason:'manual'} / {type:'previous'} ядру;

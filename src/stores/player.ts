@@ -61,6 +61,7 @@ import {
   shouldResumeWaveAfterCurrent,
   initPlayerSession,
 } from '@/player/runtime/session';
+import type { CorePlaybackState } from '@/player/core/types';
 import { dispatchPlayerCommand, resetPlayerDispatcher, syncPlayerDispatcher } from '@/player/runtime/dispatcher';
 import { onRealtimeReconnect } from '@/realtime';
 import { useAuthStore } from '@/stores/auth';
@@ -640,7 +641,13 @@ export const usePlayerStore = defineStore('player', () => {
     })();
   }
 
-  /** Автопереход по `ended` с аудио-элемента. */
+  /**
+   * Автопереход по `ended` с элемента. Стор держит только сессионные
+   * гейты (возврат в волну, обрыв нескачанного офлайн-буфера); «что
+   * дальше» решает ядро (8b): next → onPlayIntent (playSnapshot),
+   * repeat=one → seek(0)+play на элементе ядром + commitRestart здесь,
+   * конец контекста → load-context в handleLoadContext.
+   */
   function handleTrackEnded() {
     if (shouldResumeWaveAfterCurrent() && !isOfflinePlayback()) {
       setResumeWaveAfterCurrent(false);
@@ -654,7 +661,57 @@ export const usePlayerStore = defineStore('player', () => {
       void continueOfflineDownloadsSession({ force: true });
       return;
     }
-    skipNext('ended');
+    cancelPendingSeek();
+    const result = dispatchPlayerCommand({ type: 'track-ended' });
+    if (!result) {
+      // Диспетчер не поднят (юниты стора без вайринга) — прежний путь.
+      skipNext('ended');
+      return;
+    }
+    // Офлайн-шаффл доиграл перемешку: ядро роллило новый сид — учим в сторе,
+    // чтобы previewNext и ручной фолбэк шли по той же перемешке.
+    if (result.state.shuffleSeed && result.state.shuffleSeed !== state.value.shuffle_seed) {
+      state.value = { ...state.value, shuffle_seed: result.state.shuffleSeed };
+    }
+    // repeat=one: ядро уже перемотало и запустило элемент, стор догоняет
+    // позицию и серверный seek(0).
+    if (result.effects.some((effect) => effect.type === 'driver-seek')) {
+      void commitRestart();
+    }
+  }
+
+  /**
+   * Эффект load-context от ядра (конец контекста при repeat=off):
+   * сначала стор пробует расширить пагинированный контекст или перейти
+   * на следующую станцию конечной волны, иначе — фолбэк в избранное.
+   */
+  async function handleLoadContext(source: PlaySource, _contextRef: string | null, reason: NextReason): Promise<void> {
+    if (source !== 'favorites') return;
+    if (isOfflinePlayback()) {
+      await continueOfflineDownloadsSession({ force: true });
+      return;
+    }
+    const currentSource = state.value.play_source;
+    if ((currentSource === 'search' || currentSource === 'playlist') && contextHasMore) {
+      if (await expandContextPage(currentSource)) {
+        // Страница уже в contextItems и в зеркале (8a) — ядро пересматривает шаг.
+        dispatchPlayerCommand({ type: 'next', reason });
+        return;
+      }
+    }
+    if (
+      currentSource === 'wave' &&
+      isActiveDevice.value &&
+      waveApi.isWaveWindowExhausted(
+        reason === 'ended' && state.value.current_snapshot ? snapshotKey(state.value.current_snapshot) : null,
+      )
+    ) {
+      const advanced = await advanceWaveStation();
+      if (advanced) return;
+    }
+    const favorites = await loadFavoritesContext();
+    if (favorites.length) await playSnapshot(favorites[0], 'favorites', { rollSeed: false });
+    else toast.show('В избранном пусто', '', true);
   }
 
   async function skipPrevious() {
@@ -669,9 +726,18 @@ export const usePlayerStore = defineStore('player', () => {
   /** Рестарт текущего трека: позиция 0, воспроизведение продолжается. */
   async function restartTrack() {
     cancelPendingSeek();
-    // Транспортный приказ элемента — через ядро и драйвер (без бампа
-    // mediaSeek: элемент дёргает драйвер напрямую).
+    // Транспортный приказ элемента — через ядро и драйвер (seek(0) + play).
     dispatchPlayerCommand({ type: 'restart' });
+    await commitRestart();
+  }
+
+  /**
+   * Сторона рестарта без команды ядру: позиция 0 в стейт/якорь и seek(0)
+   * на сервер под токеном playToken. Зовётся из restartTrack (ручной
+   * рестарт) и из handleTrackEnded, когда рестарт по repeat=one уже
+   * решило и исполнило на элементе ядро (8b).
+   */
+  async function commitRestart() {
     state.value = {
       ...state.value,
       position_seconds: 0,
@@ -714,26 +780,36 @@ export const usePlayerStore = defineStore('player', () => {
   }
 
   /**
-   * Зеркалирование выбранного снапшота в ядро (7d): стор остаётся
-   * координатором (серверный раундтрип ниже), ядро учит current/позицию/
-   * wantPlaying — ими позже начнёт решать переходы (шаг 8). rollSeed false:
-   * сид для сервера роллит стор сам, зеркало сидом пока не пользуется.
-   * Эффект resolve-and-load ядра дублирует локальный запуск движка — тот
-   * повтор по ключу не пропускает, источник в элементе один.
+   * Зеркалирование выбранного снапшота в ядро через sync (без команды play):
+   * стор уже запустил трек и владеет серверным раундтрипом, а эффект
+   * resolve-and-load из команды play вызвал бы onPlayIntent → playSnapshot
+   * повторно. Очередь и contextItems уже в зеркале (вотчер 8a сработал на
+   * dropFromQueue и присваивание contextItems выше).
    */
   function mirrorPlayToCore(
     snapshot: AnySnapshot,
     playbackSource: PlaySource,
-    opts: { contextItems?: AnySnapshot[]; contextRef?: string | null },
+    opts: { contextRef?: string | null; position?: number },
   ) {
-    dispatchPlayerCommand({
-      type: 'play',
-      snapshot,
-      source: playbackSource,
-      contextRef: opts.contextRef,
-      contextItems: opts.contextItems,
-      position: 0,
-      rollSeed: false,
+    const patch: Partial<CorePlaybackState> = {
+      current: snapshot,
+      playSource: playbackSource,
+      positionSeconds: Math.max(0, Math.round(opts.position ?? 0)),
+      wantPlaying: true,
+    };
+    const contextRef = playContextRef(playbackSource, opts.contextRef);
+    if (contextRef !== undefined) patch.contextRef = contextRef;
+    syncPlayerDispatcher(patch);
+  }
+
+  /** Откат оптимистичного запуска: зеркало ядра возвращается на прежний серверный стейт. */
+  function mirrorViewToCore(view: PlayerStateView) {
+    syncPlayerDispatcher({
+      current: view.current_snapshot,
+      playSource: view.play_source,
+      contextRef: view.context_ref,
+      positionSeconds: view.position_seconds,
+      wantPlaying: view.is_playing,
     });
   }
 
@@ -741,16 +817,17 @@ export const usePlayerStore = defineStore('player', () => {
    * Прямой запуск (api.md §5). Пользовательский тап — rollSeed: ролл сида
    * детерминированного shuffle; переходы движка ключ не трогают. Тап из
    * списка передаёт contextItems — движок строит переходы сразу, без
-   * ожидания resolver.
+   * ожидания resolver. position — стартовая секунда (интент ядра).
    */
   async function playSnapshot(
     snapshot: AnySnapshot,
     playbackSource: PlaySource = 'single',
-    opts: { rollSeed?: boolean; contextItems?: AnySnapshot[]; contextRef?: string | null } = {},
+    opts: { rollSeed?: boolean; contextItems?: AnySnapshot[]; contextRef?: string | null; position?: number } = {},
   ) {
     // До await: жест тапа ещё жив, иначе play() после get-url браузер глушит.
     unlockMediaPlayback();
     if (isOfflinePlayback() && !isOfflinePlayable(snapshot)) return;
+    const startPosition = Math.max(0, Math.round(opts.position ?? 0));
     const leaving = state.value.current_snapshot;
     const sameTrack =
       leaving != null &&
@@ -781,6 +858,9 @@ export const usePlayerStore = defineStore('player', () => {
     }
     const contextRef = playContextRef(playbackSource, opts.contextRef);
     if (opts.contextItems) {
+      // Явный список из тапа новее летящего резолва того же ключа:
+      // инвалидируем его токеном, иначе поздний ответ перезапишет контекст.
+      contextToken += 1;
       contextItems.value = opts.contextItems;
       contextKeyLoaded = contextRef === undefined ? null : contextKeyOf(playbackSource, contextRef);
       contextHasMore = false;
@@ -791,12 +871,12 @@ export const usePlayerStore = defineStore('player', () => {
       state.value = {
         ...state.value,
         current_snapshot: snapshot,
-        position_seconds: 0,
+        position_seconds: startPosition,
         is_playing: true,
         play_source: playbackSource,
       };
       anchorPosition();
-      mirrorPlayToCore(snapshot, playbackSource, opts);
+      mirrorPlayToCore(snapshot, playbackSource, { ...opts, position: startPosition });
       return;
     }
     // Быстрое листание: каждый запуск — новый токен. Летящий /play прежнего
@@ -820,12 +900,12 @@ export const usePlayerStore = defineStore('player', () => {
       state.value = {
         ...state.value,
         current_snapshot: snapshot,
-        position_seconds: 0,
+        position_seconds: startPosition,
         is_playing: true,
         play_source: playbackSource,
       };
       anchorPosition();
-      mirrorPlayToCore(snapshot, playbackSource, opts);
+      mirrorPlayToCore(snapshot, playbackSource, { ...opts, position: startPosition });
     }
     // Пока синхронизация скачанного летит, локальный транспорт — правда:
     // resync/само-активация сливают стейт по владению, а не подменяют его
@@ -857,6 +937,7 @@ export const usePlayerStore = defineStore('player', () => {
         if (optimistic) {
           state.value = prevState;
           anchorPosition();
+          mirrorViewToCore(prevState);
         }
         toastUnregistered();
         return;
@@ -874,7 +955,7 @@ export const usePlayerStore = defineStore('player', () => {
       }
       // Пессимистичный старт (пульт/до активации): сервер принял команду —
       // зеркало ядра учит выбор (в оптимистичной ветке оно уже выучено).
-      mirrorPlayToCore(snapshot, playbackSource, opts);
+      mirrorPlayToCore(snapshot, playbackSource, { ...opts, position: startPosition });
       applyServerState(payload, { force: true });
     } catch (cause) {
       // Отменён следующим тапом или уже неактуален — не ошибка, молча выходим.
@@ -886,6 +967,7 @@ export const usePlayerStore = defineStore('player', () => {
       if (optimistic) {
         state.value = prevState;
         anchorPosition();
+        mirrorViewToCore(prevState);
       }
       toastError(cause, 'Не удалось включить');
       void resync();
@@ -2271,6 +2353,7 @@ export const usePlayerStore = defineStore('player', () => {
     skipPrevious,
     adjacentSnapshots,
     handleTrackEnded,
+    handleLoadContext,
     continueOfflineDownloads: continueOfflineDownloadsSession,
     seek,
     seekRatio,

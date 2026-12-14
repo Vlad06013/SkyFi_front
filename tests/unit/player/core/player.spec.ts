@@ -54,7 +54,7 @@ describe('applyCommand: play', () => {
     expect(result.state.current).toBe(A);
     expect(result.state.wantPlaying).toBe(true);
     expect(result.state.positionSeconds).toBe(0);
-    expect(result.effects).toEqual([{ type: 'resolve-and-load', snapshot: A, position: 0 }]);
+    expect(result.effects).toEqual([{ type: 'resolve-and-load', snapshot: A, source: 'favorites', position: 0 }]);
     expect(result.events).toContainEqual({ type: 'snapshot-changed', snapshot: A });
     expect(result.events).toContainEqual({ type: 'want-playing-changed', wantPlaying: true });
     // Позиция была 0 и осталась 0 — дифф-события position-changed нет.
@@ -127,11 +127,11 @@ describe('applyCommand: транспорт', () => {
     expect(resumed.effects).toEqual([{ type: 'driver-play' }]);
   });
 
-  it('restart: позиция 0, seek на драйвер, транспорт продолжается', () => {
+  it('restart: позиция 0, seek + play на драйвер, транспорт продолжается', () => {
     const result = applyCommand(playingState({ positionSeconds: 40 }), { type: 'restart' }, deps());
     expect(result.state.positionSeconds).toBe(0);
     expect(result.state.wantPlaying).toBe(true);
-    expect(result.effects).toEqual([{ type: 'driver-seek', seconds: 0 }]);
+    expect(result.effects).toEqual([{ type: 'driver-seek', seconds: 0 }, { type: 'driver-play' }]);
   });
 
   it('seek клампится в [0, длительность] по снапшоту', () => {
@@ -153,27 +153,30 @@ describe('applyCommand: переходы (онлайн)', () => {
     const state = playingState();
     const result = applyCommand(state, { type: 'next', reason: 'manual' }, deps());
     expect(result.state.current && snapshotKey(result.state.current)).toBe(snapshotKey(B));
-    expect(result.effects).toEqual([{ type: 'resolve-and-load', snapshot: B, position: 0 }]);
+    expect(result.effects).toEqual([{ type: 'resolve-and-load', snapshot: B, source: 'favorites', position: 0 }]);
   });
 
   it('track-ended = next с reason ended (repeat=one удерживает трек)', () => {
     const state = playingState({ repeatMode: 'one' });
     const result = applyCommand(state, { type: 'track-ended' }, deps());
     expect(result.state.positionSeconds).toBe(0);
-    expect(result.effects).toEqual([{ type: 'driver-seek', seconds: 0 }]);
+    expect(result.effects).toEqual([{ type: 'driver-seek', seconds: 0 }, { type: 'driver-play' }]);
   });
 
-  it('конец контекста repeat=off — просьба догрузить избранное', () => {
+  it('конец контекста repeat=off — просьба догрузить избранное с причиной', () => {
     const state = playingState({ current: C, positionSeconds: 100 });
-    const result = applyCommand(state, { type: 'next', reason: 'ended' }, deps());
-    expect(result.effects).toEqual([{ type: 'load-context', source: 'favorites', contextRef: null }]);
+    const ended = applyCommand(state, { type: 'next', reason: 'ended' }, deps());
+    expect(ended.effects).toEqual([{ type: 'load-context', source: 'favorites', contextRef: null, reason: 'ended' }]);
     // Состояние не тронуто: ждём контекст от рантайма.
-    expect(result.state).toBe(state);
+    expect(ended.state).toBe(state);
+
+    const manual = applyCommand(state, { type: 'next', reason: 'manual' }, deps());
+    expect(manual.effects).toEqual([{ type: 'load-context', source: 'favorites', contextRef: null, reason: 'manual' }]);
   });
 
-  it('previous за порогом рестарта — driver-seek 0', () => {
+  it('previous за порогом рестарта — driver-seek 0 + driver-play', () => {
     const result = applyCommand(playingState({ positionSeconds: 30 }), { type: 'previous' }, deps());
-    expect(result.effects).toEqual([{ type: 'driver-seek', seconds: 0 }]);
+    expect(result.effects).toEqual([{ type: 'driver-seek', seconds: 0 }, { type: 'driver-play' }]);
   });
 
   it('previous у начала — предыдущий снапшот контекста', () => {
@@ -199,7 +202,7 @@ describe('applyCommand: переходы (офлайн)', () => {
   it('нет играбельного в контексте — фолбэк в избранное', () => {
     const state = playingState({ current: A });
     const result = applyCommand(state, { type: 'next', reason: 'ended' }, offlineDeps([]));
-    expect(result.effects).toEqual([{ type: 'load-context', source: 'favorites', contextRef: null }]);
+    expect(result.effects).toEqual([{ type: 'load-context', source: 'favorites', contextRef: null, reason: 'ended' }]);
   });
 
   it('конец офлайн-перемешки роллит сид в состояние', () => {

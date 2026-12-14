@@ -223,7 +223,7 @@ describe('runtime/dispatcher: play-зеркало и ended-факты (7d)', () 
     return player;
   }
 
-  it('playSnapshot зеркалит выбор в ядро: current/wantPlaying/позиция, driver.load', async () => {
+  it('playSnapshot зеркалит выбор в ядро через sync: current/wantPlaying/позиция без дубля driver.load', async () => {
     const { dispatcher, load } = bound();
     const player = activePlayer();
     vi.mocked(playerApi.playSnapshot).mockResolvedValue({
@@ -236,15 +236,15 @@ describe('runtime/dispatcher: play-зеркало и ended-факты (7d)', () 
     expect(dispatcher.state().current?.source_id).toBe('t1');
     expect(dispatcher.state().wantPlaying).toBe(true);
     expect(dispatcher.state().positionSeconds).toBe(0);
-    // Эффект ядра resolve-and-load исполнен драйвером (дубль локального
-    // запуска движок по ключу отсекает — здесь просто факт исполнения).
-    expect(load).toHaveBeenCalledWith(track, 0);
+    // С 8b зеркало идёт через sync: локальным запуском владеет стор,
+    // повторный resolve-and-load из зеркала не испускается.
+    expect(load).not.toHaveBeenCalled();
   });
 
-  it('факт ended доходит до стора через onCommand; ядру не уходит (нет эффектов)', () => {
+  it('факт ended доходит до стора через onCommand; сам диспетчер эффектов не исполняет', () => {
     const player = activePlayer();
     const { driver, play, pause, load, stop } = spyDriver();
-    // Вайринг как в main.ts: onCommand заводит факт в стор, ядру не шлём.
+    // Вайринг как в main.ts: onCommand заводит факт в стор (гейты + возврат ядру).
     const dispatcher = createDispatcher({
       core: { isOffline: () => false, isPlayableOffline: () => false, rollId: () => 's' },
       driver,
@@ -258,7 +258,7 @@ describe('runtime/dispatcher: play-зеркало и ended-факты (7d)', () 
     dispatcher.handleDriverEvent({ type: 'ended', snapshot: track });
 
     expect(spy).toHaveBeenCalledTimes(1);
-    // Стор решение не вернул ядру: applyNext не вызывался — драйвер чист.
+    // Пока onCommand-заглушка не вернула команду ядру, драйвер чист.
     expect(play).not.toHaveBeenCalled();
     expect(pause).not.toHaveBeenCalled();
     expect(load).not.toHaveBeenCalled();

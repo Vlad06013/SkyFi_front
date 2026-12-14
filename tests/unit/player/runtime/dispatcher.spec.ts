@@ -54,13 +54,28 @@ function makeDispatcher(over: Partial<Parameters<typeof createDispatcher>[0]> = 
 }
 
 describe('runtime/dispatcher', () => {
-  it('play: эффект resolve-and-load уходит в драйвер с позицией', () => {
+  it('play: эффект resolve-and-load без координатора уходит в драйвер с позицией', () => {
     const { dispatcher, calls } = makeDispatcher();
     const result = dispatcher.dispatch({ type: 'play', snapshot: track, source: 'favorites', position: 12 });
-    expect(result.effects).toContainEqual({ type: 'resolve-and-load', snapshot: track, position: 12 });
+    expect(result.effects).toContainEqual({ type: 'resolve-and-load', snapshot: track, source: 'favorites', position: 12 });
     expect(calls).toEqual([{ op: 'load', key: 'yandex_music:t1', position: 12 }]);
     expect(dispatcher.state().current).toEqual(track);
     expect(dispatcher.state().wantPlaying).toBe(true);
+  });
+
+  it('resolve-and-load с onPlayIntent (8b): интент уходит координатору, драйвер молчит', () => {
+    const intents: Array<[string, string, number]> = [];
+    const { dispatcher, calls } = makeDispatcher({
+      onPlayIntent: (snapshot, source, position) => intents.push([snapshot.source_id, source, position]),
+    });
+    dispatcher.sync({ contextItems: [track, otherTrack] });
+    dispatcher.dispatch({ type: 'play', snapshot: track, source: 'favorites', position: 12 });
+    dispatcher.dispatch({ type: 'track-ended' });
+    expect(intents).toEqual([
+      ['t1', 'favorites', 12],
+      ['t2', 'favorites', 0],
+    ]);
+    expect(calls).toEqual([]);
   });
 
   it('pause/resume/stop: транспортные эффекты исполняются драйвером', () => {
@@ -128,10 +143,10 @@ describe('runtime/dispatcher', () => {
     });
   });
 
-  it('события состояния уходят в onEvent, load-context — в onLoadContext', () => {
-    const loads: Array<[string, string | null]> = [];
+  it('события состояния уходят в onEvent, load-context — в onLoadContext с причиной', () => {
+    const loads: Array<[string, string | null, string]> = [];
     const { dispatcher, events } = makeDispatcher({
-      onLoadContext: (source, ref) => loads.push([source, ref]),
+      onLoadContext: (source, ref, reason) => loads.push([source, ref, reason]),
     });
     dispatcher.dispatch({ type: 'play', snapshot: track, source: 'favorites', position: 12 });
     expect(events).toEqual(['snapshot-changed', 'want-playing-changed', 'position-changed']);
@@ -139,11 +154,11 @@ describe('runtime/dispatcher', () => {
     const offlineDispatcher = createDispatcher({
       core: { isOffline: () => true, isPlayableOffline: () => false, rollId: () => 's' },
       driver: fakeDriver().driver,
-      onLoadContext: (source, ref) => loads.push([source, ref]),
+      onLoadContext: (source, ref, reason) => loads.push([source, ref, reason]),
     });
     offlineDispatcher.sync({ contextItems: [track] });
     offlineDispatcher.dispatch({ type: 'play', snapshot: track, source: 'favorites' });
     offlineDispatcher.dispatch({ type: 'track-ended' });
-    expect(loads.at(-1)).toEqual(['favorites', null]);
+    expect(loads.at(-1)).toEqual(['favorites', null, 'ended']);
   });
 });

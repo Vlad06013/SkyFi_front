@@ -1,3 +1,4 @@
+import type { NextReason } from '@/player/core/transitions';
 import type { AnySnapshot, PlaySource, RepeatMode } from '@/types';
 
 /**
@@ -93,17 +94,19 @@ export type PlayerEvent =
 
 /**
  * Эффекты: просьбы к рантайму, у ядра нет средств их исполнить.
- * resolve-and-load — драйвер звука/видео через source-resolver;
- * load-context — догрузить контекст (фолбэк в избранное) и вернуть
- * ядру play с готовым списком.
+ * resolve-and-load — интент играть выбранный снапшот (переход движка
+ * или прямой play): диспетчер передаёт его координатору (playSnapshot)
+ * либо напрямую в драйвер, если координатор не подключён.
+ * load-context — догрузить контекст (фолбэк в избранное) с учётом
+ * причины перехода (расширение страницы/исчерпание волны в рантайме).
  */
 export type PlayerEffect =
-  | { type: 'resolve-and-load'; snapshot: AnySnapshot; position: number }
+  | { type: 'resolve-and-load'; snapshot: AnySnapshot; source: PlaySource; position: number }
   | { type: 'driver-play' }
   | { type: 'driver-pause' }
   | { type: 'driver-seek'; seconds: number }
   | { type: 'driver-stop' }
-  | { type: 'load-context'; source: PlaySource; contextRef: string | null };
+  | { type: 'load-context'; source: PlaySource; contextRef: string | null; reason: NextReason };
 
 /** Результат применения команды: новое состояние + эмиты. */
 export interface CommandResult {

@@ -1,5 +1,6 @@
 import { applyCommand, createInitialState } from '@/player/core/player';
 import type { Trace } from '@/player/core/trace';
+import type { NextReason } from '@/player/core/transitions';
 import type {
   CommandResult,
   CoreDeps,
@@ -8,17 +9,16 @@ import type {
   PlayerEvent,
 } from '@/player/core/types';
 import type { DriverEvent, PlaybackDriver } from '@/player/drivers/types';
-import type { PlaySource } from '@/types';
+import type { AnySnapshot, PlaySource } from '@/types';
 import { debugLog } from '@/lib/debug-log';
 
 /**
  * Диспетчер ядра (src/player/runtime): мост между чистым applyCommand и
- * миром. Владеет зеркалом CorePlaybackState (стор дёргает sync(), когда
- * его факты меняются), исполняет эффекты через PlaybackDriver и
- * переводит факты драйвера обратно в команды. Стор остаётся фасадом и
- * источником фактов (сеть, очередь, серверный стейт) — пока команды
- * переключаются на диспетчер по одной (7b+), неподключенные пути живут
- * как раньше.
+ * миром. Владеет состоянием CorePlaybackState (стор дёргает sync(), когда
+ * его факты меняются), маршрутизирует эффекты: транспортные — в
+ * PlaybackDriver, интенты play/load-context — в координацию стора
+ * (серверный раундтрип, офлайн, волна), и переводит факты драйвера
+ * обратно в команды.
  */
 
 export interface DispatcherDeps {
@@ -26,13 +26,20 @@ export interface DispatcherDeps {
   core: CoreDeps;
   /** Куда исполнять транспортные эффекты (createAudioDriver и далее видео). */
   driver: PlaybackDriver;
-  /** Команки-переходы из фактов драйвера (ended → track-ended): стор
-   *  добавляет свои офлайн/волна-обвязки и решает, слать ли ядру. */
+  /** Команды из фактов драйвера (ended → track-ended): стор пропускает
+   *  через свои сессионные гейты (волна/офлайн-фолбэк) и шлёт ядру. */
   onCommand?: (command: PlayerCommand) => void;
   /** События состояния наружу (UI/логи). */
   onEvent?: (event: PlayerEvent) => void;
-  /** Эффект load-context: догрузить контекст и вернуть ядру play. */
-  onLoadContext?: (source: PlaySource, contextRef: string | null) => void;
+  /**
+   * Интент resolve-and-load: ядро выбрало снапшот для игры. Координатор
+   * (стор) исполняет через playSnapshot — локальный старт + серверный
+   * раундтрип. Без хука эффект идёт напрямую в driver.load.
+   */
+  onPlayIntent?: (snapshot: AnySnapshot, source: PlaySource, position: number) => void;
+  /** Эффект load-context: догрузить контекст с учётом причины перехода
+   *  (страница поиска/плейлиста, исчерпание волны, фолбэк в избранное). */
+  onLoadContext?: (source: PlaySource, contextRef: string | null, reason: NextReason) => void;
 }
 
 export interface PlayerDispatcher {
@@ -52,11 +59,18 @@ export interface PlayerDispatcher {
 export function createDispatcher(deps: DispatcherDeps): PlayerDispatcher {
   let coreState = createInitialState();
 
+  /** Исполнение одного эффекта ядра: play/load-context — координатору, транспорт — драйверу. */
   function executeEffect(effect: CommandResult['effects'][number]): void {
     switch (effect.type) {
       case 'resolve-and-load':
-        debugLog('dispatcher', 'эффект resolve-and-load', { key: effect.snapshot ? `${effect.snapshot.type}:${effect.snapshot.source_id}` : null, position: effect.position });
-        deps.driver.load(effect.snapshot, effect.position);
+        debugLog('dispatcher', 'эффект resolve-and-load', {
+          key: effect.snapshot ? `${effect.snapshot.type}:${effect.snapshot.source_id}` : null,
+          source: effect.source,
+          position: effect.position,
+          via: deps.onPlayIntent ? 'coordinator' : 'driver',
+        });
+        if (deps.onPlayIntent) deps.onPlayIntent(effect.snapshot, effect.source, effect.position);
+        else deps.driver.load(effect.snapshot, effect.position);
         return;
       case 'driver-play':
         debugLog('dispatcher', 'эффект driver-play');
@@ -75,8 +89,8 @@ export function createDispatcher(deps: DispatcherDeps): PlayerDispatcher {
         deps.driver.stop();
         return;
       case 'load-context':
-        debugLog('dispatcher', 'эффект load-context', { source: effect.source, contextRef: effect.contextRef });
-        deps.onLoadContext?.(effect.source, effect.contextRef);
+        debugLog('dispatcher', 'эффект load-context', { source: effect.source, contextRef: effect.contextRef, reason: effect.reason });
+        deps.onLoadContext?.(effect.source, effect.contextRef, effect.reason);
         return;
     }
   }
@@ -122,17 +136,19 @@ export function bindPlayerDispatcher(dispatcher: PlayerDispatcher | null): void 
   activeDispatcher = dispatcher;
 }
 
-/** Команда ядру через активный диспетчер; false — диспетчер не поднят. */
-export function dispatchPlayerCommand(command: PlayerCommand): boolean {
+/**
+ * Команда ядру через активный диспетчер: результат applyCommand
+ * (новое состояние + события + эффекты) либо null, если диспетчер не поднят.
+ */
+export function dispatchPlayerCommand(command: PlayerCommand): CommandResult | null {
   if (!activeDispatcher) {
     // Не поднят: main.ts ещё не отработал или тест без вайринга — приказ
     // теряется. Логируем: молча потерянная команда — классика «не понимаю,
     // почему не перемотало».
     debugLog('dispatcher', 'команда без диспетчера (потеряна)', { type: command.type });
-    return false;
+    return null;
   }
-  activeDispatcher.dispatch(command);
-  return true;
+  return activeDispatcher.dispatch(command);
 }
 
 /**

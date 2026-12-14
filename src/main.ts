@@ -120,12 +120,19 @@ void useLayoutStore(pinia)
           },
           driver: combineDrivers(createAudioDriver(), createVideoDriver()),
           onCommand: (command) => {
-            // Факт «ended» превращён ядром в просьбу о переходе. Стор
-            // добавляет офлайн/волна-обвязку; ядру команду НЕ возвращаем:
-            // у зеркала нет очереди/контекста — applyNext ядра выбрал бы
-            // переход по своим (пустым) данным, двойное решение. Переезд
-            // решения переходов в ядро — шаг 8 (adapters).
+            // Факт ended с элемента: стор пропускает сессионные гейты
+            // (возврат в волну / офлайн-фолбэк) и передаёт track-ended ядру.
             if (command.type === 'track-ended') playerStore.handleTrackEnded();
+          },
+          onPlayIntent: (snapshot, source, position) => {
+            // Ядро выбрало снапшот для игры (переход по ended) — исполняем
+            // через серверную координацию стора (локальный старт + /play).
+            void playerStore.playSnapshot(snapshot, source, { rollSeed: false, position });
+          },
+          onLoadContext: (source, contextRef, reason) => {
+            // Конец контекста: стор расширяет страницу/станцию волны или
+            // уходит в фолбэк избранного.
+            void playerStore.handleLoadContext(source, contextRef, reason);
           },
         });
         bindPlayerDispatcher(dispatcher);
