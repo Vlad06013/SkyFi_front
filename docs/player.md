@@ -487,14 +487,34 @@ tests/e2e/specs/player/     — слой 2: реальный браузер «д
        ядро (`current`/`queuePending` ядра + звук output/rms). Юниты
        873/873, vue-tsc и eslint по изменённым файлам чистые, все 5
        cypress-спеков плеера зелёные.
-   8c. Ручные next/previous — решение ядра. skipNext/skipPrevious
-       ('manual') схлопываются до session-гейтов + команды
-       {type:'next', reason:'manual'} / {type:'previous'} ядру;
-       исполнение — тот же путь, что 8b. playOrToggle на том же
-       треке = toggle (уже в ядре с 7c). Проверка: юниты
-       (dispatcher-routing: ручной next при пустом контексте →
-       load-context-эффект), e2e-бейзлайн: шаг skipNext на моке
-       очереди.
+   8c. ✅ Ручные next/previous — решение ядра (2026-12-14).
+       `skipNext('manual')` и `skipPrevious()` схлопнуты до сессионного
+       гейта офлайн-волны (`leavingOfflineWaveSession`) + команд
+       `{type:'next', reason:'manual'}` / `{type:'previous'}` ядру;
+       исполнение — общий путь 8b (`onPlayIntent` → `playSnapshot`,
+       `load-context` → `handleLoadContext` с `reason:'manual'`, где
+       волна не считает пропущенный трек прослушанным). Общий хвост
+       переходов вынесен в `applyCoreTransitionResult` (сид офлайн-
+       перемешки + `commitRestart` при `driver-seek` из ядра).
+       **Ключевая деталь `previous`:** перед командой зеркало
+       синхронизируется позицией из часов (`positionSeconds` стора):
+       `timeupdate` пишет якорь мимо диспетчера, иначе порог рестарта
+       `> 3 с` решался бы по протухшей позиции последнего seek/репорта.
+       Быстрое листание без блокировки сохранено: ядро синхронно двигает
+       `current`, гонки `/play` разруливает `playToken` + `playAbort`.
+       `playOrToggle` на текущем треке уже идёт через `togglePlay` →
+       транспорт ядра (7c). Старые `offlineNext`/`runAction`/
+       `expandContextFor` оставлены только как фолбэк при неподнятом
+       диспетчере и для превью/prefetch — снос в 8e/9. Спеки:
+       `tests/unit/player/runtime/dispatcher-manual.spec.ts` (10 кейсов:
+       repeat=one при ручном next, пустой контекст → load-context,
+       волна без justEndedKey, порог 3 с от часов элемента, previous из
+       очереди в previous_*, быстрое листание с abort, playOrToggle);
+       в `dispatcher-lists.spec.ts` подключены хуки `onPlayIntent`/
+       `onLoadContext`. E2E `baseline.cy.ts` дополнен шагом `skipNext`
+       на моке очереди (`3.mp3`, честные `duration_ms` и эхо `/play`).
+       Юниты 883/883, vue-tsc и eslint по изменённым файлам чистые,
+       все 5 cypress-спеков плеера зелёные.
    8d. Адаптеры входов. Тонкий слой src/player/adapters/: UI-
        события, медиаклавиши и сокетные пуши нормализуются в
        PlayerCommand/синк-патчи на границе; публичное API стора

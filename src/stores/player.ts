@@ -61,7 +61,7 @@ import {
   shouldResumeWaveAfterCurrent,
   initPlayerSession,
 } from '@/player/runtime/session';
-import type { CorePlaybackState } from '@/player/core/types';
+import type { CommandResult, CorePlaybackState } from '@/player/core/types';
 import { dispatchPlayerCommand, resetPlayerDispatcher, syncPlayerDispatcher } from '@/player/runtime/dispatcher';
 import { onRealtimeReconnect } from '@/realtime';
 import { useAuthStore } from '@/stores/auth';
@@ -603,6 +603,12 @@ export const usePlayerStore = defineStore('player', () => {
     }
   }
 
+  /**
+   * Ручной «вперёд». Стор держит только офлайн-волна-гейт; выбор следующего
+   * (очередь → контекст → previous_* → load-context) делает ядро (8c),
+   * исполнение — тот же путь, что у ended (8b). Без блокировки «переход уже
+   * идёт»: ядро синхронно двигает current, а гонки /play разруливает playToken.
+   */
   function skipNext(reason: 'manual' | 'ended' = 'manual') {
     cancelPendingSeek();
     // Волна + офлайн: «вперёд» не берёт следующий трек окна (его нет локально),
@@ -611,9 +617,14 @@ export const usePlayerStore = defineStore('player', () => {
       void continueOfflineDownloadsSession({ force: true });
       return;
     }
-    // Без блокировки «переход уже идёт»: каждый тап считается от текущего
-    // (уже оптимистичного) стейта, поэтому быстрое листание идёт подряд,
-    // а гонки ответов разруливает playToken в playSnapshot.
+    if (reason === 'manual') {
+      const result = dispatchPlayerCommand({ type: 'next', reason: 'manual' });
+      if (result) {
+        applyCoreTransitionResult(result);
+        return;
+      }
+    }
+    // Диспетчер не поднят (юниты стора без вайринга) — прежний путь.
     void (async () => {
       if (isOfflinePlayback()) {
         const action = offlineNext(reason);
@@ -668,13 +679,19 @@ export const usePlayerStore = defineStore('player', () => {
       skipNext('ended');
       return;
     }
-    // Офлайн-шаффл доиграл перемешку: ядро роллило новый сид — учим в сторе,
-    // чтобы previewNext и ручной фолбэк шли по той же перемешке.
+    applyCoreTransitionResult(result);
+  }
+
+  /**
+   * Общий хвост переходов, решённых ядром (ended/next/previous, 8b–8c):
+   * новый сид офлайн-перемешки переносим в стор (превью/фолбэк), а на
+   * рестарт (repeat=one по ended или previous за порогом/в начале)
+   * догоняем позицию и серверный seek(0) — элемент уже перемотан драйвером.
+   */
+  function applyCoreTransitionResult(result: CommandResult): void {
     if (result.state.shuffleSeed && result.state.shuffleSeed !== state.value.shuffle_seed) {
       state.value = { ...state.value, shuffle_seed: result.state.shuffleSeed };
     }
-    // repeat=one: ядро уже перемотало и запустило элемент, стор догоняет
-    // позицию и серверный seek(0).
     if (result.effects.some((effect) => effect.type === 'driver-seek')) {
       void commitRestart();
     }
@@ -714,10 +731,23 @@ export const usePlayerStore = defineStore('player', () => {
     else toast.show('В избранном пусто', '', true);
   }
 
+  /**
+   * Ручной «назад». Сессионный гейт офлайн-волны — стор; порог рестарта
+   * (>3 с → рестарт, иначе предыдущий из виртуального потока) решает ядро
+   * (8c). Позицию из часов элемента синхронизируем в зеркало ДО команды:
+   * timeupdate пишет якорь стора мимо диспетчера, иначе ядро решило бы
+   * по протухшей позиции последнего seek/репорта.
+   */
   async function skipPrevious() {
     cancelPendingSeek();
     if (leavingOfflineWaveSession()) {
       await continueOfflineDownloadsSession({ force: true });
+      return;
+    }
+    syncPlayerDispatcher({ positionSeconds: Math.round(positionSeconds.value) });
+    const result = dispatchPlayerCommand({ type: 'previous' });
+    if (result) {
+      applyCoreTransitionResult(result);
       return;
     }
     await runAction(isOfflinePlayback() ? offlinePrevious() : resolvePrevious(engineContext(), positionSeconds.value));

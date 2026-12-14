@@ -23,6 +23,23 @@ const TRACK = {
   stream_url: null,
 };
 const KEY = 'skyfi:e2e-audio-1';
+/** Второй трек — лежит pending в очереди для шага ручного skipNext (8c). */
+const TRACK_NEXT = {
+  ...TRACK,
+  source_id: 'e2e-audio-2',
+  title: 'E2E Audio 2',
+  // Поток TRACK_NEXT — 3.mp3 (12.826 с по декодеру, test-audio-durations.cy.ts).
+  duration_ms: 12_826,
+};
+const KEY_NEXT = 'skyfi:e2e-audio-2';
+const QUEUE_ITEM_NEXT = {
+  id: 21,
+  player_state_id: 1,
+  added_by_user_id: null,
+  position: 1,
+  status: 'pending',
+  snapshot: TRACK_NEXT,
+};
 const SESSION = {
   token: 'e2e-token',
   user: { id: 1, name: 'E2E', email: 'e2e@test.skyfi', avatar_url: null },
@@ -63,9 +80,17 @@ describe('плеер: snapshot → test_audio → звук (baseline)', () => {
    *  force-применение отматывало бы элемент к 0 (тот же класс бага мока,
    *  что и у seek). */
   let lastPosition = 0;
+  /** Текущий снапшот/источник на «бэке» и очередь: /play эхом возвращает их,
+   *  иначе ответ на skipNext откатил бы стейт обратно на TRACK. */
+  let currentSnapshot = TRACK;
+  let currentSource = 'favorites';
+  let serverQueue = [QUEUE_ITEM_NEXT];
 
   beforeEach(() => {
     cy.clearSkyFiSession();
+    currentSnapshot = TRACK;
+    currentSource = 'favorites';
+    serverQueue = [QUEUE_ITEM_NEXT];
 
     // Catch-all под API: фейковый токен на живом бэке дал бы 401, а любой
     // 401 с токеном сносит сессию (onUnauthorized). Конкретные маршруты
@@ -85,20 +110,39 @@ describe('плеер: snapshot → test_audio → звук (baseline)', () => {
     cy.intercept('GET', '**/chats', []);
 
     // Координация плеера: детерминированные ответы вместо живых.
-    cy.intercept('GET', '**/player', envelope({ state: playerState(), queue: [] })).as('getPlayer');
+    cy.intercept('GET', '**/player', envelope({ state: playerState(), queue: serverQueue })).as('getPlayer');
     cy.intercept('GET', '**/player/queue', []).as('getQueue');
     cy.intercept('GET', '**/player/devices', envelope({ devices: [] })).as('getDevices');
     cy.intercept('PATCH', '**/player/devices/*/activate', (req) => {
       activeUuid = (req.url.match(/devices\/(.+)\/activate/) ?? [])[1] ?? 'unknown-device';
-      req.reply(envelope({ state: playerState({ active_device_id: activeUuid, version: 2 }), queue: [] }));
+      req.reply(envelope({ state: playerState({ active_device_id: activeUuid, version: 2 }), queue: serverQueue }));
     }).as('activate');
     cy.intercept('POST', '**/player/play', (req) => {
-      req.reply(envelope({ state: playerState({ is_playing: true, active_device_id: activeUuid, version: 3 }), queue: [] }));
+      const body = req.body as { snapshot?: typeof TRACK; playback_source?: string };
+      currentSnapshot = body.snapshot ?? TRACK;
+      currentSource = body.playback_source ?? 'favorites';
+      if (currentSource === 'queue') {
+        serverQueue = serverQueue.map((item) =>
+          item.snapshot.source_id === currentSnapshot.source_id ? { ...item, status: 'playing_now' } : item,
+        );
+      }
+      req.reply(
+        envelope({
+          state: playerState({
+            current_snapshot: currentSnapshot,
+            play_source: currentSource,
+            is_playing: true,
+            active_device_id: activeUuid,
+            version: 3,
+          }),
+          queue: serverQueue,
+        }),
+      );
     }).as('play');
     // Resume — ОТДЕЛЬНЫЙ эндпоинт (player/resume, не player/play): мокаем
     // явно, иначе запрос уходил в catch-all и ответ без state схлопывался.
     cy.intercept('POST', '**/player/resume', (req) => {
-      req.reply(envelope({ state: playerState({ is_playing: true, position_seconds: lastPosition, active_device_id: activeUuid, version: 6 }), queue: [] }));
+      req.reply(envelope({ state: playerState({ current_snapshot: currentSnapshot, play_source: currentSource, is_playing: true, position_seconds: lastPosition, active_device_id: activeUuid, version: 6 }), queue: serverQueue }));
     }).as('resume');
     cy.intercept('POST', '**/player/pause', (req) => {
       const body = req.body as { position_seconds?: number };
@@ -106,14 +150,14 @@ describe('плеер: snapshot → test_audio → звук (baseline)', () => {
       // repeat/shuffle в ответе — детерминированный дискриминатор синка:
       // play-команда их не трогает, так что в зеркале они могли появиться
       // только через replaceState-sync (7e).
-      req.reply(envelope({ state: playerState({ is_playing: false, position_seconds: lastPosition, active_device_id: activeUuid, version: 5, repeat_mode: 'all', shuffle_enabled: true }), queue: [] }));
+      req.reply(envelope({ state: playerState({ current_snapshot: currentSnapshot, play_source: currentSource, is_playing: false, position_seconds: lastPosition, active_device_id: activeUuid, version: 5, repeat_mode: 'all', shuffle_enabled: true }), queue: serverQueue }));
     }).as('pause');
     cy.intercept('POST', '**/player/seek', (req) => {
       // Ответ обязан эхом нести запрошенную позицию: иначе applyServerState
       // силой дёргал бы элемент назад (баг мока, не плеера).
       const body = req.body as { position_seconds?: number };
       lastPosition = body.position_seconds ?? lastPosition;
-      req.reply(envelope({ state: playerState({ position_seconds: body.position_seconds ?? 0, is_playing: true, active_device_id: activeUuid, version: 4 }), queue: [] }));
+      req.reply(envelope({ state: playerState({ current_snapshot: currentSnapshot, play_source: currentSource, position_seconds: body.position_seconds ?? 0, is_playing: true, active_device_id: activeUuid, version: 4 }), queue: serverQueue }));
     }).as('seek');
     cy.intercept('GET', '**/favorites', envelope({ tracks: [] })).as('getFavorites');
 
@@ -122,7 +166,9 @@ describe('плеер: snapshot → test_audio → звук (baseline)', () => {
     // элемент берёт его как есть, без CORS. 2.mp3 (~25 с): запас хода под
     // все ассерты и seek — 1.mp3 (~3.2 с) естественно эндится посреди теста.
     cy.intercept('POST', '**/audio/get-url', (req) => {
-      req.reply(envelope({ url: `${Cypress.config('baseUrl')}/test_audio/2.mp3`, ttlSec: 600 }));
+      const body = req.body as { source_id?: string };
+      const file = body.source_id === TRACK_NEXT.source_id ? '3.mp3' : '2.mp3';
+      req.reply(envelope({ url: `${Cypress.config('baseUrl')}/test_audio/${file}`, ttlSec: 600 }));
     }).as('getUrl');
 
     cy.visit('/', {
@@ -264,6 +310,40 @@ describe('плеер: snapshot → test_audio → звук (baseline)', () => {
     cy.window().should((win) => {
       const rms = (win as unknown as { __skyfiOutput: { rms(): number } }).__skyfiOutput.rms();
       expect(rms, 'rms сигнала после resume').to.be.greaterThan(0.001);
+    });
+
+    // Ручной skipNext по новому пути (8c: стор → команда next ядру → выбор
+    // pending очереди ядром → onPlayIntent → playSnapshot → /play → звук).
+    cy.window().then((win) => {
+      (win as unknown as { __player: { skipNext(): void } }).__player.skipNext();
+    });
+    cy.wait('@play').its('request.body').should((body) => {
+      expect(body.snapshot.source_id, 'skipNext выбрал трек из очереди').to.eq(TRACK_NEXT.source_id);
+      expect(body.playback_source, 'источник перехода — queue').to.eq('queue');
+    });
+    cy.wait('@getUrl');
+    cy.window().should((win) => {
+      const w = win as unknown as {
+        __player: { current: { source_id: string } | null; audioPlaying: boolean };
+        __playerDispatcher?: {
+          state(): { current: { source_id: string } | null; playSource: string; queuePending: unknown[] };
+        };
+        __skyfiOutput: {
+          snapshot(): { sounding: boolean; soundingKey: string | null };
+          elementTime(): number | null;
+          attachProbe(): boolean;
+          rms(): number;
+        };
+      };
+      expect(w.__playerDispatcher?.state().current?.source_id, 'current ядра после skipNext').to.eq(TRACK_NEXT.source_id);
+      expect(w.__playerDispatcher?.state().playSource, 'playSource ядра после skipNext').to.eq('queue');
+      expect(w.__playerDispatcher?.state().queuePending, 'queuePending ядра пуст').to.deep.eq([]);
+      expect(w.__player.current?.source_id, 'current стора после skipNext').to.eq(TRACK_NEXT.source_id);
+      expect(w.__player.audioPlaying, 'audioPlaying после skipNext').to.eq(true);
+      expect(w.__skyfiOutput.snapshot().soundingKey, 'output.soundingKey после skipNext').to.eq(KEY_NEXT);
+      expect(w.__skyfiOutput.elementTime() ?? 0, 'currentTime после skipNext').to.be.greaterThan(0.3);
+      if (w.__skyfiOutput.rms() <= 0.001) w.__skyfiOutput.attachProbe();
+      expect(w.__skyfiOutput.rms(), 'rms сигнала после skipNext').to.be.greaterThan(0.001);
     });
   });
 });

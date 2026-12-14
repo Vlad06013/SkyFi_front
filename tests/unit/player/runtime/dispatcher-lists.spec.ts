@@ -185,6 +185,12 @@ describe('runtime/dispatcher: зеркало очереди и контекст�
         rollId: () => 'seed-1',
       },
       driver: spyDriver(),
+      onPlayIntent: (snapshot, source, position) => {
+        void usePlayerStore().playSnapshot(snapshot, source, { rollSeed: false, position });
+      },
+      onLoadContext: (source, contextRef, reason) => {
+        void usePlayerStore().handleLoadContext(source, contextRef, reason);
+      },
     });
     bindPlayerDispatcher(dispatcher);
   });
