@@ -954,9 +954,10 @@ handshake `POST /broadcasting/auth` — путь на корне origin, вне
 
 **Скачивание установщика из браузера (кнопка «Скачать приложение»):**
 Публичные относительные ссылки — токен и версия не нужны, всегда
-отдаётся последний опубликованный установщик. Открываются напрямую
-(`<a href>` / `window.open`); пока ни один релиз не опубликован,
-ссылка отдаёт 404:
+отдаётся последний опубликованный установщик. Перед подстановкой в
+`href` / `window.open` обязательно прогнать через `resolveUrl()` (§1.7),
+иначе в браузере путь откроется на origin фронта (например, `:5173`),
+а не бэка. Пока ни один релиз не опубликован, ссылка отдаёт 404:
 - **Android APK:** `/storage/app-downloads/android/SkyFi-latest.apk`
   (обновляется при публикации `release-apk.sh`).
 - **Ubuntu:** `/storage/app-downloads/ubuntu/SkyFi-latest.deb`
@@ -1039,3 +1040,32 @@ self-hosted/manual режим — без Capgo-сервера):
 (не `@capgo/capacitor-updater`). `apk=1` для desktop не передаём:
 обновление нативной оболочки `.deb`/`.exe` через текущий APK-endpoint
 не поддерживается.
+
+В корне фронта нужен `electron-builder.yml` (или `electron-builder.config.*` /
+`build` в `package.json`; скрипт передаёт конфиг через `--config` явно,
+нестандартный путь — через `ELECTRON_BUILDER_CONFIG`) и `main` в
+`package.json` на Electron main-процесс. `appId`, `productName` и
+`linux.maintainer` задаются в конфиге фронта. Базовый `electron-builder.yml`:
+
+```yaml
+appId: com.skyfi.desktop
+productName: SkyFi
+directories:
+  output: release
+files:
+  - dist/**/*
+  - desktop/**/*
+  - package.json
+  - '!**/*.map'
+linux:
+  target:
+    - deb
+  category: AudioVideo
+  maintainer: SkyFi <dev@skyfi.app>
+win:
+  target:
+    - nsis
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+```

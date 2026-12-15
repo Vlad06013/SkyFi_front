@@ -22,6 +22,7 @@ const config = {
   linux: {
     target: ['deb'],
     category: 'AudioVideo',
+    maintainer: 'Vlad06013 <vlaprokudi06013@gmail.com>',
     // Фирменный суффикс в имени .deb; версия/арх подставляются builder'ом.
     artifactName: `\${productName}-\${version}-ubuntu-\${arch}.\${ext}`,
   },
