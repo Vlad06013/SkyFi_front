@@ -205,13 +205,14 @@ export const usePlayerStore = defineStore('player', () => {
 
   // Офлайн-тогл shuffle/repeat пишет только во вью: серверного ответа,
   // который учит зеркало, нет. Без этой синхронизации ядро листает
-  // скачанное в исходном порядке.
+  // скачанное в исходном порядке. Сид с null не синхронизируем: серверный
+  // стейт без shuffle_seed не должен затирать ключ зеркала (7e).
   watch(
     () => [state.value.shuffle_enabled, state.value.shuffle_seed, state.value.repeat_mode] as const,
     ([shuffleEnabled, seed, repeatMode]) => {
       syncPlayerDispatcher({
         shuffleEnabled,
-        shuffleSeed: seed ?? '',
+        ...(seed != null ? { shuffleSeed: seed } : {}),
         repeatMode,
       });
     },

@@ -28,6 +28,7 @@ public class MainActivity extends BridgeActivity {
         // него регистрация уходит в никуда — плагин не находится из JS.
         registerPlugin(DownloadServicePlugin.class);
         registerPlugin(TrackDownloadPlugin.class);
+        registerPlugin(ApkInstallerPlugin.class);
         super.onCreate(savedInstanceState);
         // Android 15+ рисует вебвью под системными барами, а env(safe-area-inset-*)
         // в WebView остаётся 0. Реальные отступы кладём в CSS-переменные.

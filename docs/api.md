@@ -952,6 +952,11 @@ handshake `POST /broadcasting/auth` — путь на корне origin, вне
 | `GET /app-updates/download/{id}` | подписанная ссылка из `url` бандла (без токена, живёт 60 мин) → ZIP-файл (`application/zip`) |
 | `GET /app-updates/download-apk/{id}` | подписанная ссылка из `url` оболочки (без токена, живёт 60 мин) → APK: `application/vnd.android.package-archive`, attachment `SkyFi-<version>.apk` |
 
+- `platform` — канал обновлений (строка до 16 символов), а не
+  только ОС: `android` — прод Android, `android-dev` — dev Android.
+  Каналы изолированы: релизы одного не выдаются клиентам другого,
+  одинаковые версии в разных каналах допустимы. Для desktop
+  используются `ubuntu`, `ubuntu-dev`, `windows`, `windows-dev`.
 - `kind`: `bundle` \| `apk`. Параметр `apk=1` — клиент умеет
   принимать офферы оболочки; без него `kind: apk` не выдаётся
   никогда (старый клиент попытался бы поставить APK как ZIP-бандл),
@@ -970,8 +975,10 @@ handshake `POST /broadcasting/auth` — путь на корне origin, вне
   оффер повторится при следующей проверке).
 - Публикация бандла (на бэке): собрать фронт (`npm run build`),
   заархивировать `dist` в ZIP и выполнить
-  `php artisan app:release dist.zip 1.4.0 --shell-min=1.0.0 [--mandatory] [--notes="Что нового"]`.
-  Повтор той же версии — 409.
+  `php artisan app:release dist.zip 1.4.0 --platform=android --shell-min=1.0.0 [--mandatory] [--notes="Что нового"]`.
+  Dev-релиз Android — `--platform=android-dev` или целиком
+  `./scripts/release-ota.sh --dev patch "…"` (без коммита и тега).
+  Повтор той же версии в том же канале — 409.
 - Публикация оболочки (на бэке):
   `php artisan app:release-apk <path-to.apk> 1.1.0 [--mandatory] [--notes="…"]`
   (копия файла в `storage/app/app-shell-releases`, sha256, запись
@@ -989,9 +996,15 @@ self-hosted/manual режим — без Capgo-сервера):
    релиза), версию оболочки — из нативного слоя (например,
    `App.getInfo().build` или константа, поднимаемая при сборке
    APK).
-2. При старте приложения (и по pull-to-refresh/кнопке
-   «Проверить обновления»): `GET /app-updates/check`. `null` —
-   ничего не делаем.
+2. Канал обновлений выбирается сборкой, а не захардкожен:
+   - Android prod (`com.skyfi.app`) → `platform=android`;
+   - Android dev (`com.skyfi.app.dev`) → `platform=android-dev`;
+   - Ubuntu/Windows → `ubuntu`, `ubuntu-dev`, `windows`,
+     `windows-dev` из build-time конфига.
+   При старте приложения (и по pull-to-refresh/кнопке
+   «Проверить обновления»): `GET /app-updates/check` с этим
+   `platform`. `null` — ничего не делаем. Если dev-сборка шлёт
+   `android`, она получает прод-релизы и не видит dev OTA.
 3. Есть обновление → фоном `CapacitorUpdater.download({url,
    version, checksum: sha256})` — плагин сам скачает и сверит
    хеш. Прогресс — по `size_bytes`.
@@ -1003,3 +1016,12 @@ self-hosted/manual режим — без Capgo-сервера):
    на предыдущую версию (встроенная защита от битых бандлов).
 6. `shell < shell_min_version` бэк отфильтрует сам — клиенту
    достаточно честно слать свою версию оболочки.
+
+**Desktop (Ubuntu/Windows):** использует тот же `GET /app-updates/check`
+и подписанные ссылки. Канал и имя приложения задаются build-time
+env-файлами (например, `.env.production` / `.env.development` или
+отдельные `.env.<platform>`), чтобы dev и prod ставились рядом и
+не перезаписывали друг друга. `kind: bundle` скачивается и
+применяется desktop-апдейтером (не `@capgo/capacitor-updater`).
+`apk=1` для desktop не передаём: обновление нативной оболочки
+`.deb`/`.exe` через текущий APK-endpoint не поддерживается.

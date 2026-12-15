@@ -25,6 +25,18 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
+    <!-- Установка обновлений оболочки из приложения (in-app APK update) -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <!-- Системный установщик должен быть виден на API 30+, иначе
+         ACTION_VIEW с APK падает ActivityNotFoundException -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="application/vnd.android.package-archive" />
+        </intent>
+    </queries>
+
     <application
             android:usesCleartextTraffic="true"
             android:allowBackup="true"

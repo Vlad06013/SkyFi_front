@@ -78,7 +78,7 @@ describe('pages/Home — пилюля станции', () => {
     expect(wrapper.get('.wave-station').text()).toContain('Хиты');
   });
 
-  it('сброс станции крестиком: сразу спиннер на обложке, откат при ошибке', async () => {
+  it('сброс станции крестиком: пилюля сразу «Моя волна», откат при ошибке', async () => {
     const { wrapper, player } = mountHome('wave');
     waveStationId.value = 'user:hits';
     waveStationName.value = 'Хиты';
@@ -91,17 +91,17 @@ describe('pages/Home — пилюля станции', () => {
     await wrapper.get('.wave-station-x').trigger('click');
 
     expect(select).toHaveBeenCalledWith(WAVE_STATION_DEFAULT);
-    // Оптимистично: пилюля сразу «Моя волна», спиннер на обложке крутится.
+    // Оптимистично: пилюля сразу «Моя волна», смена станции в полёте.
+    // (Спиннер ожидания живёт на обложке видео-диска — в клипе; аудио-диск
+    // после редизайна — чистая плазма, отдельной индикации нет.)
     expect(waveStationName.value).toBe('Моя волна');
     expect(waveStationPending.value).toBe(WAVE_STATION_DEFAULT);
-    expect(wrapper.get('.wave-disc').find('.clip-spinner').exists()).toBe(true);
 
     resolveSelect(true);
     await flushPromises();
     expect(waveStationPending.value).toBeNull();
-    expect(wrapper.get('.wave-disc').find('.clip-spinner').exists()).toBe(false);
 
-    // Ошибка: подпись и выбор откатываются, спиннер гаснет.
+    // Ошибка: подпись и выбор откатываются.
     waveStationId.value = 'user:hits';
     waveStationName.value = 'Хиты';
     await nextTick();
