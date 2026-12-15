@@ -29,6 +29,7 @@ import { clipBuffering, clipBufferPercent } from '@/player/drivers/video/video-b
 import { clipFrameReady, clipSurface, resyncClipAttachment, setHomeClipHost } from '@/player/drivers/video/video-driver';
 import { artistsLine, coverForContext, coverVar, snapshotCover, sourceTitle, trackCover } from '@/lib/cover';
 import { trackPointer } from '@/lib/pointer-drag';
+import { registerSkipMotion } from '@/player/adapters/skip-motion';
 import { WAVE_STATION_DEFAULT, waveStationEpoch, waveStationId, waveStationName, waveStationPending } from '@/api/wave';
 import { trackClipLine, videoClipLine } from '@/lib/clip-caption';
 import { clipResolveRevision, getCachedClipResolve } from '@/lib/clip-resolve-cache';
@@ -183,6 +184,7 @@ export default defineComponent({
     const swiping = ref(false);
     const swipeAnimating = ref(false);
     let swipeTimer: ReturnType<typeof setTimeout> | null = null;
+    let unregisterSkipMotion: (() => void) | null = null;
     /** Клик текущего жеста. Снимается сразу, как клик прошёл, и на следующем кадре: иначе флаг съедает следующий play. */
     let gestureClick: ((event: Event) => void) | null = null;
 
@@ -210,6 +212,7 @@ export default defineComponent({
       shelfObserver?.disconnect();
       clearIdleTimer();
       if (swipeTimer) clearTimeout(swipeTimer);
+      unregisterSkipMotion?.();
       disarmGestureClick();
       window.removeEventListener('keydown', onHomeKey, true);
       window.removeEventListener('pointerdown', onHomePointer, true);
@@ -261,7 +264,7 @@ export default defineComponent({
     }
 
     const swipeStyle = computed(() => ({
-      transform: swipeOffset.value ? `translate3d(${swipeOffset.value}px, 0, 0)` : undefined,
+      transform: swiping.value || swipeOffset.value ? `translate3d(${swipeOffset.value}px, 0, 0)` : undefined,
       transition: swipeAnimating.value ? 'transform 180ms cubic-bezier(.22, .7, .2, 1)' : 'none',
     }));
 
@@ -276,6 +279,34 @@ export default defineComponent({
         swiping.value = false;
         swipeTimer = null;
       }, swipeSettleMs);
+    }
+
+    /** Кнопки гарнитуры и руля: та же лента, что у пальца. false — ленты на экране нет. */
+    function animateHardwareSkip(direction: 'next' | 'prev'): boolean {
+      if (!homeActive.value || isTv.value || player.expanded) return false;
+      if (swipeAnimating.value) return true;
+      const el = swipeEl.value;
+      if (!el?.clientWidth || !current.value) return false;
+      const restartOnly = positionSeconds.value > player.skipRestartAfter;
+      if (direction === 'prev' && restartOnly) {
+        void skipPrevious();
+        return true;
+      }
+      const neighbor = direction === 'next' ? previewNext.value : previewPrevious.value;
+      if (!neighbor) return false;
+      const gap = Number.parseFloat(getComputedStyle(el).getPropertyValue('--pill-gap')) || 0;
+      const target = direction === 'next' ? -(el.clientWidth + gap) : el.clientWidth + gap;
+      swiping.value = true;
+      swipeAnimating.value = false;
+      swipeOffset.value = 0;
+      void nextTick(() => {
+        swipeEl.value?.getBoundingClientRect();
+        finishSwipe(target, () => {
+          if (direction === 'next') skipNext();
+          else void skipPrevious();
+        });
+      });
+      return true;
     }
 
     function onCardPointerDown(event: PointerEvent) {
@@ -446,6 +477,7 @@ export default defineComponent({
     onBeforeUnmount(() => syncIdleChrome(false));
 
     onMounted(() => {
+      unregisterSkipMotion = registerSkipMotion(animateHardwareSkip);
       window.addEventListener('keydown', onHomeKey, true);
       window.addEventListener('pointerdown', onHomePointer, true);
     });

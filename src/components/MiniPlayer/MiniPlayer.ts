@@ -1,6 +1,7 @@
 import { computed, defineComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { storeToRefs } from 'pinia';
 import { openExpanded, skipNext, skipPrevious, togglePlay } from '@/player/adapters/ui';
+import { registerSkipMotion } from '@/player/adapters/skip-motion';
 import { usePlayerStore } from '@/player/runtime/store';
 import { clipBuffering, clipBufferPercent } from '@/player/drivers/video/video-buffer';
 import { clipFrameReady, clipSurface, setMiniClipHost } from '@/player/drivers/video/video-driver';
@@ -312,6 +313,7 @@ export default defineComponent({
     }
 
     let widthObserver: ResizeObserver | null = null;
+    let unregisterSkipMotion: (() => void) | null = null;
 
     function onLike(index: number, event: MouseEvent) {
       if (index === 1) onHeart(event);
@@ -330,6 +332,17 @@ export default defineComponent({
     );
 
     onMounted(() => {
+      unregisterSkipMotion = registerSkipMotion((direction) => {
+        if (player.expanded) return false;
+        if (direction === 'next') {
+          if (!previewNext.value) return false;
+          commitNext();
+          return true;
+        }
+        if (player.positionSeconds > player.skipRestartAfter || !previewPrevious.value) return false;
+        commitPrev();
+        return true;
+      });
       centerSoon();
       window.addEventListener('resize', onResize);
       const el = trackEl.value;
@@ -342,6 +355,7 @@ export default defineComponent({
     });
 
     onBeforeUnmount(() => {
+      unregisterSkipMotion?.();
       widthObserver?.disconnect();
       widthObserver = null;
       endAnim?.cancel(false);

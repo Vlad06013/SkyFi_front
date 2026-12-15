@@ -1,5 +1,6 @@
 import { usePlayerStore } from '@/player/runtime/store';
 import { noteMediaScrub, stopMediaScrub } from '@/lib/media-scrub';
+import { playSkipMotion } from '@/player/adapters/skip-motion';
 
 /**
  * Адаптер медиа-клавиш (клавиатура, гарнитура, руль, браузерная
@@ -50,6 +51,7 @@ export function hardwareSkip(direction: 'next' | 'prev') {
   const now = Date.now();
   if (now - skipAt < 400) return;
   skipAt = now;
+  if (playSkipMotion(direction)) return;
   const player = usePlayerStore();
   if (direction === 'next') player.skipNext();
   else void player.skipPrevious();
