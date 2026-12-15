@@ -11,7 +11,7 @@ import { onUnauthorized } from '@/api/http';
 import { bindSessionRealtime, restartRealtime } from '@/realtime';
 import { useAudioPlayback } from '@/player/drivers/audio/audio-driver';
 import { createAudioDriver, setAudioDriverEvents } from '@/player/drivers/audio/audio-driver';
-import { createVideoDriver } from '@/player/drivers/video/video-driver';
+import { createVideoDriver, setVideoDriverEvents } from '@/player/drivers/video/video-driver';
 import { combineDrivers } from '@/player/drivers/types';
 import { bindMediaKeys } from '@/player/adapters/media-keys';
 import { bindMediaSession } from '@/player/adapters/media-session';
@@ -137,6 +137,7 @@ void useLayoutStore(pinia)
         });
         bindPlayerDispatcher(dispatcher);
         setAudioDriverEvents((event) => dispatcher.handleDriverEvent(event));
+        setVideoDriverEvents((event) => dispatcher.handleDriverEvent(event));
         if (import.meta.env.DEV) {
           (window as unknown as { __playerDispatcher: typeof dispatcher }).__playerDispatcher = dispatcher;
         }

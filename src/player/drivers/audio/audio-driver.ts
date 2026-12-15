@@ -179,6 +179,30 @@ function tryPlay(el: HTMLAudioElement) {
 }
 
 /**
+ * Исполнение эффекта driver-play (от ядра): мёртвая ссылка (протухший
+ * поток) перезагружается через резолвер, пока летит ссылка на новый трек
+ * (appliedKey ещё старый) — прежний элемент не запускаем, иначе прозвучал
+ * бы кусок старого трека до подмены src. Сам старт доводит loadSnapshot.
+ */
+function playCurrentAudio(): void {
+  const player = usePlayerStore();
+  if (!player.isActiveDevice || player.effectiveCurrent?.type !== 'track') return;
+  const el = currentAudio();
+  if (el.error) {
+    if (isLocalPlaybackUrl(el.currentSrc) || isLocalPlaybackUrl(el.src)) {
+      localFailed.add(snapshotKey(player.effectiveCurrent));
+    }
+    loadedKey = null;
+    appliedKey = null;
+    invalidateStream(player.effectiveCurrent);
+    void loadSnapshot(player.effectiveCurrent);
+    return;
+  }
+  if (appliedKey !== snapshotKey(player.effectiveCurrent)) return;
+  tryPlay(el);
+}
+
+/**
  * Слушатели аудио-элемента — источник фактов о звучании. Одноразовые на
  * элемент: старый элемент ещё шлёт ended/pause/error после замены — живым
  * считается только текущий singleton из elements.
@@ -427,9 +451,10 @@ export async function loadSnapshot(snapshot: AnySnapshot | null) {
 }
 
 /**
- * Вход драйвера: вотчеры стора → элемент. Смена эффективного снапшота,
- * роли активного устройства, исхода резолва клипа, is_playing, громкости,
- * сети — всё приходит сюда, драйвер только исполняет.
+ * Вход драйвера: подписки на факты среды, а не на команды (8e).
+ * Транспорт и seek исполняет PlaybackDriver по эффектам ядра; здесь
+ * остаются только смена источника (трек/роль активного/подмена клипом),
+ * громкость и возврат сети после офлайн-глушения.
  */
 export function useAudioPlayback() {
   const player = usePlayerStore();
@@ -447,96 +472,6 @@ export function useAudioPlayback() {
     ],
     ([snapshot]) => loadSnapshot(snapshot),
     { immediate: true },
-  );
-
-  // is_playing с сервера: активное устройство подчиняется, пульт глушит звук.
-  // Пока эффективный снапшот — клип, элемент не трогаем: src старый, иначе
-  // воспроизведение пошло бы одновременно с видео.
-  watch(
-    () => player.isActiveDevice && player.state.is_playing,
-    (shouldPlay) => {
-      const el = currentAudio();
-      if (!player.isActiveDevice || player.effectiveCurrent?.type !== 'track') {
-        runOwned(() => el.pause());
-        return;
-      }
-      // Мёртвая ссылка (протухший поток): play() не оживит — перезагружаем.
-      if (shouldPlay && el.error) {
-        if (isLocalPlaybackUrl(el.currentSrc) || isLocalPlaybackUrl(el.src)) {
-          localFailed.add(snapshotKey(player.effectiveCurrent));
-        }
-        loadedKey = null;
-        appliedKey = null;
-        invalidateStream(player.effectiveCurrent);
-        void loadSnapshot(player.effectiveCurrent);
-        return;
-      }
-      if (shouldPlay) {
-        // Пока за новый трек ещё летит ссылка, элемент несёт прежний: play()
-        // здесь дал бы секунду старого звука до подмены src — старт доводит
-        // loadSnapshot, когда поток реально встал (appliedKey === key).
-        if (appliedKey !== snapshotKey(player.effectiveCurrent)) return;
-        tryPlay(el);
-        return;
-      }
-      runOwned(() => el.pause());
-    },
-  );
-
-  // Подгонка дрейфа к серверной позиции — только при большом расхождении
-  // (иначе собственный периодический репорт позиции дёргал бы воспроизведение).
-  // Только когда поток соответствует текущему треку: сразу после смены трека
-  // позиция сервера — уже новая (0), а в элементе ещё играет старый трек.
-  watch(
-    () => [player.state.position_seconds, player.mediaSeek] as const,
-    ([position, generation], previous) => {
-      const el = getAudioElement();
-      if (!el || !player.isActiveDevice) return;
-      // Гейт по факту (appliedKey): пока летит ссылка, в элементе ещё старый
-      // трек — seek'ать его по позиции нового нельзя.
-      if (!player.effectiveCurrent || snapshotKey(player.effectiveCurrent) !== appliedKey) return;
-      console.debug(
-        `[audio] подгонка: стор ${position.toFixed(2)}, элемент ${el.currentTime.toFixed(2)}, ключ ${appliedKey}`,
-      );
-      const ended = el.ended;
-      const forced = previous != null && generation !== previous[1];
-      // Seek на край буфера: currentTime элемента ещё старый, а пауза
-      // от неудачного seek уже выглядит как пауза пользователя.
-      // Переход решаем по целевой позиции, до присваивания.
-      if (forced) noteOfflineBufferEnd(el, position);
-      if (
-        Number.isFinite(el.duration) &&
-        (forced || Math.abs(el.currentTime - position) > 2.5) &&
-        Math.abs(el.currentTime - position) > 0.05
-      ) {
-        el.currentTime = position;
-      }
-      // repeat=one: бэк отвечает seek(0) без смены is_playing — элемент после
-      // 'ended' остался на паузе, автоповтор должен его возобновить.
-      if (ended && player.state.is_playing) tryPlay(el);
-    },
-  );
-
-  // Тап при рассинхроне (сервер: играем, элемент молчит) — пинаем элемент.
-  // Убитый поток (el.error) перезагружаем: play() мёртвой ссылке не поможет.
-  watch(
-    () => player.engineKick,
-    () => {
-      if (!player.isActiveDevice || !player.state.is_playing) return;
-      if (player.effectiveCurrent?.type !== 'track') return;
-      const el = currentAudio();
-      if (el.error) {
-        if (isLocalPlaybackUrl(el.currentSrc) || isLocalPlaybackUrl(el.src)) {
-          localFailed.add(snapshotKey(player.effectiveCurrent));
-        }
-        loadedKey = null;
-        appliedKey = null;
-        invalidateStream(player.effectiveCurrent);
-        void loadSnapshot(player.effectiveCurrent);
-        return;
-      }
-      tryPlay(el);
-    },
   );
 
   watch(
@@ -600,8 +535,7 @@ export function createAudioDriver(): PlaybackDriver {
     },
     play() {
       debugLog('audio', 'driver.play');
-      const el = getAudioElement();
-      if (el) tryPlay(el);
+      playCurrentAudio();
     },
     pause() {
       debugLog('audio', 'driver.pause');

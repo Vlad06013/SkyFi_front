@@ -3,6 +3,7 @@ import * as playerApi from '@/api/player';
 import { debugLog } from '@/lib/debug-log';
 import { sameQueue, sortQueue } from '@/player/core/queue';
 import { snapshotKey } from '@/player/core/transitions';
+import { dispatchPlayerCommand } from '@/player/runtime/dispatcher';
 import {
   clearOfflineSession,
   isOfflinePlayback,
@@ -111,6 +112,11 @@ export function setLastPositionPushSeconds(seconds: number | null): void {
 }
 
 // --- Применение состояния.
+
+/** Совпадение снапшотов по ключу (каждый ответ сервера создаёт новый объект). */
+function sameSnapshot(a: AnySnapshot | null, b: AnySnapshot | null): boolean {
+  return (a ? snapshotKey(a) : '') === (b ? snapshotKey(b) : '');
+}
 
 /**
  * Reconnect активного устройства: координация (version, active_device_id,
@@ -280,9 +286,28 @@ export function applyServerState(payload: PlayerStatePayload, opts: { force?: bo
     position: payload.state.position_seconds,
     key: payload.state.current_snapshot ? snapshotKey(payload.state.current_snapshot) : null,
   });
+  const prev = b.getState();
+  const wasApplied = serverStateApplied;
   serverStateApplied = true;
   applyingServer = true;
   b.replaceState(payload.state);
+  // Подмена поменяла транспорт/позицию на активном устройстве (холодный
+  // старт из кеша с is_playing=true против серверной паузы, чужой seek):
+  // приказ идёт через ядро — параллельных вотчеров is_playing в драйверах
+  // больше нет (8e). Свои ответы уже синхронизированы оптимистичной веткой,
+  // поэтому диффа по ним нет и повторных эффектов не возникает.
+  if (b.isActiveDevice()) {
+    if (
+      wasApplied &&
+      sameSnapshot(prev.current_snapshot, payload.state.current_snapshot) &&
+      prev.position_seconds !== payload.state.position_seconds
+    ) {
+      dispatchPlayerCommand({ type: 'seek', seconds: payload.state.position_seconds });
+    }
+    if (prev.is_playing !== payload.state.is_playing) {
+      dispatchPlayerCommand({ type: payload.state.is_playing ? 'resume' : 'pause' });
+    }
+  }
   b.applyServerDevices(payload.state.devices);
   // Полная подмена — серверный стейт теперь локальная правда: офлайн-
   // расхождение (если было) закрыто, resync снова может подменять.
@@ -327,7 +352,9 @@ export function applyCommandState(payload: PlayerStatePayload): void {
  * и по регистрации устройства, с позицией последнего репорта, и её
  * применение дёргало бы звук назад. Транспорт совпал и позиция в стейте —
  * та, что мы сами отправляли (последний репорт/seek), — слияние. Позиция
- * чужая (пульт seek'нул/поставил паузу) или транспорт не совпал — целиком.
+ * чужая (пульт seek'нул/поставил паузу) или транспорт не совпал — целиком
+ * через applyServerState, который и нормализует дифф транспорта/позиции
+ * в команды ядру (8e): драйвер исполняет эффекты ядра, без вотчеров стора.
  */
 export function applySocketState(payload: PlayerStatePayload): void {
   const b = requireBridge();
@@ -336,26 +363,26 @@ export function applySocketState(payload: PlayerStatePayload): void {
   if (serverStateApplied && b.isActiveDevice()) {
     const mine = b.getState();
     const theirs = payload.state;
-    const sameTransport =
-      theirs.is_playing === mine.is_playing &&
-      (theirs.current_snapshot ? snapshotKey(theirs.current_snapshot) : '') ===
-        (mine.current_snapshot ? snapshotKey(mine.current_snapshot) : '');
-    if (sameTransport) {
-      // Позиция, которую мы сами отправляли (репорт/seek), а штамп сервер
-      // свежит при любом broadcast'е: по штампу такой ивент не отличить
-      // от чужой команды, а force-применение отматывало играющий элемент
-      // к округлённому репорту («буксование»). Своя позиция — слиянием.
-      const ownPosition =
-        lastPositionPushSeconds == null || Math.abs(theirs.position_seconds - lastPositionPushSeconds) <= 1.5;
-      debugLog('server-sync', `socket: ${ownPosition ? 'merged (своя позиция)' : 'force (чужая позиция)'}`, {
-        position: theirs.position_seconds,
-        push: lastPositionPushSeconds,
-        version: theirs.version,
-      });
-      if (ownPosition) {
-        applyServerStateMerged(payload);
-        return;
-      }
+    const sameTrack = sameSnapshot(theirs.current_snapshot, mine.current_snapshot);
+    const sameTransport = theirs.is_playing === mine.is_playing && sameTrack;
+    // Позиция, которую мы сами отправляли (репорт/seek), а штамп сервер
+    // свежит при любом broadcast'е: по штампу такой ивент не отличить
+    // от чужой команды, а force-применение отматывало играющий элемент
+    // к округлённому репорту («буксование»). Вычисляем ДО applyServerState:
+    // полная подмена перезаписывает lastPositionPushSeconds серверной позицией.
+    const ownPosition =
+      lastPositionPushSeconds == null || Math.abs(theirs.position_seconds - lastPositionPushSeconds) <= 1.5;
+    debugLog('server-sync', `socket: ${sameTransport && ownPosition ? 'merged' : 'force + команды ядру'}`, {
+      sameTrack,
+      sameTransport,
+      ownPosition,
+      position: theirs.position_seconds,
+      push: lastPositionPushSeconds,
+      version: theirs.version,
+    });
+    if (sameTransport && ownPosition) {
+      applyServerStateMerged(payload);
+      return;
     }
   }
   applyServerState(payload);

@@ -4,9 +4,15 @@ import { effectScope } from 'vue';
 import * as playerApi from '@/api/player';
 import * as audioApi from '@/api/audio';
 import * as videosApi from '@/api/videos';
-import { useAudioPlayback } from '@/player/drivers/audio/audio-driver';
+import { createAudioDriver, setAudioDriverEvents, useAudioPlayback } from '@/player/drivers/audio/audio-driver';
 import { getClipVideoElement } from '@/player/drivers/elements';
-import { useVideoPlayback } from '@/player/drivers/video/video-driver';
+import {
+  createVideoDriver,
+  setVideoDriverEvents,
+  useVideoPlayback,
+} from '@/player/drivers/video/video-driver';
+import { combineDrivers } from '@/player/drivers/types';
+import { bindPlayerDispatcher, createDispatcher } from '@/player/runtime/dispatcher';
 import { useClipResolve } from '@/player/runtime/clips/resolve';
 import { clipBuffering, clipBufferPercent } from '@/player/drivers/video/video-buffer';
 import { clipFrameReady } from '@/player/drivers/video/video-driver';
@@ -111,9 +117,25 @@ describe('player/drivers/video-driver: транспорт чистого вид�
     auth.user = { id: 1 } as never;
     const devices = useDevicesStore();
     devices.myDeviceUuid = 'uuid-1';
+
+    // Вайринг как в main.ts (8e): транспорт идёт стор → ядро → PlaybackDriver,
+    // параллельных вотчеров is_playing в драйверах больше нет.
+    const dispatcher = createDispatcher({
+      core: { isOffline: () => false, isPlayableOffline: () => false, rollId: () => 'seed' },
+      driver: combineDrivers(createAudioDriver(), createVideoDriver()),
+      onCommand: (command) => {
+        if (command.type === 'track-ended') usePlayerStore().handleTrackEnded();
+      },
+    });
+    bindPlayerDispatcher(dispatcher);
+    setAudioDriverEvents((event) => dispatcher.handleDriverEvent(event));
+    setVideoDriverEvents((event) => dispatcher.handleDriverEvent(event));
   });
 
   afterEach(() => {
+    bindPlayerDispatcher(null);
+    setAudioDriverEvents(() => undefined);
+    setVideoDriverEvents(() => undefined);
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
     vi.useRealTimers();
@@ -513,6 +535,36 @@ describe('player/drivers/video-driver: транспорт чистого вид�
     player.state = { ...player.state, is_playing: false };
     await vi.advanceTimersByTimeAsync(0);
     expect(clipBuffering.value).toBe(false);
+    scope.stop();
+  });
+
+  it('факт ended видео уходит через DriverEvent диспетчера в стор (8e)', async () => {
+    const scope = effectScope();
+    const player = usePlayerStore();
+    player.state = { ...player.state, active_device_id: 'uuid-1' };
+    scope.run(() => {
+      useAudioPlayback();
+      useVideoPlayback();
+      useClipResolve();
+    });
+    const endedVideo: VideoSnapshot = { ...video, source_id: 'v-ended-fact' };
+    playSnapshotMock.mockResolvedValue({
+      state: { ...player.state, current_snapshot: { ...endedVideo }, is_playing: true, active_device_id: 'uuid-1' },
+      queue: [],
+    } as never);
+    fetchVideoStreamsMock.mockResolvedValue({
+      streams: [{ quality: 720, url: 'https://cdn.test/v-ended-fact.mp4' }],
+      hls: null,
+      ttl_sec: 300,
+    } as never);
+
+    await player.playSnapshot(endedVideo, 'search');
+    await vi.advanceTimersByTimeAsync(0);
+    const endedSpy = vi.spyOn(player, 'handleTrackEnded').mockImplementation(() => undefined);
+
+    getClipVideoElement()!.dispatchEvent(new Event('ended'));
+
+    expect(endedSpy).toHaveBeenCalledTimes(1);
     scope.stop();
   });
 });

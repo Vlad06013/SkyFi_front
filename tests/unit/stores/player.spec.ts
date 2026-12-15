@@ -18,6 +18,8 @@ import { useDownloadsStore } from '@/stores/downloads';
 import { useOnlineStore } from '@/stores/online';
 import { usePlayerStore } from '@/stores/player';
 import { useToastStore } from '@/stores/toast';
+import { bindPlayerDispatcher, createDispatcher } from '@/player/runtime/dispatcher';
+import type { PlaybackDriver } from '@/player/drivers/types';
 import type { PlayerDevice, QueueItem, SearchPagePayload, TrackSnapshot, VideoSnapshot } from '@/types';
 
 vi.mock('@/api/queue', () => ({
@@ -324,6 +326,7 @@ describe('stores/player: качество клипа', () => {
 describe('stores/player: рассинхрон сервера с реальным воспроизведением', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
+    bindPlayerDispatcher(null);
     pausePlaybackMock.mockReset();
     playSnapshotMock.mockReset();
     vi.useFakeTimers();
@@ -331,8 +334,21 @@ describe('stores/player: рассинхрон сервера с реальным
   });
 
   afterEach(() => {
+    bindPlayerDispatcher(null);
     vi.useRealTimers();
   });
+
+  /** Шпион драйвера на диспетчере: пинок рассинхрона идёт командой resume ядру (8e). */
+  function bindSpyDriver() {
+    const driver: PlaybackDriver = { load: vi.fn(), play: vi.fn(), pause: vi.fn(), seek: vi.fn(), stop: vi.fn() };
+    bindPlayerDispatcher(
+      createDispatcher({
+        core: { isOffline: () => false, isPlayableOffline: () => false, rollId: () => 'seed' },
+        driver,
+      }),
+    );
+    return driver;
+  }
 
   /** Активное автризованное устройство, сервер уверен, что играем трек. */
   function desyncedPlayer() {
@@ -350,17 +366,20 @@ describe('stores/player: рассинхрон сервера с реальным
     return player;
   }
 
-  it('togglePlay: элемент молчит — пинок движка, пауза на бэк не уходит', async () => {
+  it('togglePlay: элемент молчит — пинок движка через ядро (driver.play), пауза на бэк не уходит', async () => {
+    const driver = bindSpyDriver();
     const player = desyncedPlayer();
 
     await player.togglePlay();
 
     expect(pausePlaybackMock).not.toHaveBeenCalled();
-    expect(player.engineKick).toBe(1);
+    expect(driver.play).toHaveBeenCalledTimes(1);
+    expect(driver.pause).not.toHaveBeenCalled();
     expect(player.state.is_playing).toBe(true);
   });
 
   it('togglePlay: элемент реально играет — обычная пауза', async () => {
+    const driver = bindSpyDriver();
     const player = desyncedPlayer();
     player.setAudioPlaying(true);
     pausePlaybackMock.mockResolvedValue({ state: { ...player.state, is_playing: false }, queue: [] } as never);
@@ -368,7 +387,8 @@ describe('stores/player: рассинхрон сервера с реальным
     await player.togglePlay();
 
     expect(pausePlaybackMock).toHaveBeenCalledTimes(1);
-    expect(player.engineKick).toBe(0);
+    expect(driver.pause).toHaveBeenCalledTimes(1);
+    expect(driver.play).not.toHaveBeenCalled();
   });
 
   it('isPlaying: грейс, затем честная пауза; элемент заиграл — сразу плей', async () => {
@@ -401,6 +421,7 @@ describe('stores/player: рассинхрон сервера с реальным
   });
 
   it('togglePlay во время резолва клипа — честная пауза, а не пинок движка', async () => {
+    const driver = bindSpyDriver();
     const player = desyncedPlayer();
     await vi.advanceTimersByTimeAsync(0);
     player.setClipResolving();
@@ -409,7 +430,8 @@ describe('stores/player: рассинхрон сервера с реальным
     await player.togglePlay();
 
     expect(pausePlaybackMock).toHaveBeenCalledTimes(1);
-    expect(player.engineKick).toBe(0);
+    expect(driver.pause).toHaveBeenCalledTimes(1);
+    expect(driver.play).not.toHaveBeenCalled();
   });
 
   it('isPlaying: пульт зеркалит сервер, пауза — сразу false', () => {

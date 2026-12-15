@@ -1053,7 +1053,7 @@ export const usePlayerStore = defineStore('player', () => {
         return;
       }
       if (state.value.is_playing && !audioPlaying.value) {
-        kickEngine();
+        dispatchTransport(true);
         return;
       }
       // Перед остановкой локальную позицию кладём в стейт: иначе сырое
@@ -1094,7 +1094,7 @@ export const usePlayerStore = defineStore('player', () => {
         return;
       }
       unlockMediaPlayback();
-      kickEngine();
+      dispatchTransport(true);
       return;
     }
     await commitTransport(!wasPlaying);
@@ -1111,7 +1111,7 @@ export const usePlayerStore = defineStore('player', () => {
     if (action === 'play' && state.value.is_playing) {
       if (isActiveDevice.value && !audioPlaying.value) {
         unlockMediaPlayback();
-        kickEngine();
+        dispatchTransport(true);
       }
       return;
     }
@@ -1333,11 +1333,6 @@ export const usePlayerStore = defineStore('player', () => {
    * ползунок дальше тикает по часам, хотя кадр стоит.
    */
   const playbackStalled = ref(false);
-  /**
-   * Пинок движку: элемент должен реально заиграть. Счётчик, а не колбэк —
-   * движки (аудио/видео) сами решают, кто из них текущий, по своим вотчерам.
-   */
-  const engineKick = ref(0);
 
   function setAudioPlaying(playing: boolean) {
     audioPlaying.value = playing;
@@ -1350,10 +1345,6 @@ export const usePlayerStore = defineStore('player', () => {
     anchor.value = Math.max(0, Math.round(measured));
     anchorAt = Date.now();
     playbackStalled.value = stalled;
-  }
-
-  function kickEngine() {
-    engineKick.value += 1;
   }
 
   /** Текущий движок грузит поток/резолвит клип — реконсиляцию-паузу держим, пока грузится. */
@@ -1833,8 +1824,6 @@ export const usePlayerStore = defineStore('player', () => {
 
   let seekCommitTimer: ReturnType<typeof setTimeout> | null = null;
   let pendingSeekSeconds: number | null = null;
-  /** Принудительный seek элемента, даже если серверные секунды не изменились. */
-  const mediaSeek = ref(0);
 
   function cancelPendingSeek() {
     if (seekCommitTimer) {
@@ -2192,7 +2181,9 @@ export const usePlayerStore = defineStore('player', () => {
       playSnapshot(snapshot, source, { contextItems: opts?.contextItems }),
     getState: () => state.value,
     patchState: (patch) => {
+      const transportChanged = patch.is_playing !== undefined && patch.is_playing !== state.value.is_playing;
       state.value = { ...state.value, ...patch };
+      if (transportChanged) dispatchTransport(state.value.is_playing);
     },
   });
 
@@ -2354,11 +2345,9 @@ export const usePlayerStore = defineStore('player', () => {
     durationSeconds,
     progress,
     progressSmooth,
-    mediaSeek,
     positionSeconds,
     audioPlaying,
     playbackStalled,
-    engineKick,
     engineLoading,
     streamWarming,
     audioLoading,

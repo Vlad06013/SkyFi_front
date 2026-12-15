@@ -1,5 +1,6 @@
 import { usePlayerStore } from '@/stores/player';
 import { snapshotKey } from '@/player/core/transitions';
+import { seek } from '@/player/adapters/ui';
 
 /**
  * Удержание перемотки на руле/гарнитуре. Пока кнопку держат, система шлёт
@@ -58,6 +59,7 @@ function stepSeconds(now: number): number {
   return Math.min(MAX_STEP_SECONDS, BASE_STEP_SECONDS * 2 ** ramp);
 }
 
+/** Тик удержания: шаг от текущей позиции через UI-адаптер; у краёв — стоп. */
 function tick() {
   const now = Date.now();
   if (now - lastEventAt > RELEASE_GAP_MS) {
@@ -75,14 +77,14 @@ function tick() {
   const next = position + (direction ?? 1) * stepSeconds(now);
   if (next >= duration) {
     // Вплотную до конца: элемент доигрывает край — ended сам переключит.
-    player.seek(duration);
+    seek(duration);
     stop();
     return;
   }
   if (next <= 0) {
-    player.seek(0);
+    seek(0);
     stop();
     return;
   }
-  player.seek(next);
+  seek(next);
 }

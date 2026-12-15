@@ -345,5 +345,58 @@ describe('плеер: snapshot → test_audio → звук (baseline)', () => {
       if (w.__skyfiOutput.rms() <= 0.001) w.__skyfiOutput.attachProbe();
       expect(w.__skyfiOutput.rms(), 'rms сигнала после skipNext').to.be.greaterThan(0.001);
     });
+
+    // Чужая команда с пульта по сокету (8e: applySocketState → applyServerState
+    // → команды ядру → PlaybackDriver, без вотчеров is_playing/mediaSeek):
+    // сначала пауза на 2 с, затем resume со seek на 6 с.
+    cy.window().then((win) => {
+      const w = win as unknown as {
+        __player: {
+          state: { version: number };
+          applySocketState(payload: unknown): void;
+        };
+      };
+      w.__player.applySocketState({
+        state: { ...w.__player.state, is_playing: false, position_seconds: 2, version: w.__player.state.version + 1 },
+        queue: [],
+      });
+    });
+    cy.window().should((win) => {
+      const w = win as unknown as {
+        __player: { state: { is_playing: boolean; position_seconds: number }; audioPlaying: boolean };
+        __playerDispatcher?: { state(): { wantPlaying: boolean; positionSeconds: number } };
+        __skyfiOutput: { elementTime(): number | null };
+      };
+      expect(w.__player.state.is_playing, 'сокет: is_playing вниз').to.eq(false);
+      expect(w.__player.audioPlaying, 'сокет: элемент встал на паузу').to.eq(false);
+      expect(w.__playerDispatcher?.state().wantPlaying, 'сокет: wantPlaying ядра вниз').to.eq(false);
+      expect(w.__playerDispatcher?.state().positionSeconds, 'сокет: позиция ядра').to.eq(2);
+      expect(w.__skyfiOutput.elementTime(), 'сокет: currentTime элемента').to.be.closeTo(2, 0.3);
+    });
+
+    cy.window().then((win) => {
+      const w = win as unknown as {
+        __player: {
+          state: { version: number };
+          applySocketState(payload: unknown): void;
+        };
+      };
+      w.__player.applySocketState({
+        state: { ...w.__player.state, is_playing: true, position_seconds: 6, version: w.__player.state.version + 1 },
+        queue: [],
+      });
+    });
+    cy.window().should((win) => {
+      const w = win as unknown as {
+        __player: { audioPlaying: boolean };
+        __playerDispatcher?: { state(): { wantPlaying: boolean; positionSeconds: number } };
+        __skyfiOutput: { elementTime(): number | null; rms(): number };
+      };
+      expect(w.__player.audioPlaying, 'сокет: элемент снова звучит').to.eq(true);
+      expect(w.__playerDispatcher?.state().wantPlaying, 'сокет: wantPlaying ядра вверх').to.eq(true);
+      expect(w.__playerDispatcher?.state().positionSeconds, 'сокет: позиция ядра после seek').to.eq(6);
+      expect(w.__skyfiOutput.elementTime() ?? 0, 'сокет: currentTime после seek(6)').to.be.greaterThan(5.8);
+      expect(w.__skyfiOutput.rms(), 'сокет: rms сигнала').to.be.greaterThan(0.001);
+    });
   });
 });

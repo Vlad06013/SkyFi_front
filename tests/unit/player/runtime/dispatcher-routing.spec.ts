@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { bindPlayerDispatcher, createDispatcher } from '@/player/runtime/dispatcher';
-import { applyServerState } from '@/player/runtime/server-sync';
+import { applyServerState, applySocketState, setLastPositionPushSeconds } from '@/player/runtime/server-sync';
 import type { PlaybackDriver } from '@/player/drivers/types';
 import { useAuthStore } from '@/stores/auth';
 import { useDevicesStore } from '@/stores/devices';
+import { useOnlineStore } from '@/stores/online';
 import { usePlayerStore } from '@/stores/player';
 import type { TrackSnapshot } from '@/types';
 
@@ -186,6 +187,135 @@ describe('runtime/dispatcher: транспорт через ядро (7c)', () =
     pausePlaybackMock.mockResolvedValue({ state: { ...player.state, is_playing: false }, queue: [] } as never);
     // Диспетчер не поднят (null): команда теряется, как и у seek.
     await player.togglePlay();
+    expect(player.state.is_playing).toBe(false);
+  });
+
+  it('hardwareTransport(play) при молчащем элементе: resume через ядро → driver.play (8e)', async () => {
+    const { play, pause } = bound();
+    const player = activePlayer();
+    // Сервер думает, что играем, а элемент молчит (audioPlaying=false).
+    await player.hardwareTransport('play');
+
+    expect(play).toHaveBeenCalledTimes(1);
+    expect(pause).not.toHaveBeenCalled();
+    expect(pausePlaybackMock).not.toHaveBeenCalled();
+    expect(resumePlaybackMock).not.toHaveBeenCalled();
+  });
+
+  it('офлайн-фолбэк без скачанного (patchState is_playing=false): пауза через ядро → driver.pause (8e)', async () => {
+    const { dispatcher, play, pause } = bound();
+    const player = activePlayer();
+    useOnlineStore().isOnline = false;
+    player.state = { ...player.state, play_source: 'wave' };
+
+    // Буфер нескачанной волны кончился, скачанного нет: сессия снимает
+    // залипший is_playing через patchState боевого моста стора.
+    await player.continueOfflineDownloads({ force: true });
+
+    expect(pause).toHaveBeenCalledTimes(1);
+    expect(play).not.toHaveBeenCalled();
+    expect(player.state.is_playing).toBe(false);
+    expect(dispatcher.state().wantPlaying).toBe(false);
+  });
+});
+
+describe('runtime/dispatcher: серверные пуши и полная подмена → команды ядру (8e)', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    bindPlayerDispatcher(null);
+  });
+
+  function bound() {
+    const { driver, play, pause, seek } = spyDriver();
+    const dispatcher = createDispatcher({
+      core: { isOffline: () => false, isPlayableOffline: () => false, rollId: () => 's' },
+      driver,
+    });
+    bindPlayerDispatcher(dispatcher);
+    return { dispatcher, play, pause, seek };
+  }
+
+  function activeApplied() {
+    useAuthStore().user = { id: 1 } as never;
+    useDevicesStore().myDeviceUuid = 'uuid-1';
+    const player = usePlayerStore();
+    applyServerState(
+      {
+        state: {
+          ...player.state,
+          current_snapshot: track,
+          is_playing: true,
+          position_seconds: 10,
+          version: 1,
+          active_device_id: 'uuid-1',
+        },
+        queue: [],
+      } as never,
+      { force: true },
+    );
+    return player;
+  }
+
+  it('applySocketState: чужой seek на том же треке → driver.seek, без дубля', () => {
+    const { seek } = bound();
+    const player = activeApplied();
+    setLastPositionPushSeconds(10);
+
+    applySocketState({
+      state: { ...player.state, position_seconds: 80, version: 2 },
+      queue: [],
+    } as never);
+
+    expect(seek).toHaveBeenCalledTimes(1);
+    expect(seek).toHaveBeenCalledWith(80);
+  });
+
+  it('applySocketState: эхо своего репорта позиции не дёргает driver.seek', () => {
+    const { seek } = bound();
+    const player = activeApplied();
+    setLastPositionPushSeconds(10);
+
+    applySocketState({
+      state: { ...player.state, position_seconds: 10, version: 2, repeat_mode: 'all' },
+      queue: [],
+    } as never);
+
+    expect(seek).not.toHaveBeenCalled();
+  });
+
+  it('applySocketState: чужая пауза → driver.pause один раз', () => {
+    const { pause } = bound();
+    const player = activeApplied();
+    setLastPositionPushSeconds(10);
+
+    applySocketState({
+      state: { ...player.state, is_playing: false, position_seconds: 10, version: 2 },
+      queue: [],
+    } as never);
+
+    expect(pause).toHaveBeenCalledTimes(1);
+  });
+
+  it('applyServerState на холодном старте: кеш «играет» против серверной паузы → driver.pause', () => {
+    const { pause } = bound();
+    useAuthStore().user = { id: 1 } as never;
+    useDevicesStore().myDeviceUuid = 'uuid-1';
+    const player = usePlayerStore();
+    // Кеш гидрирован до ответа GET /player: активное устройство «играет».
+    player.state = {
+      ...player.state,
+      current_snapshot: track,
+      is_playing: true,
+      position_seconds: 15,
+      active_device_id: 'uuid-1',
+    };
+
+    applyServerState({
+      state: { ...player.state, is_playing: false, position_seconds: 15, version: 3 },
+      queue: [],
+    } as never);
+
+    expect(pause).toHaveBeenCalledTimes(1);
     expect(player.state.is_playing).toBe(false);
   });
 });

@@ -1,9 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { flushPromises } from '@vue/test-utils';
 import { fetchAudioUrl } from '@/api/audio';
-import { useAudioPlayback } from '@/player/drivers/audio/audio-driver';
+import { createAudioDriver, setAudioDriverEvents, useAudioPlayback } from '@/player/drivers/audio/audio-driver';
 import { getAudioElement } from '@/player/drivers/elements';
+import { bindPlayerDispatcher } from '@/player/runtime/dispatcher';
 import { useAuthStore } from '@/stores/auth';
 import { useDevicesStore } from '@/stores/devices';
 import { useOnlineStore } from '@/stores/online';
@@ -68,6 +69,11 @@ describe('player/drivers/audio-driver', () => {
     pauseSpy = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => undefined);
     loadSpy = vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => undefined);
     playSpy = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+  });
+
+  afterEach(() => {
+    bindPlayerDispatcher(null);
+    setAudioDriverEvents(() => undefined);
   });
 
   it('смена трека: предыдущий элемент глушится, новый поток идёт в свежий', async () => {
@@ -235,11 +241,34 @@ describe('player/drivers/audio-driver', () => {
     await flushPromises();
     const fallback = vi.spyOn(player, 'continueOfflineDownloads').mockImplementation(() => undefined);
 
-    player.state = { ...player.state, position_seconds: 30 };
-    player.mediaSeek += 1;
+    // 8e: seek исполняет PlaybackDriver по эффекту ядра (без счётчика mediaSeek).
+    createAudioDriver().seek(30);
     await flushPromises();
 
     expect(fallback).toHaveBeenCalledTimes(1);
+  });
+
+  it('driver.play/pause: приказы ядра управляют элементом без вотчера is_playing', async () => {
+    const player = usePlayerStore();
+    useAudioPlayback();
+    player.state = {
+      ...player.state,
+      current_snapshot: trackA,
+      is_playing: true,
+      active_device_id: 'uuid-1',
+    };
+    await flushPromises();
+    expect(getAudioElement()).not.toBeNull();
+    playSpy.mockClear();
+    pauseSpy.mockClear();
+
+    // Элемент молчит при is_playing=true (рассинхрон/автоплей): resume ядра будит его.
+    createAudioDriver().play();
+    expect(playSpy).toHaveBeenCalledTimes(1);
+
+    // Пауза ядра останавливает элемент, не дожидаясь смены снапшота.
+    createAudioDriver().pause();
+    expect(pauseSpy).toHaveBeenCalledTimes(1);
   });
 });
 

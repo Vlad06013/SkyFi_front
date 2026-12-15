@@ -36,7 +36,7 @@ import {
 } from '@/player/drivers/video/video-buffer';
 import { ensureVideo, getClipVideoElement, parkEl } from '@/player/drivers/elements';
 import { debugLog } from '@/lib/debug-log';
-import type { PlaybackDriver } from '@/player/drivers/types';
+import type { DriverEvent, PlaybackDriver } from '@/player/drivers/types';
 import type { VideoSnapshot } from '@/types';
 
 /**
@@ -758,6 +758,14 @@ function ensureClipVideo(): HTMLVideoElement {
 /** Слушатели видео-элемента — источник фактов о звучании клипа. Одноразовые на элемент. */
 const boundVideoElements = new WeakSet<HTMLVideoElement>();
 
+/** Приёмник фактов элемента (DriverEvent): по умолчанию тишина. */
+let eventSink: (event: DriverEvent) => void = () => undefined;
+
+/** Подписка диспетчера ядра на факты видео-элемента; повторный вызов сменяет приёмник. */
+export function setVideoDriverEvents(sink: (event: DriverEvent) => void): void {
+  eventSink = sink;
+}
+
 function bindVideoEvents(el: HTMLVideoElement) {
   if (boundVideoElements.has(el)) return;
   boundVideoElements.add(el);
@@ -776,7 +784,9 @@ function bindVideoEvents(el: HTMLVideoElement) {
       store.effectiveCurrent &&
       snapshotKey(store.effectiveCurrent) === appliedKey
     ) {
-      store.handleTrackEnded();
+      debugLog('video', 'факт ended', { key: appliedKey, at: el.currentTime.toFixed(2) });
+      // Переход решает стор через onCommand диспетчера (main.ts), как у аудио.
+      eventSink({ type: 'ended', snapshot: store.effectiveCurrent });
     }
   });
   el.addEventListener('loadedmetadata', () => {
@@ -868,10 +878,46 @@ function bindVideoEvents(el: HTMLVideoElement) {
 }
 
 /**
- * Вход драйвера: вотчеры стора → элемент. Подъём потоков, is_playing,
- * качество/дорожки, дрейф позиции, хосты — всё приходит сюда. Резолв
- * «трек → видео» живёт в runtime/clips/resolve.ts (useClipResolve зовётся
- * из main.ts после нас — порядок вотчеров резолв до потоков).
+ * Исполнение эффекта driver-play (от ядра): гейт активного устройства и
+ * наличия видео, оживление остановленной hls.js и перезагрузка пустого/
+ * сломанного источника. Пульт без потока сюда не доходит.
+ */
+function playCurrentVideo(): void {
+  const player = usePlayerStore();
+  if (player.clipMode && player.clipStatus === 'resolving') clipBuffering.value = true;
+  if (player.clipPlaybackVideo == null || !player.isActiveDevice) return;
+  if (streamGaveUp()) {
+    clipBuffering.value = false;
+    return;
+  }
+  const el = ensureClipVideo();
+  if (!clipFrameReady.value) clipBuffering.value = true;
+  // Источника нет (резолв кончился пустым, прошлый load сорвался) —
+  // play() по пустому элементу не создаёт ни одного запроса.
+  const noSource = !hlsAttached && el.currentSrc === '' && !el.getAttribute('src');
+  if (el.error || noSource) {
+    loadedKey = null;
+    appliedKey = null;
+    void loadVideo(player.clipPlaybackVideo);
+    return;
+  }
+  if (hlsAttached && el.paused) hlsResume();
+  tryPlay(el);
+}
+
+/** Исполнение эффекта driver-pause (от ядра): спиннер вниз, элемент на паузу. */
+function pauseCurrentVideo(): void {
+  clipBuffering.value = false;
+  if (streamGaveUp()) return;
+  if (getClipVideoElement()) runOwned(() => ensureClipVideo().pause());
+}
+
+/**
+ * Вход драйвера: подписки на факты среды и UI-флаги (8e). Транспорт и
+ * seek исполняет PlaybackDriver по эффектам ядра; здесь остаются подъём
+ * потоков при смене видео/роли, качество/дорожки, спиннер буфера, хосты
+ * и удержание экрана. Резолв «трек → видео» живёт в runtime/clips/resolve.ts
+ * (useClipResolve зовётся из main.ts после нас — порядок резолв до потоков).
  */
 export function useVideoPlayback() {
   const player = usePlayerStore();
@@ -917,43 +963,13 @@ export function useVideoPlayback() {
     { immediate: true },
   );
 
-  // is_playing с сервера: активное устройство подчиняется. Пульт элемент не
-  // трогает: своего потока у него нет, паузу/плей видео делает активное.
+  // UI-флаг спиннера следует за намерением играть (не транспортный приказ:
+  // само воспроизведение исполняют playCurrentVideo/pauseCurrentVideo).
   watch(
     () => player.state.is_playing,
     (shouldPlay) => {
       if (!shouldPlay) clipBuffering.value = false;
       else if (player.clipMode && player.clipStatus === 'resolving') clipBuffering.value = true;
-      if (player.clipPlaybackVideo == null || !player.isActiveDevice) return;
-      if (streamGaveUp()) {
-        clipBuffering.value = false;
-        if (!shouldPlay) runOwned(() => ensureClipVideo().pause());
-        return;
-      }
-      const el = ensureClipVideo();
-      if (shouldPlay && !clipFrameReady.value) clipBuffering.value = true;
-      // Источника нет (резолв кончился пустым, прошлый load сорвался) —
-      // play() по пустому элементу не создаёт ни одного запроса.
-      const noSource = !hlsAttached && el.currentSrc === '' && !el.getAttribute('src');
-      if (shouldPlay && (el.error || noSource)) {
-        loadedKey = null;
-        appliedKey = null;
-        void loadVideo(player.clipPlaybackVideo);
-        return;
-      }
-      if (shouldPlay && hlsAttached && el.paused) hlsResume();
-      if (shouldPlay) tryPlay(el);
-      else runOwned(() => el.pause());
-    },
-  );
-
-  // Тап при рассинхроне (сервер: играем, элемент молчит) — пинаем элемент.
-  // Мёртвый поток здесь не лечим: ошибка потока и так уводит в фолбэк на аудио.
-  watch(
-    () => player.engineKick,
-    () => {
-      if (!player.state.is_playing || !player.clipActive || !player.isActiveDevice) return;
-      tryPlay(ensureClipVideo());
     },
   );
 
@@ -978,33 +994,6 @@ export function useVideoPlayback() {
 
   // Обновление потоков (продление TTL) — переприменяем активное качество.
   watch(() => player.clipStreams, () => reapplyStreams());
-
-  // Подгонка дрейфа к серверной позиции — только при большом расхождении.
-  watch(
-    () => [player.state.position_seconds, player.mediaSeek] as const,
-    ([, generation], previous) => {
-      const el = getClipVideoElement();
-      if (!el) return;
-      const snap = player.clipPlaybackVideo;
-      // Гейт по факту (appliedKey): не seek'ать старое видео по позиции нового.
-      if (!snap || snapshotKey(snap) !== appliedKey) return;
-      // Цель подгонки: активное — сырой серверный замер (свой репорт); пульт —
-      // экстраполированное зеркало, иначе каждый репорт дёргал бы видео назад.
-      const position = player.isActiveDevice ? player.state.position_seconds : player.positionSeconds;
-      const ended = el.ended;
-      const forced = previous != null && generation !== previous[1];
-      if (
-        Number.isFinite(el.duration) &&
-        (forced || Math.abs(el.currentTime - position) > 2.5) &&
-        Math.abs(el.currentTime - position) > 0.05
-      ) {
-        el.currentTime = position;
-      }
-      // repeat=one: бэк отвечает seek(0) без смены is_playing — элемент после
-      // 'ended' остался на паузе, автоповтор должен его возобновить.
-      if (ended && player.state.is_playing) void runOwnedAsync(() => el.play().catch(() => undefined));
-    },
-  );
 
   watch(
     () => player.volume,
@@ -1037,8 +1026,8 @@ export function useVideoPlayback() {
  * PlaybackDriver (drivers/types) поверх видео-машинерии: пара аудио-
  * драйверу в маршрутизаторе диспетчера. Позиция старта берётся из стора
  * (loadVideo читает player.positionSeconds) — диспетчер синхронит зеркало
- * перед dispatch, расхождения нет. Факты элемента пока не эмитим:
- * команды видео через диспетчер — следующий инкремент.
+ * перед dispatch, расхождения нет. Факт ended уходит в приёмник,
+ * заданный setVideoDriverEvents (остальные факты ведут слушатели выше).
  */
 export function createVideoDriver(): PlaybackDriver {
   return {
@@ -1048,11 +1037,11 @@ export function createVideoDriver(): PlaybackDriver {
     },
     play() {
       debugLog('video', 'driver.play');
-      tryPlay(ensureClipVideo());
+      playCurrentVideo();
     },
     pause() {
       debugLog('video', 'driver.pause');
-      runOwned(() => ensureClipVideo().pause());
+      pauseCurrentVideo();
     },
     seek(seconds) {
       debugLog('video', 'driver.seek', { seconds });
