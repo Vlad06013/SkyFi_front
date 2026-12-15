@@ -17,6 +17,7 @@ import { useDevicesStore } from '@/stores/devices';
 import { useOnlineStore } from '@/stores/online';
 import { bindImageRetry } from '@/lib/image-retry';
 import { recordNetEvent } from '@/lib/net-log';
+import { desktopApi } from '@/lib/desktop';
 import { initPushNotifications } from '@/lib/push';
 import { endpointReady } from '@/lib/endpoints';
 import { hydrateStreamCache } from '@/lib/stream-url-cache';
@@ -70,6 +71,10 @@ void useLayoutStore(pinia)
   .hydrate()
   .finally(() => {
     app.mount('#app');
+    // Десктоп: бандл из userData/updates считается применённым, только
+    // когда рендерер реально поднялся (защита от битого OTA, как
+    // notifyAppReady у @capgo выше).
+    void desktopApi()?.notifyAppReady();
     // До первого запроса: домашний Wi‑Fi не открывает внешний адрес бэка.
     // Гвард роутера ждёт ту же promise (endpointReady) — двойного ipify нет.
     void endpointReady().finally(() => {

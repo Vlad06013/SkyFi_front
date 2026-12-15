@@ -13,6 +13,7 @@ import path from 'node:path'
 import { defineConfig, loadEnv } from 'vite'
 import type { Plugin } from 'vite'
 import { WebSocketServer } from 'ws'
+import { BUNDLE_VERSION } from './src/lib/bundle-version'
 
 // Vite поднимает HTTPS как HTTP/2. Проброс Keenetic приносит первую
 // страницу (сплэш SkyFi в index.html) и рвёт мультиплекс: .vue и .ts
@@ -108,10 +109,35 @@ function debugLogPlugin(): Plugin {
   }
 }
 
+/**
+ * Паспорт сборки для десктопной оболочки: Electron-маин читает его, чтобы
+ * знать версию встроенного бандла (сравнение с OTA-копией, api.md §19).
+ * Платформа — канал обновлений, его бэк передаёт в сборку через
+ * APP_UPDATE_PLATFORM (scripts/release-desktop.sh).
+ */
+function buildInfoPlugin(platform: string): Plugin {
+  return {
+    name: 'skyfi-build-info',
+    apply: 'build',
+    generateBundle() {
+      this.emitFile({
+        type: 'asset',
+        fileName: 'build-info.json',
+        source: JSON.stringify({ version: BUNDLE_VERSION, platform }),
+      })
+    },
+  }
+}
+
 export default defineConfig(async ({ command, mode }) => {
-  const env = loadEnv(mode, process.cwd())
+  const env = loadEnv(mode, process.cwd(), ['VITE_', 'APP_UPDATE_PLATFORM'])
   const wanApi = new URL(env.VITE_API_URL)
   const localApi = env.VITE_API_URL_LOCAL ? new URL(env.VITE_API_URL_LOCAL) : null
+
+  // Канал обновлений десктопа (api.md §19): бэк передаёт APP_UPDATE_PLATFORM
+  // в сборку (scripts/release-desktop.sh); локально и в тестах — dev-канал,
+  // чтобы случайная сборка не полезла в прод.
+  const appUpdatePlatform = process.env.APP_UPDATE_PLATFORM ?? env.APP_UPDATE_PLATFORM ?? 'ubuntu-dev'
 
   // Куда проксировать, решаем при старте dev-сервера: роутер не умеет
   // hairpin, поэтому с домашней машины внешний адрес бэка недоступен и
@@ -139,6 +165,8 @@ export default defineConfig(async ({ command, mode }) => {
     plugins: [
       // Приём отладочных логов клиента в logs/debug.log (lib/debug-log).
       debugLogPlugin(),
+      // Паспорт сборки для десктопного OTA (dist/build-info.json).
+      buildInfoPlugin(appUpdatePlatform),
       // HTTPS нужен для getUserMedia (сканер QR) и clipboard (копирование
       // кодов/ссылок): браузер даёт доступ только в secure context
       // (https или localhost). На LAN-адресе http://192.168.x.x не работает.
@@ -146,6 +174,9 @@ export default defineConfig(async ({ command, mode }) => {
       vue(),
       legacy()
     ],
+    define: {
+      'import.meta.env.APP_UPDATE_PLATFORM': JSON.stringify(appUpdatePlatform),
+    },
     resolve: {
       alias: {
         '@': path.resolve(import.meta.dirname, './src'),

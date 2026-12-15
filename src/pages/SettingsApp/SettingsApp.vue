@@ -33,7 +33,7 @@
     </div>
 
     <div class="sec-label">Приложение</div>
-    <SettingRow v-if="inApk" :title="updateReady ? 'Обновить приложение' : 'Приложение'" :idle="updateIdle">
+    <SettingRow v-if="updatesEnabled" :title="updateReady ? 'Обновить приложение' : 'Приложение'" :idle="updateIdle">
       <template #icon>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
           <path d="M20 12a8 8 0 1 1-2.3-5.7" />
@@ -106,28 +106,36 @@
         </div>
       </template>
       <template v-else>
-        <SettingRow
-          v-for="build in builds"
-          :key="build.id"
-          :title="build.title"
-          :idle="build.idle"
-          clickable
-          @open="downloadBuild"
-        >
-          <template #icon>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="7" y="3" width="10" height="18" rx="2" />
-              <path d="M11 18h2" />
-            </svg>
-          </template>
-          <span class="go" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M12 4v11" />
-              <path d="M8 11.5 12 16l4-4.5" />
-              <path d="M5 19h14" />
-            </svg>
-          </span>
-        </SettingRow>
+        <template v-for="group in downloadGroups" :key="group.label ?? 'prod'">
+          <div v-if="group.label" class="dl-group-label">{{ group.label }}</div>
+          <SettingRow
+            v-for="build in group.items"
+            :key="build.id"
+            :title="build.title"
+            :idle="build.idle"
+            clickable
+            @open="downloadBuild(build)"
+          >
+            <template #icon>
+              <svg v-if="build.id === 'android'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="7" y="3" width="10" height="18" rx="2" />
+                <path d="M11 18h2" />
+              </svg>
+              <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="4" width="18" height="12" rx="2" />
+                <path d="M8 20h8M12 16v4" />
+              </svg>
+            </template>
+            <span class="go" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 4v11" />
+                <path d="M8 11.5 12 16l4-4.5" />
+                <path d="M5 19h14" />
+              </svg>
+            </span>
+          </SettingRow>
+        </template>
+        <div class="idle dl-note">Всегда последний опубликованный релиз. Dev-канал обновляется чаще и живёт отдельно от прода.</div>
       </template>
     </AppSheet>
 

@@ -12,6 +12,8 @@ interface ImportMetaEnv {
   readonly VITE_REVERB_PORT_LOCAL?: string;
   readonly VITE_REVERB_SCHEME?: string;
   readonly VITE_REVERB_PROXY?: string;
+  /** Канал обновлений десктопной сборки (ubuntu/windows[-dev]), api.md §19. */
+  readonly APP_UPDATE_PLATFORM?: string;
 }
 
 interface ImportMeta {

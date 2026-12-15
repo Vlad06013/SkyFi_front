@@ -952,6 +952,18 @@ handshake `POST /broadcasting/auth` — путь на корне origin, вне
 | `GET /app-updates/download/{id}` | подписанная ссылка из `url` бандла (без токена, живёт 60 мин) → ZIP-файл (`application/zip`) |
 | `GET /app-updates/download-apk/{id}` | подписанная ссылка из `url` оболочки (без токена, живёт 60 мин) → APK: `application/vnd.android.package-archive`, attachment `SkyFi-<version>.apk` |
 
+**Скачивание установщика из браузера (кнопка «Скачать приложение»):**
+Публичные относительные ссылки — токен и версия не нужны, всегда
+отдаётся последний опубликованный установщик. Открываются напрямую
+(`<a href>` / `window.open`); пока ни один релиз не опубликован,
+ссылка отдаёт 404:
+- **Android APK:** `/storage/app-downloads/android/SkyFi-latest.apk`
+  (обновляется при публикации `release-apk.sh`).
+- **Ubuntu:** `/storage/app-downloads/ubuntu/SkyFi-latest.deb`
+  (dev: `/storage/app-downloads/ubuntu-dev/SkyFi-latest.deb`).
+- **Windows:** `/storage/app-downloads/windows/SkyFi-latest.exe`
+  (dev: `/storage/app-downloads/windows-dev/SkyFi-latest.exe`).
+
 - `platform` — канал обновлений (строка до 16 символов), а не
   только ОС: `android` — прод Android, `android-dev` — dev Android.
   Каналы изолированы: релизы одного не выдаются клиентам другого,
@@ -1017,11 +1029,13 @@ self-hosted/manual режим — без Capgo-сервера):
 6. `shell < shell_min_version` бэк отфильтрует сам — клиенту
    достаточно честно слать свою версию оболочки.
 
-**Desktop (Ubuntu/Windows):** использует тот же `GET /app-updates/check`
-и подписанные ссылки. Канал и имя приложения задаются build-time
-env-файлами (например, `.env.production` / `.env.development` или
-отдельные `.env.<platform>`), чтобы dev и prod ставились рядом и
-не перезаписывали друг друга. `kind: bundle` скачивается и
-применяется desktop-апдейтером (не `@capgo/capacitor-updater`).
-`apk=1` для desktop не передаём: обновление нативной оболочки
-`.deb`/`.exe` через текущий APK-endpoint не поддерживается.
+**Desktop (Ubuntu/Windows):** сборка и OTA — через
+`./scripts/release-desktop.sh <ubuntu|windows> [версия] ["заметки"] [--dev]`.
+Скрипт передаёт в сборку `APP_UPDATE_PLATFORM` (`ubuntu`, `ubuntu-dev`,
+`windows`, `windows-dev`) и `SKYFI_BUILD_CHANNEL` (`prod`/`dev`),
+собирает установщик (`deb`/`nsis`) в `storage/app/desktop-builds/<platform>/`
+и публикует OTA-бандл. Клиент использует тот же `GET /app-updates/check`
+и подписанные ссылки; `kind: bundle` применяет desktop-апдейтер
+(не `@capgo/capacitor-updater`). `apk=1` для desktop не передаём:
+обновление нативной оболочки `.deb`/`.exe` через текущий APK-endpoint
+не поддерживается.

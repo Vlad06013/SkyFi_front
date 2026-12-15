@@ -50,7 +50,7 @@ describe('pages/SettingsApp', () => {
     expect(document.documentElement.dataset.layout).toBeUndefined();
   });
 
-  it('APK: «Скачать приложение» открывает шит, «Android · APK» скачивает файлом из ветки dev_v2', async () => {
+  it('APK: «Скачать приложение» открывает шит, «Android · APK» скачивает установщик с бэка', async () => {
     const open = vi.spyOn(window, 'open').mockImplementation(() => null);
     const wrapper = mountPage();
 
@@ -63,10 +63,24 @@ describe('pages/SettingsApp', () => {
     await apkRow!.trigger('click');
 
     expect(open).toHaveBeenCalledWith(
-      'https://github.com/Vlad06013/SkyFi_front/raw/dev_v2/skyFy.apk',
+      'http://91.228.31.47:4915/storage/app-downloads/android/SkyFi-latest.apk',
       '_blank',
       'noopener',
     );
+  });
+
+  it('в шите три прод-платформы и dev-группа ubuntu/windows', async () => {
+    const wrapper = mountPage();
+
+    const downloadRow = wrapper.findAllComponents(SettingRow).find((row) => row.props('title') === 'Скачать приложение');
+    await downloadRow!.trigger('click');
+
+    const titles = wrapper.findAllComponents(SettingRow).map((row) => row.props('title'));
+    expect(titles).toContain('Ubuntu · deb');
+    expect(titles).toContain('Windows · exe');
+    expect(titles).toContain('Ubuntu · dev');
+    expect(titles).toContain('Windows · dev');
+    expect(wrapper.text()).toContain('Dev-канал');
   });
 
   it('диагностика сети: шит открывается с пустым журналом', async () => {

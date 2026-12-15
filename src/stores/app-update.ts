@@ -11,6 +11,7 @@ import {
   onApkDownloadProgress,
 } from '@/lib/apk-installer';
 import { BUNDLE_VERSION } from '@/lib/bundle-version';
+import { desktopApi, desktopPlatform } from '@/lib/desktop';
 import { openExternalUrl } from '@/lib/external-url';
 import { getShellInfo, shellPlatform } from '@/lib/shell-info';
 import { useAuthStore } from '@/stores/auth';
@@ -38,6 +39,10 @@ function errorDetail(error: unknown): string {
 
 export const useAppUpdateStore = defineStore('app-update', () => {
   const inApk = Capacitor.isNativePlatform();
+  const bridge = desktopApi();
+  const inDesktop = !inApk && bridge != null;
+  /** Где проверка обновлений вообще имеет смысл (кнопка в настройках). */
+  const updatesEnabled = inApk || inDesktop;
   const checking = ref(false);
   const downloading = ref(false);
   const progress = ref(0);
@@ -56,7 +61,11 @@ export const useAppUpdateStore = defineStore('app-update', () => {
       return pending.value.kind === 'apk' ? `APK ${pending.value.version}` : `бандл ${pending.value.version}`;
     }
     // Две версии рядом: обновление оболочки не двигает версию бандла.
-    return shell.value ? `бандл ${BUNDLE_VERSION} · APK ${shell.value}` : `бандл ${BUNDLE_VERSION}`;
+    if (inApk) {
+      return shell.value ? `бандл ${BUNDLE_VERSION} · APK ${shell.value}` : `бандл ${BUNDLE_VERSION}`;
+    }
+    if (inDesktop) return `бандл ${BUNDLE_VERSION} · ${desktopPlatform()}`;
+    return `бандл ${BUNDLE_VERSION}`;
   });
 
   const promptTitle = computed(() => {
@@ -83,9 +92,11 @@ export const useAppUpdateStore = defineStore('app-update', () => {
   /** getInfo ходит в нативный мост и на холодном старте (особенно с
    *  применённым OTA-бандлом) может зависнуть: читаем через lib/shell-info
    *  (ретраи + кеш в Preferences), фолбэк на выдуманную версию убран —
-   *  он давал ложные офферы оболочки (баг «APK обновил, оффер повторяется»). */
+   *  он давал ложные офферы оболочки (баг «APK обновил, оффер повторяется»).
+   *  Десктоп оболочки не предлагает (apk=1 не шлём, api.md §19) — платформа
+   *  сборки из APP_UPDATE_PLATFORM. */
   async function check(manual = false) {
-    if (!inApk) return;
+    if (!updatesEnabled) return;
     if (checking.value || downloading.value) {
       if (manual) useToastStore().show('Проверка уже идёт');
       return;
@@ -96,9 +107,10 @@ export const useAppUpdateStore = defineStore('app-update', () => {
     if (!manual && useOnlineStore().isOnline === false) return;
     checking.value = true;
     try {
-      const info = await getShellInfo();
+      const info = inApk ? await getShellInfo() : null;
       shell.value = info?.version ?? null;
-      const update = await fetchAppUpdate(BUNDLE_VERSION, info?.version ?? null, shellPlatform(info?.appId));
+      const platform = inApk ? shellPlatform(info?.appId) : desktopPlatform();
+      const update = await fetchAppUpdate(BUNDLE_VERSION, info?.version ?? null, platform);
       if (!update) {
         pending.value = null;
         bundleId.value = null;
@@ -186,11 +198,51 @@ export const useAppUpdateStore = defineStore('app-update', () => {
     }
   }
 
+  /** Десктоп: OTA-бандл качает и применяет оболочка (desktop/updater.cjs) —
+   *  тот же ZIP, что у APK, но распаковка в userData/updates и перезапуск
+   *  вместо CapacitorUpdater. Подпись ссылки + sha256 бэка — доверие как у
+   *  APK-флоу. */
+  async function installDesktopBundle(update: AppUpdatePayload) {
+    if (!bridge) return;
+    downloading.value = true;
+    progress.value = 0;
+    try {
+      const stop = await bridge.onProgress((percent) => {
+        progress.value = percent;
+      });
+      try {
+        await bridge.download({ url: update.url, sha256: update.sha256, version: update.version });
+      } finally {
+        stop();
+      }
+    } catch (error) {
+      fail('Не удалось скачать обновление', error);
+      return;
+    } finally {
+      downloading.value = false;
+    }
+    promptOpen.value = false;
+    useToastStore().show('Обновление скачано', 'Приложение перезапустится');
+    await bridge.applyUpdate();
+  }
+
   async function accept() {
     const update = pending.value;
     if (!update || downloading.value) return;
     if (update.kind === 'apk') {
+      if (inDesktop) {
+        // Оболочку десктопа APK-endpoint не обновляет (apk=1 не шлём) —
+        // если бэк всё же прислал, честно говорим, а не притворяемся.
+        pending.value = null;
+        promptOpen.value = false;
+        useToastStore().show('Обновление оболочки недоступно', 'Скачай установщик с бэка вручную', true);
+        return;
+      }
       await installApk(update);
+      return;
+    }
+    if (inDesktop) {
+      await installDesktopBundle(update);
       return;
     }
     if (!bundleId.value) {
@@ -214,11 +266,13 @@ export const useAppUpdateStore = defineStore('app-update', () => {
 
   /** После входа и возврата сети. До сессии запрос не уходит (эндпоинт с токеном). */
   function bind() {
-    if (!inApk) return;
-    // Версия оболочки — локальный нативный вызов, сети не надо: показываем сразу.
-    void getShellInfo().then((info) => {
-      shell.value = info?.version ?? null;
-    });
+    if (!updatesEnabled) return;
+    if (inApk) {
+      // Версия оболочки — локальный нативный вызов, сети не надо: показываем сразу.
+      void getShellInfo().then((info) => {
+        shell.value = info?.version ?? null;
+      });
+    }
     const auth = useAuthStore();
     const online = useOnlineStore();
     watch(
@@ -232,6 +286,8 @@ export const useAppUpdateStore = defineStore('app-update', () => {
 
   return {
     inApk,
+    inDesktop,
+    updatesEnabled,
     checking,
     downloading,
     progress,

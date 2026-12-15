@@ -108,3 +108,23 @@
 .dev-exit {
   flex: none;
 }
+
+.dl-group-label {
+  margin: 14px 2px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--color-text-faint, rgba(235, 238, 245, 0.45));
+}
+
+.dl-group-label:first-child {
+  margin-top: 2px;
+}
+
+.dl-note {
+  margin: 12px 2px 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--color-text-faint, rgba(235, 238, 245, 0.45));
+}

@@ -5,7 +5,7 @@ import AppConfirm from '@/components/AppConfirm/AppConfirm.vue';
 import AppSheet from '@/components/AppSheet/AppSheet.vue';
 import SeekBar from '@/components/SeekBar/SeekBar.vue';
 import SettingRow from '@/components/SettingRow/SettingRow.vue';
-import { useApkBuildStore } from '@/stores/apk-build';
+import { downloadInstaller, resolvedAppDownloads, type AppDownloadItem } from '@/lib/app-downloads';
 import { useAppUpdateStore } from '@/stores/app-update';
 import { useDownloadsStore } from '@/stores/downloads';
 import { useLayoutStore } from '@/stores/layout';
@@ -24,8 +24,14 @@ export default defineComponent({
 
     const sheet = ref<'download' | 'netlog' | null>(null);
 
-    // --- Обновление: в APK — проверка/установка OTA, в браузере — ссылка на APK.
-    const apk = useApkBuildStore();
+    // --- Скачивание приложения (браузер): установщики с бэка (api.md §19)
+    const downloadGroups = computed(resolvedAppDownloads);
+    function downloadBuild(item: AppDownloadItem) {
+      sheet.value = null;
+      downloadInstaller(item.path);
+    }
+
+    // --- Обновление: в APK/десктопе — check OTA, в браузере — скачивание выше.
     const updates = useAppUpdateStore();
     const { idle: updateIdle, ready: updateReady, checking: updateChecking, downloading: updateDownloading } =
       storeToRefs(updates);
@@ -78,11 +84,6 @@ export default defineComponent({
       toast.show('Скачанное', 'удалено');
     }
 
-    function downloadBuild() {
-      sheet.value = null;
-      apk.downloadApk();
-    }
-
     // Журнал сетевых событий (коннекты/разрывы сокета, переходы
     // онлайн-стейта) — новые сверху: флап ловим на устройстве,
     // консоль WebView недоступна.
@@ -115,6 +116,7 @@ export default defineComponent({
       volume,
       sheet,
       inApk: updates.inApk,
+      updatesEnabled: updates.updatesEnabled,
       updateIdle,
       updateReady,
       updateBusy: computed(() => updateChecking.value || updateDownloading.value),
@@ -124,7 +126,7 @@ export default defineComponent({
       confirmClear,
       askClearDownloads,
       clearDownloads,
-      builds: [{ id: 'apk', title: 'Android · APK', idle: 'телефон, ТВ, магнитола' }] as const,
+      downloadGroups,
       downloadBuild,
       layoutProfile,
       layoutOptions,

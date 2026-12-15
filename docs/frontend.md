@@ -6,8 +6,9 @@
 
 - Стек: **Vue 3 + Ionic + Capacitor** (билд APK сохранён).
 - Цели: один APK (телефон, Android TV, автомагнитола Teyes
-  cc3) + браузер. Десктоп (Win/Ubuntu) — опционально позже
-  (обёртка поверх веб-сборки, стек позволяет; не блокер).
+  cc3) + браузер + десктоп (Win/Ubuntu) — Electron-обёртка
+  поверх той же веб-сборки (`desktop/`), OTA тем же
+  `GET /app-updates/check` (api.md §19).
 - Старт: с нуля. Старый фронт (`SkyFi_front`) — только
   справочник в папке `_old`; логику плеера и списки оттуда
   переносим по результатам отдельного исследования (шаг 2).
@@ -382,10 +383,17 @@ composables (`useX.ts`) рядом; template распух — подблоки
      (профиль layout), обновление и скачивание APK, скачанное,
      диагностика сети.
 
-     Скачивание APK — `raw` файла `skyFy.apk` из ветки `dev_v2`.
-     В браузере — «Скачать». Внутри APK эта строка скрыта: обновление
-     интерфейса идёт ZIP-бандлом с бэка (`GET /app-updates/check`, api.md §19),
-     плагин `@capgo/capacitor-updater` с `autoUpdate: false`.
+     Скачивание приложения (браузер, строка «Скачать приложение») —
+     публичные ссылки бэка `/storage/app-downloads/<platform>/SkyFi-latest.*`
+     (api.md §19): Android APK, Ubuntu deb, Windows exe + dev-группа
+     (ubuntu-dev/windows-dev, ставятся рядом с продом). Токен не нужен,
+     отдаётся последний опубликованный релиз, раньше публикации — 404.
+     Хост подставляет `resolveUrl` (§1.7). Внутри APK/десктопа строка
+     скрыта: обновление интерфейса идёт ZIP-бандлом с бэка
+     (`GET /app-updates/check`, api.md §19),
+     плагин `@capgo/capacitor-updater` с `autoUpdate: false`. Список —
+     `lib/app-downloads.ts` (старая GitHub-raw механика apk-build удалена:
+     APK теперь приезжает тем же check'ом, установщики — с бэка).
      Версия бандла — `BUNDLE_VERSION` в `src/lib/bundle-version.ts`
      (её поднимают перед `npm run build` и `app:release`).
      Версия оболочки — `versionName` Android, дополненный до `X.Y.Z`
@@ -428,6 +436,36 @@ composables (`useX.ts`) рядом; template распух — подблоки
    следующей проверке (с честной версией оболочки установленный
    релиз повторно не предлагается). Памятка «когда OTA, когда APK» —
    `docs/releases.md`.
+
+     **Десктоп (Ubuntu/Windows, Electron).** Та же веб-сборка в
+     оболочке `desktop/` (main/preload CJS — ESM из asar Electron не
+     грузит). Бандл отдаётся своей схемой `skyfi://app/` (статика
+     активного бандла, не-файлы → index.html для history-роутинга) —
+     base сборки не меняли, APK не тронут. Канал обновлений сборки —
+     `APP_UPDATE_PLATFORM` (ubuntu/windows[-dev]), его передаёт
+     `scripts/release-desktop.sh` бэка; зашивается в
+     `dist/build-info.json` (vite-плагин) и уходит в check как
+     `platform`. `apk=1` десктоп не шлёт — оболочку `.deb`/`.exe` этот
+     endpoint не обновляет; оффер `kind: 'apk'` честно отвечаем тостом
+     «недоступно». OTA-бандл применяет не CapacitorUpdater, а
+     desktop-апдейтер (`desktop/updater.cjs`): нативное скачивание по
+     подписанной ссылке → сверка sha256 → распаковка ZIP (свой
+     минимальный распаковщик, зависимостей нет) в
+     `userData/updates/<version>` → манифест pending → перезапуск.
+     На boot берём подтверждённый бандл новее встроенного; pending
+     старше минуты — прошлый запуск упал до подтверждения, откат на
+     встроенный (защита от битого OTA, как `notifyAppReady` у @capgo —
+     рендерер зовёт `skyfiDesktop.notifyAppReady()` после монтирования).
+     Мост рендереру — `window.skyfiDesktop` (preload, contextIsolation);
+     прогресс скачивания идёт в тот же диалог «Обновить до …». Внешние
+     ссылки — `shell.openExternal` (`lib/external-url.ts`
+     маршрутизирует по наличию моста), навигация окна на чужие хосты
+     запрещена. Сборка установщика: `electron-builder.config.cjs`
+     читает `SKYFI_BUILD_CHANNEL` (prod/dev) и `APP_UPDATE_PLATFORM`:
+     dev — «SkyFi Dev» / `com.skyfi.desktop.dev`, ставится рядом с
+     продом. `npm run desktop:dev` — vite + electron на dev-сервер,
+     `desktop:pack`/`desktop:build` — установщик (deb/nsis) в
+     `release-desktop/<platform>/`.
    Тост смахивается влево или вправо. Linux и Windows скрыты. Импорт
    (прогресс), офлайн менеджер (скачанное, очередь закачки,
    занятое место), выход.

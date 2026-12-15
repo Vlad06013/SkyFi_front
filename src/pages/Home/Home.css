@@ -475,7 +475,7 @@ html[data-layout='car'] .wave-page > .wave-arc {
 /* Ноль — середина круга. Кнопка сверху, заливка под ней: у дуги круга
    сверху и снизу полоса сразу видна, середину закрывает сам круг. */
 .wave-name .wave-pill-fill {
-  left: calc(var(--play) / 2 - 1px);
+  left: calc(var(--play) / 2 + 8px);
   width: calc((100% - var(--play) / 2 + 1px) * var(--p, 0) / 100);
 }
 
