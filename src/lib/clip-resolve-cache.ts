@@ -1,3 +1,4 @@
+import { ref } from 'vue';
 import type { VideoStream } from '@/api/videos';
 import { snapshotKey } from '@/player/core/transitions';
 import type { TrackSnapshot, VideoSnapshot } from '@/types';
@@ -28,6 +29,13 @@ const NULL_TTL_MS = 15 * 60_000;
 
 const cache = new Map<string, ClipResolveEntry>();
 
+/** Растёт на каждой записи: полосы соседей читают кеш и должны обновиться, когда резолв доехал. */
+export const clipResolveRevision = ref(0);
+
+function touchClipResolve(): void {
+  clipResolveRevision.value += 1;
+}
+
 /** Запись есть и жива → результат; нет → undefined (undefined ≠ «клипа нет»). */
 export function getCachedClipResolve(track: TrackSnapshot): ClipResolveHit | undefined {
   const key = snapshotKey(track);
@@ -47,14 +55,18 @@ export function cacheClipResolve(
   anyVideos: VideoSnapshot[] = [],
 ): void {
   cache.set(snapshotKey(track), { video, streams, anyVideos, at: Date.now() });
+  touchClipResolve();
 }
 
 /** Ручной выбор видео/сброс матчинга: следующий резолв пойдёт в сеть. */
 export function invalidateClipResolve(track: TrackSnapshot): void {
-  cache.delete(snapshotKey(track));
+  if (!cache.delete(snapshotKey(track))) return;
+  touchClipResolve();
 }
 
 /** Тестам и смене сессии. */
 export function clearClipResolveCache(): void {
+  if (!cache.size) return;
   cache.clear();
+  touchClipResolve();
 }

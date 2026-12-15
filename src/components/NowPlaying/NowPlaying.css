@@ -384,6 +384,13 @@
   height: 60px;
   width: clamp(44px, 7.2dvh, 60px);
   height: clamp(44px, 7.2dvh, 60px);
+  border: 0;
+  outline: none;
+}
+
+.now-playing .p-controls .fab:focus,
+.now-playing .p-controls .fab:focus-visible {
+  outline: none;
 }
 
 .now-playing .p-controls .fab svg {

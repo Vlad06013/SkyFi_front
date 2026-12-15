@@ -118,102 +118,239 @@
         <span class="wave-station-text">Станция: <span class="wave-station-name">{{ stationName }}</span></span>
         <button v-if="stationCustom" class="wave-station-x" type="button" aria-label="обычная волна" @click.stop="resetStation">×</button>
       </div>
-      <div class="wave-disc" role="button" tabindex="0" aria-label="развернуть плеер" @click="openExpanded">
-        <WavePlasma v-if="!clipActive" :playing="playing" :class="{ 'is-on': playing }" />
-        <div class="cover" :style="{ background: current ? coverVar(current.source_type) : 'var(--gradient-cover-1)' }">
-          <div
-            v-if="clipActive"
-            :ref="onHomeClipHost"
-            class="home-clip-host"
-            :class="{ 'is-frame': homeFrame }"
-          />
-          <img
-            v-if="coverShown(coverSrc)"
-            class="home-cover"
-            :class="{ 'is-behind': homeFrame }"
-            :src="coverSrc"
-            alt=""
-            @error="markCoverBroken(coverSrc)"
-          >
-          <CoverMark v-else-if="current && !homeFrame" />
-          <SourceBadge v-if="current" :source="current.source_type" />
-          <ClipSpinner v-if="audioLoading || stationSwitching || ((clipMode || clipActive) && clipBuffering)" :percent="clipBuffering ? clipBufferPercent : null" />
-        </div>
-      </div>
-      <div class="wave-name">
-        <div v-if="showStation && clipActive" class="wave-station">
-          <span class="wave-station-text">Станция: <span class="wave-station-name">{{ stationName }}</span></span>
-          <button v-if="stationCustom" class="wave-station-x" type="button" aria-label="обычная волна" @click.stop="resetStation">×</button>
-        </div>
-        <ClipStrip
-          v-if="stripOpen && clipChoices.length"
-          class="wave-clip-pop"
-          :videos="clipChoices"
-          :current-id="clipChoiceId"
-          :busy="clipChoiceBusy"
-          @pointerdown="pokeStrip"
-          @wheel="pokeStrip"
-          @activity="pokeStrip"
-          @pick="pickClip"
-        />
-        <div class="wave-name-row">
-          <button
-            v-if="clipChoices.length"
-            class="icon-btn wave-clip-btn"
-            :class="{ 'is-on': stripOpen }"
-            type="button"
-            aria-label="другие видео"
-            :aria-expanded="stripOpen"
-            @click.stop="toggleStrip"
-          >
-            <ClipVideosIcon />
-          </button>
-          <button class="wave-skip" type="button" aria-label="назад" @pointerdown="flashPress" @click="skipPrevious">
-            <svg viewBox="0 0 24 24" fill="currentColor"><path d="M18 6.5 10 12l8 5.5zM6 6.5h2.5v11H6z" /></svg>
-          </button>
-          <div class="wave-pill" :class="{ 'is-pair': pair }" role="button" tabindex="0" aria-label="развернуть плеер" @click="openExpanded">
-            <span class="wave-pill-fill" :class="{ 'is-smooth': progressSmooth }" :style="{ '--p': progress }" />
-            <button class="wave-play" type="button" :aria-label="playing ? 'пауза' : 'играть'" @click.stop="togglePlay">
-              <svg v-if="playing" viewBox="0 0 24 24" fill="currentColor">
-                <path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" />
-              </svg>
-              <svg v-else viewBox="0 0 24 24" fill="currentColor">
-                <path d="M9 5.5v13l10-6.5z" />
-              </svg>
-            </button>
-            <span
-              v-if="pair"
-              ref="pillText"
-              class="wave-pill-text is-pair"
-            >
-              <span class="wave-pill-line" :class="{ 'is-run': lineRuns[0] }">
-                <span class="wave-pill-track" :style="lineRuns[0] ? { animationDuration: lineDuration[0] } : undefined">
-                  <span class="wave-pill-sample">{{ trackLine }}</span>
-                  <span v-if="lineRuns[0]" aria-hidden="true">{{ trackLine }}</span>
-                </span>
-              </span>
-              <span class="wave-pill-line" :class="{ 'is-run': lineRuns[1] }">
-                <span class="wave-pill-track" :style="lineRuns[1] ? { animationDuration: lineDuration[1] } : undefined">
-                  <span class="wave-pill-sample">{{ videoLine }}</span>
-                  <span v-if="lineRuns[1]" aria-hidden="true">{{ videoLine }}</span>
-                </span>
-              </span>
-            </span>
-            <span v-else ref="pillText" class="wave-pill-text" :class="{ 'is-run': titleRuns }">
-              <span class="wave-pill-track" :style="titleRuns ? { animationDuration: titleDuration } : undefined">
-                <span class="wave-pill-sample">{{ artist }} — {{ title }}</span>
-                <span v-if="titleRuns" aria-hidden="true">{{ artist }} — {{ title }}</span>
-              </span>
-            </span>
-            <button class="icon-btn" :class="{ liked }" type="button" aria-label="в избранном" @click.stop="onHeart">
-              <svg viewBox="0 0 24 24" fill="currentColor">
-                <path d="M12 20s-7-4.3-9-9c-1.2-2.8.6-6 3.8-6C9 5 12 8 12 8s3-3 5.2-3C20.4 5 22.2 8.2 21 11c-2 4.7-9 9-9 9z" />
-              </svg>
-            </button>
+      <div
+        class="wave-deck"
+        @pointerdown="onCardPointerDown"
+      >
+        <div v-if="!clipActive" class="wave-plasma-back" aria-hidden="true">
+          <div class="wave-disc">
+            <WavePlasma :playing="playing" :class="{ 'is-on': playing }" />
           </div>
-          <button class="wave-skip" type="button" aria-label="вперёд" @pointerdown="flashPress" @click="skipNext">
-            <svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 6.5l8 5.5-8 5.5zM15.5 6.5H18v11h-2.5z" /></svg>
-          </button>
+        </div>
+        <div
+          v-if="clipActive && current"
+          class="wave-disc wave-video"
+          role="button"
+          tabindex="0"
+          aria-label="развернуть плеер"
+          @click="openExpanded()"
+        >
+          <div class="cover" :style="{ background: coverVar(current.source_type) }">
+            <div :ref="onHomeClipHost" class="home-clip-host" :class="{ 'is-frame': homeFrame }" />
+            <img
+              v-if="coverShown(discCover)"
+              class="home-cover"
+              :class="{ 'is-behind': homeFrame }"
+              :src="discCover"
+              alt=""
+              @error="markCoverBroken(discCover)"
+            >
+            <CoverMark v-else-if="!homeFrame" />
+            <SourceBadge :source="current.source_type" />
+            <ClipSpinner v-if="audioLoading || stationSwitching || clipBuffering" :percent="clipBuffering ? clipBufferPercent : null" />
+          </div>
+        </div>
+        <div v-if="clipActive" class="wave-name wave-video-bar">
+          <div v-if="showStation" class="wave-station">
+            <span class="wave-station-text">Станция: <span class="wave-station-name">{{ stationName }}</span></span>
+            <button v-if="stationCustom" class="wave-station-x" type="button" aria-label="обычная волна" @click.stop="resetStation">×</button>
+          </div>
+          <ClipStrip
+            v-if="stripOpen && clipChoices.length"
+            class="wave-clip-pop"
+            :videos="clipChoices"
+            :current-id="clipChoiceId"
+            :busy="clipChoiceBusy"
+            @pointerdown.stop="pokeStrip"
+            @wheel="pokeStrip"
+            @activity="pokeStrip"
+            @pick="pickClip"
+          />
+          <div class="wave-name-row">
+            <button
+              v-if="clipChoices.length"
+              class="icon-btn wave-clip-btn"
+              :class="{ 'is-on': stripOpen }"
+              type="button"
+              aria-label="другие видео"
+              :aria-expanded="stripOpen"
+              @pointerdown.stop
+              @click.stop="toggleStrip"
+            >
+              <ClipVideosIcon />
+            </button>
+            <div ref="swipeEl" class="wave-swipe wave-pill-lane" :class="{ 'is-pair': pair }">
+              <div class="wave-swipe-track" :style="swipeStyle">
+                <div
+                  v-for="(pane, index) in cardPanes"
+                  :key="index"
+                  class="wave-card"
+                  :class="{ 'is-now': index === 1 }"
+                  :aria-hidden="index !== 1"
+                >
+                  <div
+                    class="wave-pill"
+                    :class="{ 'is-pair': (index === 1 && pair) || (index !== 1 && paneClipLines(pane)) }"
+                    role="button"
+                    :tabindex="index === 1 ? 0 : -1"
+                    :aria-label="index === 1 ? 'развернуть плеер' : undefined"
+                    @click="index === 1 && openExpanded()"
+                  >
+                    <span
+                      v-if="index === 1"
+                      class="wave-pill-fill"
+                      :class="{ 'is-smooth': progressSmooth }"
+                      :style="{ '--p': progress }"
+                    />
+                    <button class="wave-play" type="button" :aria-label="index === 1 && playing ? 'пауза' : 'играть'" @pointerdown.stop @click.stop="index === 1 && togglePlay()">
+                      <svg v-if="index === 1 && playing" viewBox="0 0 24 24" fill="currentColor">
+                        <path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" />
+                      </svg>
+                      <svg v-else viewBox="0 0 24 24" fill="currentColor">
+                        <path d="M9 5.5v13l10-6.5z" />
+                      </svg>
+                    </button>
+                    <span
+                      v-if="index === 1 && pair"
+                      :ref="bindPillText"
+                      class="wave-pill-text is-pair"
+                    >
+                      <span class="wave-pill-line" :class="{ 'is-run': lineRuns[0] }">
+                        <span class="wave-pill-track" :style="lineRuns[0] ? { animationDuration: lineDuration[0] } : undefined">
+                          <span class="wave-pill-sample">{{ trackLine }}</span>
+                          <span v-if="lineRuns[0]" aria-hidden="true">{{ trackLine }}</span>
+                        </span>
+                      </span>
+                      <span class="wave-pill-line" :class="{ 'is-run': lineRuns[1] }">
+                        <span class="wave-pill-track" :style="lineRuns[1] ? { animationDuration: lineDuration[1] } : undefined">
+                          <span class="wave-pill-sample">{{ videoLine }}</span>
+                          <span v-if="lineRuns[1]" aria-hidden="true">{{ videoLine }}</span>
+                        </span>
+                      </span>
+                    </span>
+                    <span v-else-if="index === 1" :ref="bindPillText" class="wave-pill-text" :class="{ 'is-run': titleRuns }">
+                      <span class="wave-pill-track" :style="titleRuns ? { animationDuration: titleDuration } : undefined">
+                        <span class="wave-pill-sample">{{ artist }} — {{ title }}</span>
+                        <span v-if="titleRuns" aria-hidden="true">{{ artist }} — {{ title }}</span>
+                      </span>
+                    </span>
+                    <span v-else-if="paneClipLines(pane)" class="wave-pill-text is-pair">
+                      <span class="wave-pill-line">
+                        <span class="wave-pill-track">
+                          <span class="wave-pill-sample">{{ paneClipLines(pane)?.track }}</span>
+                        </span>
+                      </span>
+                      <span class="wave-pill-line">
+                        <span class="wave-pill-track">
+                          <span class="wave-pill-sample">{{ paneClipLines(pane)?.video }}</span>
+                        </span>
+                      </span>
+                    </span>
+                    <span v-else class="wave-pill-text">
+                      <span class="wave-pill-track">
+                        <span class="wave-pill-sample">{{ paneLine(pane) }}</span>
+                      </span>
+                    </span>
+                    <button
+                      v-if="index === 1"
+                      class="icon-btn"
+                      :class="{ liked }"
+                      type="button"
+                      aria-label="в избранном"
+                      @pointerdown.stop
+                      @click.stop="onHeart"
+                    >
+                      <svg viewBox="0 0 24 24" fill="currentColor">
+                        <path d="M12 20s-7-4.3-9-9c-1.2-2.8.6-6 3.8-6C9 5 12 8 12 8s3-3 5.2-3C20.4 5 22.2 8.2 21 11c-2 4.7-9 9-9 9z" />
+                      </svg>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div v-else ref="swipeEl" class="wave-swipe">
+          <div class="wave-swipe-track" :style="swipeStyle">
+            <div
+              v-for="(pane, index) in cardPanes"
+              :key="index"
+              class="wave-card"
+              :class="{ 'is-now': index === 1 }"
+              :aria-hidden="index !== 1"
+            >
+              <div
+                class="wave-disc"
+                role="button"
+                :tabindex="index === 1 ? 0 : -1"
+                :aria-label="index === 1 ? 'развернуть плеер' : undefined"
+                @click="index === 1 && openExpanded()"
+              >
+                <div class="cover" :style="{ background: pane ? coverVar(pane.source_type) : 'var(--gradient-cover-1)' }">
+                  <img
+                    v-if="coverShown(paneCover(pane, index))"
+                    class="home-cover"
+                    :src="paneCover(pane, index)"
+                    alt=""
+                    @error="markCoverBroken(paneCover(pane, index))"
+                  >
+                  <CoverMark v-else-if="pane" />
+                  <SourceBadge v-if="pane" :source="pane.source_type" />
+                  <ClipSpinner v-if="index === 1 && (audioLoading || stationSwitching || (clipMode && clipBuffering))" :percent="clipBuffering ? clipBufferPercent : null" />
+                </div>
+              </div>
+              <div class="wave-name">
+                <div class="wave-name-row">
+                  <div
+                    class="wave-pill"
+                    role="button"
+                    :tabindex="index === 1 ? 0 : -1"
+                    :aria-label="index === 1 ? 'развернуть плеер' : undefined"
+                    @click="index === 1 && openExpanded()"
+                  >
+                    <span
+                      v-if="index === 1"
+                      class="wave-pill-fill"
+                      :class="{ 'is-smooth': progressSmooth }"
+                      :style="{ '--p': progress }"
+                    />
+                    <button class="wave-play" type="button" :aria-label="index === 1 && playing ? 'пауза' : 'играть'" @pointerdown.stop @click.stop="index === 1 && togglePlay()">
+                      <svg v-if="index === 1 && playing" viewBox="0 0 24 24" fill="currentColor">
+                        <path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" />
+                      </svg>
+                      <svg v-else viewBox="0 0 24 24" fill="currentColor">
+                        <path d="M9 5.5v13l10-6.5z" />
+                      </svg>
+                    </button>
+                    <span v-if="index === 1" :ref="bindPillText" class="wave-pill-text" :class="{ 'is-run': titleRuns }">
+                      <span class="wave-pill-track" :style="titleRuns ? { animationDuration: titleDuration } : undefined">
+                        <span class="wave-pill-sample">{{ artist }} — {{ title }}</span>
+                        <span v-if="titleRuns" aria-hidden="true">{{ artist }} — {{ title }}</span>
+                      </span>
+                    </span>
+                    <span v-else class="wave-pill-text">
+                      <span class="wave-pill-track">
+                        <span class="wave-pill-sample">{{ paneLine(pane) }}</span>
+                      </span>
+                    </span>
+                    <button
+                      v-if="index === 1"
+                      class="icon-btn"
+                      :class="{ liked }"
+                      type="button"
+                      aria-label="в избранном"
+                      @pointerdown.stop
+                      @click.stop="onHeart"
+                    >
+                      <svg viewBox="0 0 24 24" fill="currentColor">
+                        <path d="M12 20s-7-4.3-9-9c-1.2-2.8.6-6 3.8-6C9 5 12 8 12 8s3-3 5.2-3C20.4 5 22.2 8.2 21 11c-2 4.7-9 9-9 9z" />
+                      </svg>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
     </div>

@@ -27,14 +27,21 @@ import { useCoverFallback } from '@/composables/useCoverFallback';
 import { useResolvedClip } from '@/composables/useResolvedClip';
 import { clipBuffering, clipBufferPercent } from '@/player/drivers/video/video-buffer';
 import { clipFrameReady, clipSurface, resyncClipAttachment, setHomeClipHost } from '@/player/drivers/video/video-driver';
-import { artistsLine, coverForContext, coverVar, sourceTitle, trackCover } from '@/lib/cover';
-import { flashPress } from '@/lib/press-flash';
+import { artistsLine, coverForContext, coverVar, snapshotCover, sourceTitle, trackCover } from '@/lib/cover';
+import { trackPointer } from '@/lib/pointer-drag';
 import { WAVE_STATION_DEFAULT, waveStationEpoch, waveStationId, waveStationName, waveStationPending } from '@/api/wave';
+import { trackClipLine, videoClipLine } from '@/lib/clip-caption';
+import { clipResolveRevision, getCachedClipResolve } from '@/lib/clip-resolve-cache';
 import { resolveUrl } from '@/lib/endpoints';
 import SourceBadge from '@/components/SourceBadge/SourceBadge.vue';
 import WavePlasma from '@/components/WavePlasma/WavePlasma.vue';
 import WaveStations from '@/components/WaveStations/WaveStations.vue';
-import type { TrackSnapshot } from '@/types';
+import type { AnySnapshot, TrackSnapshot } from '@/types';
+
+const swipeThresholdRatio = 0.3;
+const swipeThresholdMin = 96;
+const tapSlop = 8;
+const swipeSettleMs = 180;
 
 export default defineComponent({
   name: 'HomePage',
@@ -42,7 +49,7 @@ export default defineComponent({
   setup() {
     const player = usePlayerStore();
     const online = useOnlineStore();
-    const { current, title, artist, album, progress, progressSmooth, audioLoading, clipActive, clipMode, clipPlaybackVideo } =
+    const { current, title, artist, album, progress, progressSmooth, audioLoading, clipActive, clipMode, clipPlaybackVideo, previewNext, previewPrevious, positionSeconds } =
       storeToRefs(player);
     const isTv = computed(() => useLayoutStore().profile === 'tv');
     /** Фактическое воспроизведение (не мнение сервера) — для иконки и пламени. */
@@ -171,9 +178,39 @@ export default defineComponent({
       }
     });
 
+    const swipeEl = ref<HTMLElement | null>(null);
+    const swipeOffset = ref(0);
+    const swiping = ref(false);
+    const swipeAnimating = ref(false);
+    let swipeTimer: ReturnType<typeof setTimeout> | null = null;
+    /** Клик текущего жеста. Снимается сразу, как клик прошёл, и на следующем кадре: иначе флаг съедает следующий play. */
+    let gestureClick: ((event: Event) => void) | null = null;
+
+    function disarmGestureClick() {
+      if (!gestureClick) return;
+      window.removeEventListener('click', gestureClick, true);
+      gestureClick = null;
+    }
+
+    function swallowGestureClick() {
+      disarmGestureClick();
+      const swallow = (event: Event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        disarmGestureClick();
+      };
+      gestureClick = swallow;
+      window.addEventListener('click', swallow, true);
+      requestAnimationFrame(() => {
+        if (gestureClick === swallow) disarmGestureClick();
+      });
+    }
+
     onBeforeUnmount(() => {
       shelfObserver?.disconnect();
       clearIdleTimer();
+      if (swipeTimer) clearTimeout(swipeTimer);
+      disarmGestureClick();
       window.removeEventListener('keydown', onHomeKey, true);
       window.removeEventListener('pointerdown', onHomePointer, true);
     });
@@ -193,6 +230,114 @@ export default defineComponent({
     });
     function onHomeClipHost(el: unknown) {
       setHomeClipHost(el instanceof HTMLElement ? el : null);
+    }
+
+    const cardPanes = computed(() => {
+      const now = current.value;
+      if (!now) return [null, null, null];
+      return [previewPrevious.value ?? now, now, previewNext.value ?? now];
+    });
+
+    function paneCover(snapshot: AnySnapshot | null, index: number): string {
+      if (index === 1) return discCover.value;
+      if (!snapshot) return '';
+      if (snapshot.type === 'track') return coverForContext(snapshot, 600, online.isOnline === false);
+      return snapshotCover(snapshot);
+    }
+
+    function paneLine(snapshot: AnySnapshot | null): string {
+      if (!snapshot) return '';
+      const who = artistsLine(snapshot.artists);
+      return who ? `${who} — ${snapshot.title}` : snapshot.title;
+    }
+
+    /** Резолв предзагрузки соседа: видео уже в кеше — в полосе те же две строки, что у текущего клипа. */
+    function paneClipLines(snapshot: AnySnapshot | null): { track: string; video: string } | null {
+      void clipResolveRevision.value;
+      if (!clipMode.value || !snapshot || snapshot.type !== 'track') return null;
+      const video = getCachedClipResolve(snapshot)?.video;
+      if (!video) return null;
+      return { track: trackClipLine(snapshot), video: videoClipLine(video) };
+    }
+
+    const swipeStyle = computed(() => ({
+      transform: swipeOffset.value ? `translate3d(${swipeOffset.value}px, 0, 0)` : undefined,
+      transition: swipeAnimating.value ? 'transform 180ms cubic-bezier(.22, .7, .2, 1)' : 'none',
+    }));
+
+    function finishSwipe(target: number, arrive?: () => void) {
+      swipeAnimating.value = true;
+      swipeOffset.value = target;
+      if (swipeTimer) clearTimeout(swipeTimer);
+      swipeTimer = setTimeout(() => {
+        arrive?.();
+        swipeAnimating.value = false;
+        swipeOffset.value = 0;
+        swiping.value = false;
+        swipeTimer = null;
+      }, swipeSettleMs);
+    }
+
+    function onCardPointerDown(event: PointerEvent) {
+      if (isTv.value) return;
+      if (event.pointerType === 'mouse' && event.button !== 0) return;
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest('.wave-play, .icon-btn, .wave-clip-btn, .wave-station-x, .wave-clip-pop')) return;
+      if (swipeAnimating.value || !current.value) return;
+      const el = swipeEl.value;
+      if (!el) return;
+      const onPill = Boolean(target?.closest('.wave-pill'));
+      const onVideo = Boolean(target?.closest('.wave-video'));
+      // В клипе свайп только у полосы. Сдвиг по кадру не двигает плеер и не открывает развёртку.
+      if (clipActive.value && !onPill) {
+        if (!onVideo) return;
+        const x0 = event.clientX;
+        const y0 = event.clientY;
+        let moved = false;
+        trackPointer(event, {
+          move: (next) => {
+            if (Math.abs(next.clientX - x0) >= tapSlop || Math.abs(next.clientY - y0) >= tapSlop) moved = true;
+          },
+          up: () => {
+            if (moved) swallowGestureClick();
+          },
+        });
+        return;
+      }
+      const startX = event.clientX;
+      const fromCard = Boolean(target?.closest('.wave-disc, .wave-pill'));
+      let dx = 0;
+      let dragged = false;
+      trackPointer(event, {
+        move: (next) => {
+          dx = next.clientX - startX;
+          if (!dragged && Math.abs(dx) < tapSlop) return;
+          dragged = true;
+          swiping.value = true;
+          swipeOffset.value = dx;
+        },
+        up: () => {
+          if (!dragged) {
+            swiping.value = false;
+            swipeOffset.value = 0;
+            if (fromCard) {
+              swallowGestureClick();
+              openExpanded();
+            }
+            return;
+          }
+          swallowGestureClick();
+          const gap = Number.parseFloat(getComputedStyle(el).getPropertyValue('--pill-gap')) || 0;
+          const width = el.clientWidth + gap;
+          const threshold = Math.max(swipeThresholdMin, width * swipeThresholdRatio);
+          const restartOnly = positionSeconds.value > player.skipRestartAfter;
+          if (dx <= -threshold && previewNext.value) finishSwipe(-width, () => skipNext());
+          else if (dx >= threshold && previewPrevious.value && !restartOnly) finishSwipe(width, () => { void skipPrevious(); });
+          else if (dx >= threshold && restartOnly) finishSwipe(0, () => { void skipPrevious(); });
+          else finishSwipe(0);
+        },
+        cancel: () => finishSwipe(0),
+      });
     }
 
     /** Простой клипа на главной: кадр крупнее, полка меньше, кнопки спрятаны. */
@@ -311,6 +456,9 @@ export default defineComponent({
     });
 
     const pillText = ref<HTMLElement | null>(null);
+    function bindPillText(el: unknown) {
+      pillText.value = el instanceof HTMLElement ? el : null;
+    }
     const titleRuns = ref(false);
     const titleDuration = ref('12s');
     const lineRuns = ref<[boolean, boolean]>([false, false]);
@@ -442,10 +590,16 @@ export default defineComponent({
       joinWave,
       togglePlay,
       openExpanded,
-      skipNext,
-      skipPrevious,
-      flashPress,
       coverVar,
+      swipeEl,
+      swiping,
+      swipeStyle,
+      cardPanes,
+      paneCover,
+      paneLine,
+      paneClipLines,
+      onCardPointerDown,
+      bindPillText,
     };
   },
 });

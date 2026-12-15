@@ -89,7 +89,7 @@
               <path d="M8 5.5v13l11-6.5z" />
             </svg>
           </span>
-          <div class="bar" :class="{ 'is-smooth': progressSmooth }"><i :style="{ width: progress + '%' }" /></div>
+          <div class="bar" :class="{ 'is-smooth': index === 1 && progressSmooth }"><i :style="{ width: (index === 1 ? progress : 0) + '%' }" /></div>
         </div>
       </div>
     </div>
