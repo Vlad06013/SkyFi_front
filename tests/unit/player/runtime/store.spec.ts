@@ -22,6 +22,7 @@ import { bindPlayerDispatcher, createDispatcher } from '@/player/runtime/dispatc
 import { resetPlayerSession } from '@/player/runtime/session';
 import type { PlaybackDriver } from '@/player/drivers/types';
 import { applyTestPlayerState, bindTestPlayerDispatcher } from '../test-dispatcher';
+import { orderedContext } from '@/player/core/transitions';
 import type { PlayerDevice, QueueItem, SearchPagePayload, TrackSnapshot, VideoSnapshot } from '@/types';
 
 vi.mock('@/api/queue', () => ({
@@ -1393,6 +1394,56 @@ describe('runtime/store: офлайн', () => {
     expect(resumePlaybackMock).not.toHaveBeenCalled();
     expect(pausePlaybackMock).not.toHaveBeenCalled();
     expect(player.state.is_playing).toBe(true);
+  });
+
+  it('шафл офлайн доходит до ядра и не возвращает трек в начало', async () => {
+    const player = usePlayerStore();
+    const dispatcher = bindTestPlayerDispatcher();
+    vi.spyOn(useDownloadsStore(), 'isDownloaded').mockReturnValue(true);
+    const second: TrackSnapshot = { ...track, source_id: 't2', title: 'второй' };
+    const third: TrackSnapshot = { ...track, source_id: 't3', title: 'третий' };
+    await player.playSnapshot(track, 'single', { contextItems: [track, second, third] });
+    player.anchorFromAudio(40);
+    const before = player.positionSeconds;
+    const list = [track, second, third];
+    let seed = 'seed-fixed';
+    let order = orderedContext(list, true, seed);
+    for (let i = 0; order[order.length - 1]?.source_id === track.source_id && i < 20; i++) {
+      seed = `seed-${i}`;
+      order = orderedContext(list, true, seed);
+    }
+    player.state = { ...player.state, shuffle_enabled: true, shuffle_seed: seed };
+
+    expect(player.positionSeconds).toBe(before);
+    expect(dispatcher.state().shuffleEnabled).toBe(true);
+    expect(dispatcher.state().shuffleSeed).toBe(seed);
+    player.skipNext();
+    const index = order.findIndex((item) => item.source_id === track.source_id);
+    expect(player.state.current_snapshot?.source_id).toBe(order[index + 1]?.source_id);
+  });
+
+  it('повтор офлайн доходит до ядра и не возвращает трек в начало', async () => {
+    const player = usePlayerStore();
+    const dispatcher = bindTestPlayerDispatcher();
+    vi.spyOn(useDownloadsStore(), 'isDownloaded').mockReturnValue(true);
+    const second: TrackSnapshot = { ...track, source_id: 't2', title: 'второй' };
+    await player.playSnapshot(track, 'single', { contextItems: [track, second] });
+    player.anchorFromAudio(40);
+    const before = player.positionSeconds;
+
+    await player.toggleRepeat();
+
+    expect(player.positionSeconds).toBe(before);
+    expect(player.state.repeat_mode).toBe('all');
+    expect(dispatcher.state().repeatMode).toBe('all');
+
+    await player.toggleRepeat();
+
+    expect(player.positionSeconds).toBe(before);
+    expect(player.state.repeat_mode).toBe('one');
+    expect(dispatcher.state().repeatMode).toBe('one');
+    player.handleTrackEnded();
+    expect(player.state.current_snapshot?.source_id).toBe(track.source_id);
   });
 
   it('seek не уходит на сервер', async () => {

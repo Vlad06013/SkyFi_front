@@ -204,6 +204,21 @@ export const usePlayerStore = defineStore('player', () => {
     { flush: 'sync' },
   );
 
+  // Офлайн-тогл shuffle/repeat пишет только во вью: серверного ответа,
+  // который учит зеркало, нет. Без этой синхронизации ядро листает
+  // скачанное в исходном порядке.
+  watch(
+    () => [state.value.shuffle_enabled, state.value.shuffle_seed, state.value.repeat_mode] as const,
+    ([shuffleEnabled, seed, repeatMode]) => {
+      syncPlayerDispatcher({
+        shuffleEnabled,
+        shuffleSeed: seed ?? '',
+        repeatMode,
+      });
+    },
+    { flush: 'sync' },
+  );
+
   // --- Роли и команды (api.md §1.6: эхо-поля всегда с uuid устройства)
 
   /** Активное устройство = источник истины воспроизведения. */
