@@ -168,8 +168,19 @@
           >
             <ClipVideosIcon />
           </button>
+          <button class="wave-skip" type="button" aria-label="назад" @pointerdown="flashPress" @click="skipPrevious">
+            <svg viewBox="0 0 24 24" fill="currentColor"><path d="M18 6.5 10 12l8 5.5zM6 6.5h2.5v11H6z" /></svg>
+          </button>
           <div class="wave-pill" :class="{ 'is-pair': pair }" role="button" tabindex="0" aria-label="развернуть плеер" @click="openExpanded">
-            <span class="wave-pill-fill" :class="{ 'is-smooth': progressSmooth }" :style="{ width: progress + '%' }" />
+            <span class="wave-pill-fill" :class="{ 'is-smooth': progressSmooth }" :style="{ '--p': progress }" />
+            <button class="wave-play" type="button" :aria-label="playing ? 'пауза' : 'играть'" @click.stop="togglePlay">
+              <svg v-if="playing" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" />
+              </svg>
+              <svg v-else viewBox="0 0 24 24" fill="currentColor">
+                <path d="M9 5.5v13l10-6.5z" />
+              </svg>
+            </button>
             <span
               v-if="pair"
               ref="pillText"
@@ -200,23 +211,10 @@
               </svg>
             </button>
           </div>
+          <button class="wave-skip" type="button" aria-label="вперёд" @pointerdown="flashPress" @click="skipNext">
+            <svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 6.5l8 5.5-8 5.5zM15.5 6.5H18v11h-2.5z" /></svg>
+          </button>
         </div>
-      </div>
-      <div class="wave-controls">
-        <button class="plain" type="button" aria-label="назад" @pointerdown="flashPress" @click="skipPrevious">
-          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M18 6.5 10 12l8 5.5zM6 6.5h2.5v11H6z" /></svg>
-        </button>
-        <button class="fab" type="button" :aria-label="playing ? 'пауза' : 'играть'" @click="togglePlay">
-          <svg v-if="playing" viewBox="0 0 24 24" fill="currentColor">
-            <path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" />
-          </svg>
-          <svg v-else viewBox="0 0 24 24" fill="currentColor">
-            <path d="M8 5.5v13l11-6.5z" />
-          </svg>
-        </button>
-        <button class="plain" type="button" aria-label="вперёд" @pointerdown="flashPress" @click="skipNext">
-          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 6.5l8 5.5-8 5.5zM15.5 6.5H18v11h-2.5z" /></svg>
-        </button>
       </div>
     </div>
     </div>

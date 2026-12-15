@@ -141,6 +141,15 @@ describe('applyCommand: транспорт', () => {
     expect(applyCommand(state, { type: 'seek', seconds: 42.4 }, deps()).state.positionSeconds).toBe(42);
   });
 
+  it('seek в клипе длиннее трека клампится по длительности ролика', () => {
+    const state = playingState(); // трек 180 с, ролик 256 с
+    const clip = deps({ playbackDurationSeconds: () => 256 });
+    const result = applyCommand(state, { type: 'seek', seconds: 250 }, clip);
+    expect(result.state.positionSeconds).toBe(250);
+    expect(result.effects).toEqual([{ type: 'driver-seek', seconds: 250 }]);
+    expect(applyCommand(state, { type: 'seek', seconds: 400 }, clip).state.positionSeconds).toBe(256);
+  });
+
   it('stop: чистое состояние и driver-stop', () => {
     const result = applyCommand(playingState(), { type: 'stop' }, deps());
     expect(result.state).toEqual(createInitialState());

@@ -255,11 +255,11 @@ html[data-layout='car'] .wave-page > .wave-arc {
    поднимаем выше неё — иначе дуга перекроет кнопки клипа. */
 @media (max-width: 1050px) {
   html:not([data-layout='car']):not([data-layout='tv']) .sky-shell.is-wave .wave-page:has(.wave-stage.is-video) .wave-stage.is-video {
-    padding-bottom: clamp(96px, calc(21dvh + 20px), 148px);
+    padding-bottom: clamp(72px, calc(14dvh + 16px), 112px);
   }
 
   html:not([data-layout='car']):not([data-layout='tv']) .sky-shell.is-wave .wave-page:has(.wave-stage.is-video):has(> .wave-arc:not(.is-stack)) .wave-stage.is-video {
-    padding-bottom: 188px;
+    padding-bottom: 148px;
   }
 }
 
@@ -282,13 +282,9 @@ html[data-layout='car'] .wave-page > .wave-arc {
   margin-top: 0;
 }
 
-.wave-stage.is-video .wave-controls {
-  margin-bottom: 8px;
-}
-
-.sky-shell.is-wave .wave-stage.is-video > .wave-name,
-.sky-shell.is-wave .wave-stage.is-video > .wave-controls {
+.sky-shell.is-wave .wave-stage.is-video > .wave-name {
   z-index: 2;
+  margin-bottom: 8px;
 }
 
 .wave-station {
@@ -361,12 +357,12 @@ html[data-layout='car'] .wave-page > .wave-arc {
 .wave-name {
   position: relative;
   z-index: 2;
-  width: min(280px, 100%);
+  width: min(560px, 100%);
   margin-top: clamp(8px, 2dvh, 18px);
 }
 
 .wave-name:has(.wave-clip-btn) {
-  width: min(328px, 100%);
+  width: min(608px, 100%);
 }
 
 .wave-name-row {
@@ -376,10 +372,86 @@ html[data-layout='car'] .wave-page > .wave-arc {
 }
 
 .wave-name .wave-pill {
+  --play: clamp(40px, 6.2dvh, 52px);
   flex: 1;
   width: auto;
   min-width: 0;
+  height: var(--play);
+  min-height: var(--play);
   margin-top: 0;
+  padding: 0 8px 0 0;
+  gap: 8px;
+}
+
+.wave-name .wave-pill.is-pair {
+  --play: clamp(52px, 8dvh, 68px);
+}
+
+/* Ноль — середина круга. Кнопка сверху, заливка под ней: у дуги круга
+   сверху и снизу полоса сразу видна, середину закрывает сам круг. */
+.wave-name .wave-pill-fill {
+  left: calc(var(--play) / 2 - 1px);
+  width: calc((100% - var(--play) / 2 + 1px) * var(--p, 0) / 100);
+}
+
+.wave-name .wave-pill-text,
+.wave-name .wave-pill .icon-btn {
+  z-index: 2;
+}
+
+.wave-skip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-primary);
+  cursor: pointer;
+}
+
+.wave-skip svg {
+  width: 22px;
+  height: 22px;
+  display: block;
+}
+
+.wave-skip:active,
+.wave-skip.is-pressed {
+  color: var(--color-accent);
+  transform: scale(0.9);
+}
+
+.wave-play {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--play);
+  height: var(--play);
+  margin: -1px 0 -1px -1px;
+  padding: 0;
+  border: 0;
+  z-index: 2;
+  border-radius: 50%;
+  background: var(--color-accent);
+  color: var(--color-accent-ink);
+  cursor: pointer;
+}
+
+.wave-play svg {
+  width: 42%;
+  height: 42%;
+  display: block;
+}
+
+.wave-play:active {
+  transform: scale(0.94);
+  background: var(--color-accent-pressed);
 }
 
 .wave-clip-btn {
@@ -540,7 +612,7 @@ html[data-layout='car'] .wave-page > .wave-arc {
 }
 
 .wave-pill.is-pair {
-  min-height: clamp(48px, 8dvh, 64px);
+  min-height: clamp(52px, 8dvh, 68px);
 }
 
 .wave-pill-text.is-pair {

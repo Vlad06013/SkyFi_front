@@ -224,12 +224,13 @@ function applyPrevious(state: CorePlaybackState, deps: CoreDeps, trace?: Trace):
 }
 
 /**
- * Перемотка в абсолютные секунды: кламп в [0, длительность] по
- * снапшоту, если длительность известна. Позиция сразу в состоянии —
- * UI не ждёт элемента.
+ * Перемотка в абсолютные секунды: кламп в [0, длительность].
+ * Длительность — того, что играет (клип длиннее трека), иначе снапшота
+ * ядра. Позиция сразу в состоянии — UI не ждёт элемента.
  */
-function applySeek(state: CorePlaybackState, seconds: number): CommandResult {
-  const duration = durationSeconds(state.current);
+function applySeek(state: CorePlaybackState, seconds: number, deps: CoreDeps): CommandResult {
+  const playingFor = deps.playbackDurationSeconds?.();
+  const duration = playingFor != null && playingFor > 0 ? playingFor : durationSeconds(state.current);
   const clamped = Math.round(
     duration != null ? Math.min(duration, Math.max(0, seconds)) : Math.max(0, seconds),
   );
@@ -293,7 +294,7 @@ export function applyCommand(
       result = applyPrevious(state, deps, trace);
       break;
     case 'seek':
-      result = applySeek(state, command.seconds);
+      result = applySeek(state, command.seconds, deps);
       break;
     case 'restart':
       result = applyRestart(state);

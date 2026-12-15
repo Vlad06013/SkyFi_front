@@ -25,6 +25,7 @@ export function initPlayer(): PlayerDispatcher {
       isOffline: () => isOfflinePlayback(),
       isPlayableOffline: (snapshot) => isOfflinePlayable(snapshot),
       rollId: () => crypto.randomUUID(),
+      playbackDurationSeconds: () => player.durationSeconds || null,
     },
     driver: combineDrivers(createAudioDriver(), createVideoDriver()),
     onCommand: (command) => {

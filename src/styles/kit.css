@@ -1205,7 +1205,8 @@
   flex: 0 0 clamp(28px, 4.6dvh, 40px);
   width: clamp(28px, 4.6dvh, 40px);
   height: clamp(28px, 4.6dvh, 40px);
-  background: rgba(255,255,255,.08);
+  /* Непрозрачный: заливка прогресса не должна просвечивать сквозь круг. */
+  background: color-mix(in srgb, #fff 8%, #121212);
   border: 0;
 }
 .wave-controls {
