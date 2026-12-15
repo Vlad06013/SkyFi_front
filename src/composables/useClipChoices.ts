@@ -4,7 +4,7 @@ import { bindVideo } from '@/api/videos';
 import { isOfflineError } from '@/api/http';
 import { snapshotKey } from '@/player/core/transitions';
 import { useOnlineStore } from '@/stores/online';
-import { usePlayerStore } from '@/stores/player';
+import { usePlayerStore } from '@/player/runtime/store';
 import { useToastStore } from '@/stores/toast';
 import type { VideoSnapshot } from '@/types';
 

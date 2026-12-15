@@ -14,7 +14,7 @@ import { isOfflineError } from '@/api/http';
 import { extractVideoAudio } from '@/api/uploads';
 import { applyExtractUpdate } from '@/realtime/handlers/extract';
 import { enqueueSnapshot, playSnapshot } from '@/player/adapters/ui';
-import { usePlayerStore } from '@/stores/player';
+import { usePlayerStore } from '@/player/runtime/store';
 import { useFavoritesStore } from '@/stores/favorites';
 import { useOnlineStore } from '@/stores/online';
 import { isDownloadAbort, useDownloadsStore } from '@/stores/downloads';

@@ -1,6 +1,6 @@
 import { applyPlayerActiveDevice } from '@/player/adapters/realtime';
 import { useDevicesStore } from '@/stores/devices';
-import { usePlayerStore } from '@/stores/player';
+import { usePlayerStore } from '@/player/runtime/store';
 import { useToastStore } from '@/stores/toast';
 import { recordNetEvent } from '@/lib/net-log';
 import type {

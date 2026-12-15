@@ -12,7 +12,7 @@ import { useEntityDetails } from '@/composables/useEntityDetails';
 import { coverVar, artistsLine, snapshotCover, trackCover } from '@/lib/cover';
 import { PLAY_SOURCE_ALBUM } from '@/lib/play-sources';
 import { playOrToggle, playSnapshot } from '@/player/adapters/ui';
-import { usePlayerStore } from '@/stores/player';
+import { usePlayerStore } from '@/player/runtime/store';
 import { useFavoritesStore } from '@/stores/favorites';
 import type { AlbumSnapshot, SnapshotSource, TrackSnapshot } from '@/types';
 

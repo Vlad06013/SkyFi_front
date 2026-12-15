@@ -15,7 +15,7 @@ import {
   getAudioElement,
   takeElementForSource,
 } from '@/player/drivers/elements';
-import { usePlayerStore } from '@/stores/player';
+import { usePlayerStore } from '@/player/runtime/store';
 import { debugLog } from '@/lib/debug-log';
 import type { DriverEvent, PlaybackDriver } from '@/player/drivers/types';
 import type { AnySnapshot } from '@/types';

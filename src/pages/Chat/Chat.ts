@@ -23,7 +23,7 @@ import { PLAY_SOURCE_SINGLE } from '@/lib/play-sources';
 import { useAuthStore } from '@/stores/auth';
 import { useChatsStore } from '@/stores/chats';
 import { useFriendsStore } from '@/stores/friends';
-import { usePlayerStore } from '@/stores/player';
+import { usePlayerStore } from '@/player/runtime/store';
 import { useToastStore } from '@/stores/toast';
 import type { AnySnapshot, ChatMessage, ChatPeer } from '@/types';
 

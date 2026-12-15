@@ -13,7 +13,7 @@ import { resolveUrl } from '@/lib/endpoints';
 import { PLAY_SOURCE_ARTIST } from '@/lib/play-sources';
 import { useFavoritesStore } from '@/stores/favorites';
 import { playOrToggle, playSnapshot } from '@/player/adapters/ui';
-import { usePlayerStore } from '@/stores/player';
+import { usePlayerStore } from '@/player/runtime/store';
 import type { AlbumSnapshot, ArtistSnapshot } from '@/types';
 
 type ArtistTab = 'tracks' | 'albums';

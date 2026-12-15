@@ -1,4 +1,4 @@
-import { usePlayerStore } from '@/stores/player';
+import { usePlayerStore } from '@/player/runtime/store';
 import { noteMediaScrub, stopMediaScrub } from '@/lib/media-scrub';
 
 /**

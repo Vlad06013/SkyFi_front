@@ -7,7 +7,7 @@ import {
   handleDeviceDisconnected,
 } from '@/realtime/handlers/devices';
 import { useDevicesStore } from '@/stores/devices';
-import { usePlayerStore } from '@/stores/player';
+import { usePlayerStore } from '@/player/runtime/store';
 import { useToastStore } from '@/stores/toast';
 import type { PlayerDevice } from '@/types';
 

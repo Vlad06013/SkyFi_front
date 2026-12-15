@@ -4,7 +4,7 @@ import { createPinia, setActivePinia } from 'pinia';
 import { describe, expect, it, vi } from 'vitest';
 import { fetchEntityDetails } from '@/api/details';
 import MiniPlayer from '@/components/MiniPlayer/MiniPlayer.vue';
-import { usePlayerStore } from '@/stores/player';
+import { usePlayerStore } from '@/player/runtime/store';
 import { useToastStore } from '@/stores/toast';
 import type { QueueItem, TrackSnapshot } from '@/types';
 

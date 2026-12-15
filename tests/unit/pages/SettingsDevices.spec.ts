@@ -7,7 +7,7 @@ import * as identity from '@/lib/device';
 import { useAuthStore } from '@/stores/auth';
 import { useDevicesStore } from '@/stores/devices';
 import { useOnlineStore } from '@/stores/online';
-import { usePlayerStore } from '@/stores/player';
+import { usePlayerStore } from '@/player/runtime/store';
 import SettingsDevices from '@/pages/SettingsDevices/SettingsDevices.vue';
 import QrScannerSheet from '@/components/QrScannerSheet/QrScannerSheet.vue';
 import type { PlayerDevice } from '@/types';

@@ -5,7 +5,7 @@ import { watch } from 'vue';
 import { artistsLine, snapshotCover } from '@/lib/cover';
 import { noteMediaScrub, stopMediaScrub } from '@/lib/media-scrub';
 import { hardwareSkip } from '@/player/adapters/media-keys';
-import { usePlayerStore } from '@/stores/player';
+import { usePlayerStore } from '@/player/runtime/store';
 
 /**
  * Нативная медиасессия (Android): при playing/paused плагин поднимает

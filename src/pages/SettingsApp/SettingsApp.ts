@@ -10,7 +10,7 @@ import { useAppUpdateStore } from '@/stores/app-update';
 import { useDownloadsStore } from '@/stores/downloads';
 import { useLayoutStore } from '@/stores/layout';
 import { useOnlineStore } from '@/stores/online';
-import { usePlayerStore } from '@/stores/player';
+import { usePlayerStore } from '@/player/runtime/store';
 import { useToastStore } from '@/stores/toast';
 import type { LayoutProfile } from '@/lib/layout-profile';
 import { clearNetLog, formatNetLog, netEventLabel, netLog, type NetLogEntry } from '@/lib/net-log';

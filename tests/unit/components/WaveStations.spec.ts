@@ -7,7 +7,7 @@ import { fetchWaveStations, waveStationId, waveStationPending } from '@/api/wave
 import { arcMetrics, arcSlots, draggedRot, flickTiles, phoneSlots } from '@/components/WaveStations/WaveStations.ts';
 import WaveStations from '@/components/WaveStations/WaveStations.vue';
 import { useOnlineStore } from '@/stores/online';
-import { usePlayerStore } from '@/stores/player';
+import { usePlayerStore } from '@/player/runtime/store';
 import { useToastStore } from '@/stores/toast';
 import { useYandexStore } from '@/stores/yandex';
 import type { WaveStation, WaveStationsPayload } from '@/types';

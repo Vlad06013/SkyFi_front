@@ -29,7 +29,7 @@ import {
 import { openSnapshot, type OpenPlayOptions } from '@/player/adapters/ui';
 import { PLAY_SOURCE_SEARCH } from '@/lib/play-sources';
 import type { MenuContext, MenuEntity } from '@/lib/media-menu';
-import { usePlayerStore } from '@/stores/player';
+import { usePlayerStore } from '@/player/runtime/store';
 import { useFavoritesStore } from '@/stores/favorites';
 import { useDownloadsStore } from '@/stores/downloads';
 import { useOnlineStore } from '@/stores/online';

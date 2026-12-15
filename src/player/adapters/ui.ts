@@ -1,6 +1,6 @@
 import type { Router } from 'vue-router';
 import { PLAY_SOURCE_SINGLE } from '@/lib/play-sources';
-import { usePlayerStore } from '@/stores/player';
+import { usePlayerStore } from '@/player/runtime/store';
 import type { AnySnapshot, PlaySource } from '@/types';
 
 /**

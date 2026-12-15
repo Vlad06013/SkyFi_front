@@ -2,14 +2,14 @@ import { watch } from 'vue';
 import { fetchAudioUrl } from '@/api/audio';
 import { fetchVideoStreams, resolveVideo } from '@/api/videos';
 import { cacheClipResolve, getCachedClipResolve } from '@/lib/clip-resolve-cache';
-import { isUnmeteredConnection, startupHeight, warmHlsStart } from '@/lib/hls-warm';
+import { isUnmeteredConnection, startupHeight, warmHlsStart } from '@/player/drivers/video/hls-warm';
 import { warmCoverImages } from '@/lib/cover';
 import { snapshotKey } from '@/player/core/transitions';
 import { cacheAudioUrl, cacheVideoStreams, getCachedStream } from '@/lib/stream-url-cache';
 import { useAuthStore } from '@/stores/auth';
 import { useDownloadsStore } from '@/stores/downloads';
 import { useOnlineStore } from '@/stores/online';
-import { usePlayerStore } from '@/stores/player';
+import { usePlayerStore } from '@/player/runtime/store';
 import type { AnySnapshot, TrackSnapshot, VideoSnapshot } from '@/types';
 
 /**
@@ -20,7 +20,8 @@ import type { AnySnapshot, TrackSnapshot, VideoSnapshot } from '@/types';
  * перезапрашиваем. Клип-режим: дополнительно резолвим 2 трека вперёд
  * (результат — в сессионный кеш резолва, движок стартует с него без сети),
  * греем get-url их видео и «стартовый набор» HLS (init + первые сегменты
- * ступени, с которой реально стартуем, и аудиодорожки, lib/hls-warm.ts).
+ * ступени, с которой реально стартуем, и аудиодорожки, drivers/video/hls-warm.ts).
+ * Переехало из composables/useStreamPrefetch.ts (шаг 9c).
  * Ближний клип — раньше дальнего. На LTE это не выше 720: 4K там не греем
  * и с него не стартуем.
  * Назад резолв и байты не греем: «назад» чаще рестартит текущий трек, а

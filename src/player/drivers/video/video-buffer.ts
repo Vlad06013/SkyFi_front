@@ -5,7 +5,7 @@ import { snapshotKey } from '@/player/core/transitions';
 import { hlsResumeFrags } from '@/player/drivers/video/hls-driver';
 import { getClipVideoElement } from '@/player/drivers/elements';
 import { useOnlineStore } from '@/stores/online';
-import { usePlayerStore } from '@/stores/player';
+import { usePlayerStore } from '@/player/runtime/store';
 
 /**
  * Видео-буфер (src/player/drivers/video): флаги и факты о буфере клипа —

@@ -11,7 +11,7 @@ import {
   rememberWarmBody,
   startupHeight,
   warmHlsStart,
-} from '@/lib/hls-warm';
+} from '@/player/drivers/video/hls-warm';
 
 const MASTER = `#EXTM3U
 #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="group/1",NAME="Default",DEFAULT=YES,URI="/yt-resource/hls-seg?u=audio"
@@ -36,7 +36,7 @@ const MEDIA = `#EXTM3U
 #EXT-X-ENDLIST
 `;
 
-describe('lib/hls-warm: parseMasterPlaylist', () => {
+describe('drivers/video/hls-warm: parseMasterPlaylist', () => {
   it('ступени с высотами и битрейтами, URI строкой ниже', () => {
     const master = parseMasterPlaylist(MASTER);
     expect(master.variants).toEqual([
@@ -69,7 +69,7 @@ describe('lib/hls-warm: parseMasterPlaylist', () => {
   });
 });
 
-describe('lib/hls-warm: parseMediaPlaylistStart', () => {
+describe('drivers/video/hls-warm: parseMediaPlaylistStart', () => {
   it('init из EXT-X-MAP и первые N сегментов', () => {
     expect(parseMediaPlaylistStart(MEDIA, 2)).toEqual({
       initUri: '/yt-resource/hls-seg?u=init',
@@ -83,7 +83,7 @@ describe('lib/hls-warm: parseMediaPlaylistStart', () => {
   });
 });
 
-describe('lib/hls-warm: pickVariant', () => {
+describe('drivers/video/hls-warm: pickVariant', () => {
   const variants = parseMasterPlaylist(MASTER).variants;
 
   it('точное попадание по высоте', () => {
@@ -111,13 +111,13 @@ describe('lib/hls-warm: pickVariant', () => {
   });
 });
 
-describe('lib/hls-warm: isUnmeteredConnection', () => {
+describe('drivers/video/hls-warm: isUnmeteredConnection', () => {
   it('без Network Information API сеть считается обычной', () => {
     expect(isUnmeteredConnection()).toBe(true);
   });
 });
 
-describe('lib/hls-warm: startupHeight', () => {
+describe('drivers/video/hls-warm: startupHeight', () => {
   it('на Wi-Fi стартуем с выбранной высоты, хоть 4K', () => {
     expect(startupHeight(2160, true)).toBe(2160);
   });
@@ -128,7 +128,7 @@ describe('lib/hls-warm: startupHeight', () => {
   });
 });
 
-describe('lib/hls-warm: память прогрева', () => {
+describe('drivers/video/hls-warm: память прогрева', () => {
   it('сегмент читается по той же ссылке, по u= и по Range', () => {
     clearWarmBodies();
     const url = 'https://host/yt-resource/hls-seg?u=videoplayback%3Fid%3D1';
@@ -157,7 +157,7 @@ const DUAL_DEFAULT_MASTER = `#EXTM3U
 /v1080
 `;
 
-describe('lib/hls-warm: warmHlsStart', () => {
+describe('drivers/video/hls-warm: warmHlsStart', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     clearWarmBodies();

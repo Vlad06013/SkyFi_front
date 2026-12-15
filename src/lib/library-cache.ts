@@ -1,12 +1,14 @@
 import Dexie, { type Table } from 'dexie';
 import { cloneForDb } from '@/lib/download-db';
-import type { AnySnapshot, FavoritesPayload, PlayerStateView, QueueItem, TrackSnapshot } from '@/types';
+import type { PlayerCache } from '@/player/runtime/persist';
+import type { FavoritesPayload, TrackSnapshot } from '@/types';
 
 /**
  * Списки «Моё» (избранное и загрузки) в IndexedDB.
  * Память стора — для экрана, база — чтобы офлайн и перезагрузка
  * показали последнее известное. Серверный ответ и локальные правки
- * перезаписывают запись пользователя.
+ * перезаписывают запись пользователя. Схема БД едина; CRUD кеша
+ * плеера живёт в src/player/runtime/persist.ts (шаг 9b).
  */
 
 interface FavoritesRow {
@@ -17,13 +19,6 @@ interface FavoritesRow {
 interface UploadsRow {
   userId: number;
   items: TrackSnapshot[];
-}
-
-/** Стейт, очередь и контекст — чтобы плеер открылся без сети. */
-export interface PlayerCache {
-  state: PlayerStateView;
-  queue: QueueItem[];
-  contextItems: AnySnapshot[];
 }
 
 interface PlayerRow extends PlayerCache {
@@ -62,7 +57,8 @@ class LibraryDatabase extends Dexie {
   }
 }
 
-const db = new LibraryDatabase();
+/** Единственный экземпляр БД «Моё»; таблицей player владеет runtime/persist.ts. */
+export const db = new LibraryDatabase();
 
 export function loadFavoritesCache(userId: number): Promise<FavoritesPayload | null> {
   if (!db.favorites) return Promise.resolve(null);
@@ -107,30 +103,6 @@ export function saveUploadsCache(userId: number, items: TrackSnapshot[]): Promis
 export function clearUploadsCache(): Promise<void> {
   if (!db.uploads) return Promise.resolve();
   return db.uploads
-    .clear()
-    .then(() => undefined)
-    .catch(() => undefined);
-}
-
-export function loadPlayerCache(userId: number): Promise<PlayerCache | null> {
-  if (!db.player) return Promise.resolve(null);
-  return db.player
-    .get(userId)
-    .then((row) => (row ? { state: row.state, queue: row.queue, contextItems: row.contextItems } : null))
-    .catch(() => null);
-}
-
-export function savePlayerCache(userId: number, cache: PlayerCache): Promise<void> {
-  if (!db.player) return Promise.resolve();
-  return db.player
-    .put(cloneForDb({ userId, ...cache }))
-    .then(() => undefined)
-    .catch(() => undefined);
-}
-
-export function clearPlayerCache(): Promise<void> {
-  if (!db.player) return Promise.resolve();
-  return db.player
     .clear()
     .then(() => undefined)
     .catch(() => undefined);

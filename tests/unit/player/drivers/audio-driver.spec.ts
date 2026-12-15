@@ -8,7 +8,7 @@ import { bindPlayerDispatcher } from '@/player/runtime/dispatcher';
 import { useAuthStore } from '@/stores/auth';
 import { useDevicesStore } from '@/stores/devices';
 import { useOnlineStore } from '@/stores/online';
-import { usePlayerStore } from '@/stores/player';
+import { usePlayerStore } from '@/player/runtime/store';
 
 vi.mock('@/api/audio', () => ({
   fetchAudioUrl: vi.fn(),

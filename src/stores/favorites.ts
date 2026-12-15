@@ -4,7 +4,7 @@ import { Preferences } from '@capacitor/preferences';
 import { addFavorite, fetchFavorites, moveFavorite, removeFavorite } from '@/api/favorites';
 import { clearFavoritesCache, loadFavoritesCache, saveFavoritesCache } from '@/lib/library-cache';
 import { useAuthStore } from '@/stores/auth';
-import { usePlayerStore } from '@/stores/player';
+import { usePlayerStore } from '@/player/runtime/store';
 import { useOnlineStore } from '@/stores/online';
 import type {
   AlbumSnapshot,

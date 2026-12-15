@@ -2,7 +2,7 @@ import type Hls from 'hls.js';
 import type { ErrorData, Level, LoaderCallbacks, LoaderConfiguration, LoaderContext, MediaPlaylist, XhrLoader } from 'hls.js';
 import type { ResumeFrag } from '@/lib/buffer-progress';
 import { clipLog } from '@/lib/clip-log';
-import { forgetWarmUrl, isUnmeteredConnection, readWarmBody, startupHeight } from '@/lib/hls-warm';
+import { forgetWarmUrl, isUnmeteredConnection, readWarmBody, startupHeight } from '@/player/drivers/video/hls-warm';
 
 /**
  * HLS-движок (src/player/drivers/video/hls-driver.ts; api.md §8.1): обёртка

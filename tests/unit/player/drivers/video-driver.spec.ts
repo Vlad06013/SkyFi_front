@@ -18,7 +18,7 @@ import { clipBuffering, clipBufferPercent } from '@/player/drivers/video/video-b
 import { clipFrameReady } from '@/player/drivers/video/video-driver';
 import { useAuthStore } from '@/stores/auth';
 import { useDevicesStore } from '@/stores/devices';
-import { usePlayerStore } from '@/stores/player';
+import { usePlayerStore } from '@/player/runtime/store';
 import { useToastStore } from '@/stores/toast';
 import { ApiError } from '@/api/http';
 import type { TrackSnapshot, VideoSnapshot } from '@/types';

@@ -2,36 +2,60 @@ import { acceptHMRUpdate, defineStore } from 'pinia';
 import { computed, ref, watch } from 'vue';
 import { ApiError, isOfflineError } from '@/api/http';
 import * as playerApi from '@/api/player';
-import * as queueApi from '@/api/queue';
 import * as waveApi from '@/api/wave';
-import type { VideoHls, VideoStream } from '@/api/videos';
-import type { ClipAudioTrack } from '@/player/drivers/video/hls-driver';
-import { fetchFavorites } from '@/api/favorites';
-import { trackCover, warmCoverImages } from '@/lib/cover';
-import { fetchContextPage, resolveContext } from '@/lib/context-resolver';
-import { pendingSnapshots, snapshotId, sortQueue } from '@/player/core/queue';
+import { pendingSnapshots, sortQueue } from '@/player/core/queue';
+import { contextKeyOf, createPlayerContext } from '@/player/runtime/context';
+import { createPlayerQueue } from '@/player/runtime/queue';
 import {
-  orderedContext,
   peekAdjacent,
   resolveNext,
-  resolvePlayableNext,
-  resolvePlayablePrevious,
+  resolveOfflineNext,
+  resolveOfflinePrevious,
   resolvePrevious,
   snapshotKey,
   SKIP_RESTART_AFTER,
-  type EngineAction,
   type EngineContext,
   type NextReason,
 } from '@/player/core/transitions';
-import { feedbackOnFavorite, feedbackOnLeave, feedbackOnProgress, type WaveListen } from '@/lib/wave-feedback';
+import {
+  advanceWaveStation,
+  bindWaveFeedback,
+  finishWaveListen,
+  initPlayerWave,
+  invalidateWave,
+  joinWave,
+  noteWaveFavorite,
+  resetPlayerWave,
+  selectWaveStation,
+} from '@/player/runtime/wave';
 import { recordNetEvent, registerNetActivity } from '@/lib/net-log';
 import { unlockMediaPlayback } from '@/player/adapters/media-unlock';
-import { invalidateClipResolve } from '@/lib/clip-resolve-cache';
 import { clipPlaybackVideoFor, clipActiveFor, effectiveSnapshotFor } from '@/player/runtime/clips/selection';
-import { clipQualityOptions, clampQualityToStreams, normalizeHlsHeights } from '@/player/runtime/clips/quality';
-import { pickAvailableAudioTrack } from '@/player/runtime/clips/tracks';
-import { clearPlayerCache, loadPlayerCache, savePlayerCache } from '@/lib/library-cache';
-import { readPlayerDevicePrefs, writePlayerDevicePrefs } from '@/lib/player-prefs';
+import { createClipModeState } from '@/player/runtime/clips/state';
+import { readPlayerDevicePrefs, writePlayerDevicePrefs } from '@/player/runtime/prefs';
+import {
+  clearPlayerCache,
+  hydratePlayerCache,
+  initPlayerPersist,
+  markPlayerPersistReady,
+  persistPlayerCache,
+  resetPlayerPersist,
+} from '@/player/runtime/persist';
+import {
+  anchorFromAudio,
+  anchorPosition,
+  cancelPendingSeek,
+  extrapolatedPosition,
+  freezePositionAt,
+  hasPendingSeek,
+  initPlayerClock,
+  positionSeconds,
+  resetPlayerClock,
+  seek,
+  seekRatio,
+  startPositionTicker,
+  writeLocalPosition,
+} from '@/player/runtime/clock';
 import {
   applyCommandState as applyCommandStateSync,
   applyServerState as applyServerStateSync,
@@ -42,7 +66,6 @@ import {
   ensureActiveForPlayback as ensureActiveForPlaybackSync,
   getLastPositionPushSeconds,
   initServerSync,
-  isApplyingServer,
   isServerStateApplied,
   resync as resyncServer,
   resetServerSync,
@@ -69,15 +92,20 @@ import { useDevicesStore } from '@/stores/devices';
 import { useDownloadsStore } from '@/stores/downloads';
 import { useOnlineStore } from '@/stores/online';
 import { useToastStore } from '@/stores/toast';
-import type { AnySnapshot, EchoFields, PlaySource, PlayerStatePayload, PlayerStateView, QueueItem, RepeatMode, TrackSnapshot, VideoSnapshot, WaveItem } from '@/types';
+import type { AnySnapshot, EchoFields, PlaySource, PlayerStatePayload, PlayerStateView, RepeatMode, VideoSnapshot } from '@/types';
+
+/**
+ * Реактивный фасад плеера для UI (src/player/runtime/store): сохраняет
+ * Pinia-интерфейс usePlayerStore и серверную координацию команд
+ * (/play, pause/resume, repeat/shuffle/clips с оптимизмом и откатом).
+ * Решения переходов делегирует ядру через runtime/dispatcher.ts;
+ * серверное зеркало — server-sync.ts, офлайн-фолбэк — session.ts,
+ * позиция/seek — clock.ts, очередь — queue.ts, контекст — context.ts,
+ * клипы — clips/*, волна — wave.ts, кеш — persist.ts, префсы — prefs.ts.
+ * UI вызывает команды через src/player/adapters/ui.ts, данные читает отсюда.
+ */
 
 const repeatCycle: RepeatMode[] = ['off', 'all', 'one'];
-
-/** Период репорта позиции с активного устройства (api.md §5, план §3). */
-export const POSITION_REPORT_INTERVAL_MS = 10_000;
-
-/** Пауза после последнего движения ползунка, через которую seek уходит на сервер. */
-export const SEEK_COMMIT_DELAY_MS = 300;
 
 export const usePlayerStore = defineStore('player', () => {
   const toast = useToastStore();
@@ -105,42 +133,29 @@ export const usePlayerStore = defineStore('player', () => {
   }
 
   const state = ref<PlayerStateView>(freshPlayerState());
-  /** Пока кеш не поднят, пустой стартовый стейт в базу не пишем. */
-  let persistReady = false;
-  /** Чей кеш уже поднят: чужой стейт в памяти не записываем на нового пользователя. */
-  let hydratedUserId: number | null = null;
 
   const expanded = ref(false);
-  const clipMode = ref(false);
-  const clipQuality = ref(720);
-  /** Базовая лестница селекта; дополняется качествами из ответа /videos/get-url. */
-  const clipQualityLadder = [360, 720, 1080];
-  /** Потоки текущего видео — какие пункты селекта активны (api.md §8). */
-  const clipStreams = ref<VideoStream[]>([]);
-  /** HLS-адаптация текущего видео (api.md §8.1): null — прогрессив streams. */
-  const clipHls = ref<VideoHls | null>(null);
-  /** Высоты видео из HLS-манифеста — пункты селекта качества в HLS-режиме. */
-  const clipHlsHeights = ref<number[]>([]);
-  /** HLS: true — ABR с потолком clipQuality; false — фиксированное выбранное качество. */
-  const clipHlsAuto = ref(true);
-  /** Выбранная аудиодорожка (api.md §8.1): id из манифеста; null — default. */
-  const clipAudioId = ref<string | null>(null);
-  /** Дорожки текущего манифеста (присылает hls-движок); пусто — селектор не показываем. */
-  const clipAudioTracks = ref<ClipAudioTrack[]>([]);
-  const clipQualities = computed(() => clipQualityOptions(clipQualityLadder, clipStreams.value, clipHlsHeights.value));
-  /**
-   * Клип для текущего трека (режим клипов, api.md §8): видео из /videos/resolve.
-   * Серверный current_snapshot не трогаем — клип локальная подмена потока,
-   * очередь/волна/пульт продолжают работать с треком.
-   */
-  const clipVideo = ref<VideoSnapshot | null>(null);
-  /** Другие ролики того же резолва (`any_videos`), без текущего. */
-  const clipAlternatives = ref<VideoSnapshot[]>([]);
-  /** Ключ трека (snapshotKey), для которого резолвили клип — смена трека инвалидирует. */
-  const clipTrackKey = ref<string | null>(null);
-  const clipStatus = ref<'idle' | 'resolving' | 'ready' | 'unavailable'>('idle');
-  /** Ручной bind: сброс клипа текущего трека, чтобы резолв пошёл заново. */
-  const clipResolveNonce = ref(0);
+  const current = computed(() => state.value.current_snapshot);
+
+  // Состояние и мутаторы клип-режима — src/player/runtime/clips/state.ts (шаг 9d).
+  const clips = createClipModeState(() => current.value);
+  const {
+    clipMode,
+    clipQuality,
+    clipQualities,
+    clipStreams,
+    clipHls,
+    clipHlsHeights,
+    clipHlsAuto,
+    clipAudioId,
+    clipAudioTracks,
+    clipVideo,
+    clipAlternatives,
+    clipTrackKey,
+    clipResolveNonce,
+    clipStatus,
+  } = clips;
+
   /** Эффективное видео для видео-движка: чистое видео из выдачи или клип на треке. */
   const clipPlaybackVideo = computed<VideoSnapshot | null>(() =>
     clipPlaybackVideoFor(current.value, clipMode.value, clipVideo.value, clipTrackKey.value),
@@ -158,23 +173,16 @@ export const usePlayerStore = defineStore('player', () => {
   );
   const volume = ref(72);
 
-  /** Серверная очередь — источник истины (api.md §6). */
-  const queue = ref<QueueItem[]>([]);
-  const queueLoaded = ref(false);
+  // Очередь (api.md §6, офлайн-добавки) — src/player/runtime/queue.ts (шаг 9d).
+  const playerQueue = createPlayerQueue({
+    getPlayerStateId: () => state.value.id,
+    toastError: (cause, fallback) => toastError(cause, fallback),
+  });
+  const { queue, queueLoaded } = playerQueue;
 
-  /** Материализованный контекст; для волны — серверное окно. */
-  const contextItems = ref<AnySnapshot[]>([]);
-  /**
-   * Ключ загруженного контекста: источник + ref. Смена плейлиста без смены
-   * источника — тоже перезагрузка (null — ещё ни разу не резолвился).
-   */
-  let contextKeyLoaded: string | null = null;
-  /** У пагинированного источника (поиск/плейлист) за краем загруженного есть ещё. */
-  let contextHasMore = false;
-  /** Следующая страница за краем контекста (номер с 1). */
-  let contextNextPage = 2;
-  /** Токен гонок контекста: применяет результат только последний запрос. */
-  let contextToken = 0;
+  // Материализованный контекст и его пагинация — src/player/runtime/context.ts (шаг 9d).
+  const playerContext = createPlayerContext(() => state.value);
+  const { contextItems } = playerContext;
 
   /**
    * Зеркало списков в ядре (8a): queuePending (только pending, playing_now/
@@ -288,111 +296,9 @@ export const usePlayerStore = defineStore('player', () => {
     applySocketStateSync(payload);
   }
 
-  // --- Контекст (resolver): favorites/uploads/волна —
-  // --- одним запросом; search/playlist по context_ref постранично
+  // Контекст (runtime/context.ts) и волна (runtime/wave.ts) живут в src/player/runtime/.
 
-  /** Ключ контекста из серверного стейта: источник + ref — указатель, не содержимое. */
-  function contextKeyOf(source: PlaySource, ref: string | null) {
-    return `${source}|${ref ?? ''}`;
-  }
-
-  async function syncContextWithSource() {
-    const key = contextKeyOf(state.value.play_source, state.value.context_ref);
-    if (key === contextKeyLoaded) return;
-    const token = ++contextToken;
-    contextKeyLoaded = key;
-    try {
-      const resolved = await resolveContext(
-        {
-          playSource: state.value.play_source,
-          contextRef: state.value.context_ref,
-          currentType: state.value.current_snapshot?.type ?? null,
-        },
-        state.value.current_snapshot,
-      );
-      if (token !== contextToken || contextKeyLoaded !== key) return;
-      contextItems.value = resolved.items;
-      contextHasMore = resolved.hasMore;
-      contextNextPage = resolved.pages + 1;
-    } catch {
-      /* контекст догрузится со следующим переходом */
-    }
-  }
-
-  /** Ивент playback.wave.updated: окно выросло — заменяем копию, воспроизведение не трогаем. */
-  function invalidateWave() {
-    if (state.value.play_source === 'wave') contextKeyLoaded = null;
-    void syncContextWithSource();
-  }
-
-  /**
-   * Вход в волну с главной. Окно уже на сервере; играем первый
-   * непрослушанный (played=false). Прослушанное остаётся в списке —
-   * вернуться к нему можно только вручную.
-   */
-  /** Первый непрослушанный трек окна. Прослушанное в списке остаётся — назад только вручную. */
-  async function playWaveWindow(items: WaveItem[]) {
-    const start = items.find((item) => !item.played);
-    if (!start) return;
-    await playSnapshot(waveApi.waveSnapshot(start), 'wave', {
-      contextItems: items.map(waveApi.waveSnapshot),
-    });
-  }
-
-  async function joinWave() {
-    try {
-      await playWaveWindow(await waveApi.fetchWaveWindow());
-    } catch (cause) {
-      toastError(cause, 'Не удалось включить волну');
-    }
-  }
-
-  /**
-   * Плитка или «Встряхнуть». Сервер заменяет цепочку; играем её так же,
-   * как вход в волну. false — команда не прошла, подсветку плитки надо вернуть.
-   * Каждый выбор обрывает ещё летящий POST прежнего: тап по следующей
-   * станции не ждёт ответа текущей (баг: «пока грузится — не переключить»).
-   */
-  let stationAbort: AbortController | null = null;
-
-  async function selectWaveStation(stationId: string): Promise<boolean> {
-    stationAbort?.abort();
-    const controller = new AbortController();
-    stationAbort = controller;
-    try {
-      const items = await withDevice((fields) => waveApi.postWaveStation(stationId, fields, controller.signal));
-      if (stationAbort !== controller) return false;
-      if (!items) {
-        toastUnregistered();
-        return false;
-      }
-      await playWaveWindow(items);
-      return true;
-    } catch (cause) {
-      // Перебит более новым выбором — тихо: состоянием уже владеет он.
-      if (controller.signal.aborted) return false;
-      toastError(cause, 'Не удалось включить станцию');
-      return false;
-    }
-  }
-
-  async function loadFavoritesContext(): Promise<AnySnapshot[]> {
-    const key = contextKeyOf('favorites', null);
-    if (contextKeyLoaded === key && contextItems.value.length) return contextItems.value;
-    const token = ++contextToken;
-    contextKeyLoaded = key;
-    contextHasMore = false;
-    contextNextPage = 2;
-    try {
-      const favorites = await fetchFavorites();
-      if (token === contextToken && contextKeyLoaded === key) contextItems.value = favorites.tracks;
-    } catch {
-      /* fallback без списка — не страшно */
-    }
-    return contextItems.value;
-  }
-
-  // --- Движок переходов (lib/playback-engine.ts)
+  // --- Движок переходов (core/transitions.ts)
 
   function engineContext(): EngineContext {
     return {
@@ -428,228 +334,21 @@ export const usePlayerStore = defineStore('player', () => {
   }
 
   /**
-   * Летящая догрузка страницы контекста: быстрое листание у края ждёт
-   * один и тот же запрос, а не стреляет страницей на каждый тап.
-   */
-  let contextExpandInflight: { key: string; promise: Promise<boolean> } | null = null;
-
-  /** Следующая страница пагинированного контекста; true — список вырос. */
-  function expandContextPage(source: 'search' | 'playlist'): Promise<boolean> {
-    const key = contextKeyOf(source, state.value.context_ref);
-    if (contextExpandInflight?.key === key) return contextExpandInflight.promise;
-    const promise = (async () => {
-      try {
-        const page = await fetchContextPage(
-          {
-            playSource: source,
-            contextRef: state.value.context_ref,
-            currentType: state.value.current_snapshot?.type ?? null,
-          },
-          contextNextPage,
-        );
-        if (!page || contextKeyLoaded !== key) return false;
-        const known = new Set(contextItems.value.map((item) => snapshotKey(item)));
-        const fresh = page.items.filter((item) => !known.has(snapshotKey(item)));
-        contextItems.value = [...contextItems.value, ...fresh];
-        contextHasMore = page.hasMore;
-        contextNextPage += 1;
-        return fresh.length > 0;
-      } catch {
-        return false;
-      }
-    })().finally(() => {
-      if (contextExpandInflight?.key === key) contextExpandInflight = null;
-    });
-    contextExpandInflight = { key, promise };
-    return promise;
-  }
-
-  /**
-   * Догрузка страницы пагинированного контекста (поиск/плейлист), когда
-   * движок уперся в край загруженного: без неё next за краем страницы
-   * проваливался в fallback избранного, хотя контекст продолжается.
-   */
-  async function expandContextFor(action: EngineAction, reason: NextReason): Promise<EngineAction> {
-    if (action.action !== 'fallback_favorites') return action;
-    const source = state.value.play_source;
-    if ((source !== 'search' && source !== 'playlist') || !contextHasMore) return action;
-    if (!(await expandContextPage(source))) return action;
-    return resolveNext(engineContext(), reason);
-  }
-
-  async function runAction(action: EngineAction) {
-    switch (action.action) {
-      case 'play':
-        await playSnapshot(action.snapshot, action.playbackSource, { rollSeed: false });
-        break;
-      case 'restart':
-        await restartTrack();
-        break;
-      case 'fallback_favorites': {
-        if (isOfflinePlayback()) {
-          await continueOfflineDownloadsSession({ force: true });
-          break;
-        }
-        const favorites = await loadFavoritesContext();
-        if (favorites.length) await playSnapshot(favorites[0], 'favorites', { rollSeed: false });
-        else toast.show('В избранном пусто', '', true);
-        break;
-      }
-      case 'noop':
-        break;
-    }
-  }
-
-  /**
-   * Сид следующей перемешки, когда текущая уже доиграна.
-   * Превью и свайп читают один и тот же, в стейт он попадает только на переходе.
-   */
-  let nextShuffleSeed: string | null = null;
-
-  /** Офлайн: шаффл только по скачанным этого списка. После последнего — новая перемешка. */
-  function offlineNext(reason: 'manual' | 'ended'): EngineAction {
-    const ctx = engineContext();
-    const queued = ctx.queuePending.find((item) => isOfflinePlayable(item));
-    if (reason !== 'ended' && queued) {
-      nextShuffleSeed = null;
-      return { action: 'play', snapshot: queued, playbackSource: 'queue' };
-    }
-    if (reason === 'ended' && ctx.repeatMode === 'one' && ctx.current && isOfflinePlayable(ctx.current)) {
-      nextShuffleSeed = null;
-      return { action: 'restart' };
-    }
-    if (queued) {
-      nextShuffleSeed = null;
-      return { action: 'play', snapshot: queued, playbackSource: 'queue' };
-    }
-    const items = ctx.contextItems.filter((item) => isOfflinePlayable(item));
-    // В этом списке скачанного нет (волна доиграла буфер) — дальше избранное.
-    if (!items.length) {
-      nextShuffleSeed = null;
-      return { action: 'fallback_favorites' };
-    }
-    const shuffle = ctx.shuffleEnabled && ctx.playSource !== 'wave';
-    if (shuffle && items.length > 1 && ctx.current) {
-      const order = orderedContext(items, true, ctx.seed);
-      const index = order.findIndex((item) => snapshotKey(item) === snapshotKey(ctx.current!));
-      if (index === order.length - 1) {
-        if (!nextShuffleSeed) nextShuffleSeed = crypto.randomUUID();
-        const fresh = orderedContext(items, true, nextShuffleSeed);
-        const start =
-          fresh.find((item) => snapshotKey(item) !== snapshotKey(ctx.current!)) ?? fresh[0];
-        return { action: 'play', snapshot: start, playbackSource: ctx.playSource };
-      }
-    }
-    nextShuffleSeed = null;
-    return resolvePlayableNext(items, ctx.current, {
-      shuffle,
-      seed: ctx.seed,
-      repeatMode: ctx.repeatMode,
-      playSource: ctx.playSource,
-      reason,
-    });
-  }
-
-  function offlinePrevious(): EngineAction {
-    const ctx = engineContext();
-    if (ctx.current && !isOfflinePlayable(ctx.current)) {
-      const items = ctx.contextItems.filter((item) => isOfflinePlayable(item));
-      if (!items.length) return { action: 'fallback_favorites' };
-      return { action: 'play', snapshot: items[items.length - 1], playbackSource: ctx.playSource };
-    }
-    return resolvePlayablePrevious(
-      ctx.contextItems.filter((item) => isOfflinePlayable(item)),
-      ctx.current,
-      positionSeconds.value,
-      {
-        shuffle: ctx.shuffleEnabled && ctx.playSource !== 'wave',
-        seed: ctx.seed,
-        playSource: ctx.playSource,
-      },
-    );
-  }
-
-  /**
-   * Конечная станция волны: окно выпрослушано целиком — автопереход на
-   * следующую станцию списка плиток (по кругу), а не фолбэк в избранное.
-   * Только активное устройство: пульт зеркалит сервер, свой шаг не делает.
-   * false — переключиться не вышло, шаг достаётся обычному фолбэку.
-   */
-  async function advanceWaveStation(): Promise<boolean> {
-    try {
-      const catalog = await waveApi.fetchWaveStations();
-      const nextId = waveApi.nextWaveStationId(catalog, waveApi.waveStationId.value || catalog.current_id);
-      const next = waveApi.waveStationById(catalog, nextId);
-      if (!next) return false;
-      // Пилюля и спиннер — как при ручном выборе: переключение видно сразу.
-      const epoch = waveApi.waveStationEpoch.value;
-      const prevId = waveApi.waveStationId.value;
-      const prevName = waveApi.waveStationName.value;
-      waveApi.waveStationId.value = next.id;
-      waveApi.waveStationName.value = next.name;
-      waveApi.waveStationPending.value = next.id;
-      const ok = await selectWaveStation(next.id);
-      // Пока летел ответ, пользователь мог сам выбрать станцию —
-      // состоянием владеет его выбор: чужой откат не делаем.
-      if (waveApi.waveStationEpoch.value !== epoch) return ok;
-      if (!ok) {
-        waveApi.waveStationId.value = prevId;
-        waveApi.waveStationName.value = prevName;
-      }
-      if (waveApi.waveStationPending.value === next.id) waveApi.waveStationPending.value = null;
-      return ok;
-    } catch {
-      return false;
-    }
-  }
-
-  /**
    * Ручной «вперёд». Стор держит только офлайн-волна-гейт; выбор следующего
    * (очередь → контекст → previous_* → load-context) делает ядро (8c),
    * исполнение — тот же путь, что у ended (8b). Без блокировки «переход уже
    * идёт»: ядро синхронно двигает current, а гонки /play разруливает playToken.
    */
-  function skipNext(reason: 'manual' | 'ended' = 'manual') {
+  function skipNext() {
     cancelPendingSeek();
     // Волна + офлайн: «вперёд» не берёт следующий трек окна (его нет локально),
     // а включает скачанное избранное.
-    if (reason === 'manual' && leavingOfflineWaveSession()) {
+    if (leavingOfflineWaveSession()) {
       void continueOfflineDownloadsSession({ force: true });
       return;
     }
-    if (reason === 'manual') {
-      const result = dispatchPlayerCommand({ type: 'next', reason: 'manual' });
-      if (result) {
-        applyCoreTransitionResult(result);
-        return;
-      }
-    }
-    // Диспетчер не поднят (юниты стора без вайринга) — прежний путь.
-    void (async () => {
-      if (isOfflinePlayback()) {
-        const action = offlineNext(reason);
-        if (nextShuffleSeed) {
-          state.value = { ...state.value, shuffle_seed: nextShuffleSeed };
-          nextShuffleSeed = null;
-        }
-        await runAction(action);
-        return;
-      }
-      const ctx = engineContext();
-      const action = await expandContextFor(resolveNext(ctx, reason), reason);
-      // Конец окна волны: если все её треки прослушаны (конечные станции),
-      // включаем следующую по списку, а не уходим в избранное.
-      if (
-        action.action === 'fallback_favorites' &&
-        ctx.playSource === 'wave' &&
-        isActiveDevice.value &&
-        waveApi.isWaveWindowExhausted(reason === 'ended' && ctx.current ? snapshotKey(ctx.current) : null)
-      ) {
-        const advanced = await advanceWaveStation();
-        if (advanced) return;
-      }
-      await runAction(action);
-    })();
+    const result = dispatchPlayerCommand({ type: 'next', reason: 'manual' });
+    if (result) applyCoreTransitionResult(result);
   }
 
   /**
@@ -674,12 +373,7 @@ export const usePlayerStore = defineStore('player', () => {
     }
     cancelPendingSeek();
     const result = dispatchPlayerCommand({ type: 'track-ended' });
-    if (!result) {
-      // Диспетчер не поднят (юниты стора без вайринга) — прежний путь.
-      skipNext('ended');
-      return;
-    }
-    applyCoreTransitionResult(result);
+    if (result) applyCoreTransitionResult(result);
   }
 
   /**
@@ -709,8 +403,8 @@ export const usePlayerStore = defineStore('player', () => {
       return;
     }
     const currentSource = state.value.play_source;
-    if ((currentSource === 'search' || currentSource === 'playlist') && contextHasMore) {
-      if (await expandContextPage(currentSource)) {
+    if ((currentSource === 'search' || currentSource === 'playlist') && playerContext.hasMore()) {
+      if (await playerContext.expandPage(currentSource)) {
         // Страница уже в contextItems и в зеркале (8a) — ядро пересматривает шаг.
         dispatchPlayerCommand({ type: 'next', reason });
         return;
@@ -726,7 +420,7 @@ export const usePlayerStore = defineStore('player', () => {
       const advanced = await advanceWaveStation();
       if (advanced) return;
     }
-    const favorites = await loadFavoritesContext();
+    const favorites = await playerContext.loadFavorites();
     if (favorites.length) await playSnapshot(favorites[0], 'favorites', { rollSeed: false });
     else toast.show('В избранном пусто', '', true);
   }
@@ -746,26 +440,13 @@ export const usePlayerStore = defineStore('player', () => {
     }
     syncPlayerDispatcher({ positionSeconds: Math.round(positionSeconds.value) });
     const result = dispatchPlayerCommand({ type: 'previous' });
-    if (result) {
-      applyCoreTransitionResult(result);
-      return;
-    }
-    await runAction(isOfflinePlayback() ? offlinePrevious() : resolvePrevious(engineContext(), positionSeconds.value));
-  }
-
-  /** Рестарт текущего трека: позиция 0, воспроизведение продолжается. */
-  async function restartTrack() {
-    cancelPendingSeek();
-    // Транспортный приказ элемента — через ядро и драйвер (seek(0) + play).
-    dispatchPlayerCommand({ type: 'restart' });
-    await commitRestart();
+    if (result) applyCoreTransitionResult(result);
   }
 
   /**
-   * Сторона рестарта без команды ядру: позиция 0 в стейт/якорь и seek(0)
-   * на сервер под токеном playToken. Зовётся из restartTrack (ручной
-   * рестарт) и из handleTrackEnded, когда рестарт по repeat=one уже
-   * решило и исполнило на элементе ядро (8b).
+   * Серверная сторона рестарта, решённого ядром (previous за порогом/в
+   * начале, repeat=one по ended): позиция 0 в стейт/якорь и seek(0) на
+   * сервер под токеном playToken; сам элемент уже перемотан драйвером (8b).
    */
   async function commitRestart() {
     state.value = {
@@ -865,36 +546,13 @@ export const usePlayerStore = defineStore('player', () => {
       state.value.play_source === playbackSource;
     if (!sameTrack) finishWaveListen();
     cancelPendingSeek();
-    // Хвост очереди: бэк двигает статусы (pending → playing_now, прежний →
-    // played) только между элементами очереди. Уход в другой источник
-    // оставлял последний элемент playing_now навсегда — дочищаем сами.
-    const consumedQueueId = (() => {
-      const id = snapshotId(snapshot);
-      return id ? (queue.value.find((item) => item.snapshot?.source_id === id)?.id ?? null) : null;
-    })();
-    dropFromQueue(snapshotId(snapshot));
-    if (playbackSource === 'queue') {
-      // Локальные офлайн-добавки (id < 0) на сервере не живут — их не чистим.
-      if (consumedQueueId != null && consumedQueueId > 0) lastQueuePlayId = consumedQueueId;
-    } else if (lastQueuePlayId != null) {
-      const staleId = lastQueuePlayId;
-      lastQueuePlayId = null;
-      void queueApi
-        .removeFromQueue(staleId)
-        .then((items) => {
-          queue.value = sortQueue(items);
-        })
-        .catch(() => undefined);
-    }
+    playerQueue.notePlay(snapshot, playbackSource);
     const contextRef = playContextRef(playbackSource, opts.contextRef);
     if (opts.contextItems) {
-      // Явный список из тапа новее летящего резолва того же ключа:
-      // инвалидируем его токеном, иначе поздний ответ перезапишет контекст.
-      contextToken += 1;
-      contextItems.value = opts.contextItems;
-      contextKeyLoaded = contextRef === undefined ? null : contextKeyOf(playbackSource, contextRef);
-      contextHasMore = false;
-      contextNextPage = 2;
+      playerContext.setExplicit(
+        opts.contextItems,
+        contextRef === undefined ? null : contextKeyOf(playbackSource, contextRef),
+      );
     }
     if (!canCommand.value || isOfflinePlayback()) {
       if (isOfflinePlayback()) markOfflineSession();
@@ -1243,74 +901,8 @@ export const usePlayerStore = defineStore('player', () => {
     }
   }
 
-  // --- Позиция: экстраполяция от якоря (пульты и активное устройство без аудио)
-
-  const anchor = ref(state.value.position_seconds);
-  let anchorAt = Date.now();
-
-  /** Экстраполяция: якорь пересаживаем на серверную позицию (целые секунды). */
-  function anchorPosition() {
-    anchor.value = Math.round(state.value.position_seconds);
-    anchorAt = Date.now();
-  }
-
-  /** Локальная позиция в стейт (целые секунды): иначе сырой position_seconds
-   *  (последний seek/репорт) устаревает, и пауза/слияние прыгали на него. */
-  function writeLocalPosition() {
-    state.value = { ...state.value, position_seconds: Math.round(extrapolatedPosition.value) };
-  }
-
-  /** 1-секундный тикер: двигает экстраполированную позицию и шлёт периодический репорт. */
-  const nowTick = ref(Date.now());
-  let positionTimer: ReturnType<typeof setInterval> | null = null;
-
-  function startPositionTicker() {
-    stopPositionTicker();
-    positionTimer = setInterval(() => {
-      nowTick.value = Date.now();
-      if (canCommand.value && isActiveDevice.value && state.value.is_playing && !isOfflinePlayback()) {
-        void reportPosition();
-      }
-    }, 1000);
-  }
-
-  function stopPositionTicker() {
-    if (positionTimer) {
-      clearInterval(positionTimer);
-      positionTimer = null;
-    }
-  }
-
-  /** Периодический репорт позиции — намеренно бродкастит пультам (сверка А, 2026-11-23). */
-  let lastReportAt = 0;
-  /** Свой ориентир для периодичности: слияние по владению position_seconds не
-   *  пересаживает, сравнивать с ним было бы «отставанием от протухшего замера». */
-  let lastReportedSeconds = 0;
-
-  async function reportPosition() {
-    const now = Date.now();
-    if (now - lastReportAt < POSITION_REPORT_INTERVAL_MS) return;
-    const seconds = Math.round(extrapolatedPosition.value);
-    if (Math.abs(seconds - lastReportedSeconds) < POSITION_REPORT_INTERVAL_MS / 1000) return;
-    console.debug(`[player] report: шлём ${seconds} с (прошлый репорт ${lastReportedSeconds})`);
-    lastReportAt = now;
-    lastReportedSeconds = seconds;
-    const prevPush = getLastPositionPushSeconds();
-    setLastPositionPushSeconds(seconds);
-    try {
-      // Ответ на свой репорт: координация из сервера, а position_seconds
-      // пишем локальную точную — не округлённый серверный замер (протухает
-      // на RTT). Иначе стейт застывает на 0/последнем seek'е, и пауза или
-      // слияние по владению прыгают прогрессом назад, вплоть до старта песни.
-      const payload = await withDevice((fields) => playerApi.seekTo(seconds, fields));
-      if (!payload) return;
-      applyServerStateMerged(payload);
-      writeLocalPosition();
-    } catch {
-      setLastPositionPushSeconds(prevPush);
-      /* следующий тик повторит */
-    }
-  }
+  // Позиция (якорь/экстраполяция/тикер репортов) и seek с отложенным
+  // коммитом живут в src/player/runtime/clock.ts (initPlayerClock ниже).
 
   /** Аудио-элемент активного устройства реально звучит (метит композабл по событиям). */
   const audioPlaying = ref(false);
@@ -1342,8 +934,7 @@ export const usePlayerStore = defineStore('player', () => {
   function setPlaybackStalled(stalled: boolean, atSeconds?: number) {
     if (playbackStalled.value === stalled && atSeconds == null) return;
     const measured = atSeconds != null && Number.isFinite(atSeconds) ? atSeconds : extrapolatedPosition.value;
-    anchor.value = Math.max(0, Math.round(measured));
-    anchorAt = Date.now();
+    freezePositionAt(measured);
     playbackStalled.value = stalled;
   }
 
@@ -1477,170 +1068,13 @@ export const usePlayerStore = defineStore('player', () => {
     return !desyncGracePassed.value;
   });
 
-  /** Позиция в целых секундах.
-   *  Активное устройство показывает только то, что сообщил элемент
-   *  (timeupdate → anchorFromAudio). Часы сами по себе не тикают: событие
-   *  playing залипает, пока клип ещё не отдал ни кадра, и полоса росла
-   *  в тишине без звука и без HLS. Пульт своего потока не имеет — его
-   *  зеркало по-прежнему идёт по часам между репортами. */
-  const extrapolatedPosition = computed(() => {
-    if (!state.value.is_playing) return anchor.value;
-    if (isActiveDevice.value) return anchor.value;
-    // Кламп снизу: между применением якоря и ближайшим тиком тикера
-    // nowTick ещё отстоит от anchorAt — floor давал бы −1 и позиция
-    // на секунду прыгала назад.
-    return anchor.value + Math.max(0, Math.floor((nowTick.value - anchorAt) / 1000));
-  });
-
-  /** Актуальная позиция из аудио-элемента: переустанавливает якорь (целые секунды). */
-  function anchorFromAudio(seconds: number) {
-    anchor.value = Math.round(seconds);
-    anchorAt = Date.now();
-  }
-
-  /** Экстраполированная позиция в секундах — для ползунка, времён и синхротекста. */
-  const positionSeconds = computed(() => Math.max(0, extrapolatedPosition.value));
-
-  // --- Очередь (api.md §6)
-
-  /** Ленивый первичный GET очереди: стор живёт и без авторизации, поэтому не в конструкторе. */
-  async function ensureQueue() {
-    if (queueLoaded.value) return;
-    await refreshQueue();
-  }
-
-  /** Форс-рефетч очереди (сокеты playback.queue.updated / friend.queue.item.added). */
-  async function refreshQueue() {
-    if (isOfflinePlayback()) return;
-    try {
-      queue.value = sortQueue(await queueApi.fetchQueue());
-      queueLoaded.value = true;
-    } catch {
-      /* очередь догрузится при следующем открытии */
-    }
-  }
-
-  /** Добавление в конец очереди. true — принято (сервером или локально в офлайне). */
-  async function enqueueSnapshot(snapshot: AnySnapshot): Promise<boolean> {
-    // Офлайн (баг 24): пункт «В очередь» доступен для скачанного — кладём
-    // локальный pending-элемент (offlineNext берёт очередь первой), на
-    // коннекте дошлём на сервер (syncQueueAfterConnect).
-    if (isOfflinePlayback()) {
-      const position = queue.value.reduce((max, item) => Math.max(max, item.position), 0) + 1;
-      queue.value = sortQueue([
-        ...queue.value,
-        {
-          id: nextOfflineQueueId--,
-          player_state_id: state.value.id,
-          added_by_user_id: null,
-          position,
-          status: 'pending',
-          snapshot,
-        },
-      ]);
-      offlineQueueAdds.push(snapshot);
-      return true;
-    }
-    try {
-      queue.value = sortQueue(await queueApi.addToQueue(snapshot));
-      return true;
-    } catch (cause) {
-      toastError(cause, 'Не удалось добавить в очередь');
-      return false;
-    }
-  }
-
-  async function removeQueueItem(id: number) {
-    // Офлайн: локальные добавки убираем локально (серверные в офлайне не трогаем).
-    if (isOfflinePlayback()) {
-      const item = queue.value.find((entry) => entry.id === id);
-      if (!item || item.id > 0) return;
-      queue.value = queue.value.filter((entry) => entry.id !== id);
-      dropOfflineQueueAdd(item.snapshot);
-      return;
-    }
-    try {
-      queue.value = sortQueue(await queueApi.removeFromQueue(id));
-    } catch (cause) {
-      toastError(cause, 'Не удалось убрать из очереди');
-    }
-  }
-
-  /** Перенос по индексам: бэку уходит id переносимого элемента и целевая позиция (api.md §6). */
-  async function reorderQueue(from: number, to: number) {
-    if (from === to) return;
-    const moved = queue.value[from];
-    if (!moved) return;
-    try {
-      queue.value = sortQueue(await queueApi.movePending(moved.id, to));
-    } catch (cause) {
-      toastError(cause, 'Не удалось изменить порядок');
-    }
-  }
-
-  /**
-   * Офлайн-добавки в очередь (баг 24): снапшоты локальных pending-элементов
-   * (отрицательные id), ждущие досыла на сервер. Играть офлайн их можно и
-   * так — offlineNext берёт очередь первой; буфер нужен только для синка.
-   */
-  const offlineQueueAdds: AnySnapshot[] = [];
-  let nextOfflineQueueId = -1;
-
-  /** Серверный id очередного элемента, играющего сейчас (playing_now): при уходе
-   *  из очереди в другой источник его надо дочистить (см. playSnapshot). */
-  let lastQueuePlayId: number | null = null;
-
-  function dropOfflineQueueAdd(snapshot: AnySnapshot | null | undefined) {
-    if (!snapshot) return;
-    const index = offlineQueueAdds.findIndex((item) => snapshotKey(item) === snapshotKey(snapshot));
-    if (index !== -1) offlineQueueAdds.splice(index, 1);
-  }
-
-  /**
-   * Очередь после коннекта: дошиваем офлайн-добавки, потом рефетч.
-   * Сыгранные/убранные офлайн из буфера уже выпали (dropFromQueue),
-   * на сервер они не возвращаются.
-   */
-  /**
-   * Коннект: дошиваем буфер офлайн-добавок. Без буфера ничего не делаем —
-   * свежая очередь уже приехала в ответе GET /player (resync идёт рядом,
-   * api.md §5), отдельный GET /player/queue — лишний запрос.
-   */
-  async function syncQueueAfterConnect() {
-    const pending = offlineQueueAdds.splice(0);
-    if (!pending.length) return;
-    let last: QueueItem[] | null = null;
-    for (const snapshot of pending) {
-      try {
-        // Эндпоинты очереди возвращают очередь целиком (api.md §6) —
-        // последний ответ и есть итоговая очередь, рефетч не нужен.
-        last = await queueApi.addToQueue(snapshot);
-      } catch {
-        /* недошедшая добавка не критична — ниже очередь перечитаем GET'ом */
-      }
-    }
-    if (last) {
-      queue.value = sortQueue(last);
-      queueLoaded.value = true;
-    } else {
-      await refreshQueue();
-    }
-  }
-
-  function dropFromQueue(sourceId: string | null) {
-    if (!sourceId) return;
-    // Сыгранный/выбранный трек выпадает и из буфера офлайн-добавок:
-    // на сервер уходят только ещё ждущие в очереди.
-    const buffered = offlineQueueAdds.findIndex((item) => item.source_id === sourceId);
-    if (buffered !== -1) offlineQueueAdds.splice(buffered, 1);
-    if (queue.value.some((item) => item.snapshot?.source_id === sourceId)) {
-      queue.value = queue.value.filter((item) => item.snapshot?.source_id !== sourceId);
-    }
-  }
+  const ensureQueue = playerQueue.ensureQueue;
+  const refreshQueue = playerQueue.refreshQueue;
+  const enqueueSnapshot = playerQueue.enqueueSnapshot;
+  const removeQueueItem = playerQueue.removeQueueItem;
+  const reorderQueue = playerQueue.reorderQueue;
 
   // --- Производные для UI
-
-  const current = computed(() => state.value.current_snapshot);
 
   // Громкость и качество клипа живут в Preferences, как история поиска.
   // Режим клипов здесь не храним: серверный clips_enabled — источник истины,
@@ -1650,9 +1084,6 @@ export const usePlayerStore = defineStore('player', () => {
   // клампится по потокам прогрессива и затёр бы предпочтение.
   let prefsHydrating = true;
   let volumeTouched = false;
-  let clipQualityTouched = false;
-  let preferredClipQuality: number | null = null;
-  let preferredClipHlsAuto = true;
   let prefsTimer: ReturnType<typeof setTimeout> | null = null;
 
   function rememberPlayerPrefs() {
@@ -1662,8 +1093,7 @@ export const usePlayerStore = defineStore('player', () => {
       prefsTimer = null;
       void writePlayerDevicePrefs({
         volume: volume.value,
-        clipQuality: preferredClipQuality,
-        clipHlsAuto: preferredClipHlsAuto,
+        ...clips.getQualityPreference(),
       });
     }, 200);
   }
@@ -1672,14 +1102,9 @@ export const usePlayerStore = defineStore('player', () => {
 
   void readPlayerDevicePrefs().then((saved) => {
     if (saved && !volumeTouched) volume.value = saved.volume;
-    if (saved?.clipQuality != null && !clipQualityTouched) {
-      preferredClipQuality = saved.clipQuality;
-      preferredClipHlsAuto = saved.clipHlsAuto;
-      clipQuality.value = saved.clipQuality;
-      clipHlsAuto.value = saved.clipHlsAuto;
-    }
+    if (saved) clips.hydrateQualityPreference(saved.clipQuality, saved.clipHlsAuto);
     prefsHydrating = false;
-    if (volumeTouched || clipQualityTouched) rememberPlayerPrefs();
+    if (volumeTouched || clips.hasTouchedQuality()) rememberPlayerPrefs();
   });
   const title = computed(() => current.value?.title ?? '');
   const artist = computed(() =>
@@ -1687,26 +1112,18 @@ export const usePlayerStore = defineStore('player', () => {
   );
   const previewNext = computed<AnySnapshot | null>(() => {
     if (leavingOfflineWaveSession()) return downloadedFavoritesSession()[0] ?? null;
-    const action = isOfflinePlayback() ? offlineNext('manual') : resolveNext(engineContext(), 'manual');
+    const action = isOfflinePlayback()
+      ? resolveOfflineNext(engineContext(), 'manual', isOfflinePlayable, () => crypto.randomUUID()).action
+      : resolveNext(engineContext(), 'manual');
     return action.action === 'play' ? action.snapshot : null;
   });
   const previewPrevious = computed<AnySnapshot | null>(() => {
     if (leavingOfflineWaveSession()) return downloadedFavoritesSession()[0] ?? null;
     const action = isOfflinePlayback()
-      ? offlinePrevious()
+      ? resolveOfflinePrevious(engineContext(), SKIP_RESTART_AFTER, isOfflinePlayable)
       : resolvePrevious(engineContext(), SKIP_RESTART_AFTER);
     return action.action === 'play' ? action.snapshot : null;
   });
-  // Крупная обложка развёртки не в DOM, пока её не откроешь. Качаем её
-  // вместе с треком, пока сеть есть: иначе офлайн встречает пустой кадр.
-  watch(
-    () => [current.value, useOnlineStore().isOnline] as const,
-    ([snap, online]) => {
-      if (online !== true || snap?.type !== 'track') return;
-      warmCoverImages([trackCover(snap, 1000), trackCover(snap, 600)]);
-    },
-    { immediate: true },
-  );
   const album = computed(() => {
     const snap = current.value;
     if (snap?.type === 'track') return snap.album?.title ?? '';
@@ -1731,85 +1148,6 @@ export const usePlayerStore = defineStore('player', () => {
    * Сброс в 0, старт с позиции и seek — сразу, без доезда.
    */
   const progressSmooth = ref(false);
-  // Фидбек волны только с непрослушанного захода. Прослушанные можно
-  // листать быстро — реакции на них нет.
-  let waveListen: (WaveListen & { key: string; trackId: string }) | null = null;
-
-  function noteWaveHeard() {
-    const listen = waveListen;
-    if (!listen || listen.heard || !audioPlaying.value) return;
-    listen.heard = true;
-    listen.heardRatio = progress.value / 100;
-  }
-
-  function postWaveFeedback(type: 'like' | 'skip') {
-    const listen = waveListen;
-    if (!listen) return;
-    listen.sent = type;
-    waveApi.markWaveTrackKey(listen.key);
-    if (!listen.trackId) return;
-    void waveApi.sendWaveFeedback(listen.trackId, type, positionSeconds.value).catch(() => undefined);
-  }
-
-  function finishWaveListen() {
-    const listen = waveListen;
-    waveListen = null;
-    if (!listen) return;
-    const type = feedbackOnLeave(listen, progress.value / 100);
-    if (!type) return;
-    waveListen = listen;
-    postWaveFeedback(type);
-    waveListen = null;
-  }
-
-  function adoptWaveListen() {
-    const snapshot = state.value.current_snapshot;
-    if (!snapshot || state.value.play_source !== 'wave') {
-      waveListen = null;
-      return;
-    }
-    const key = snapshotKey(snapshot);
-    if (waveListen?.key === key) return;
-    waveListen = {
-      key,
-      trackId: snapshot.source_id,
-      unplayed: !waveApi.isWaveTrackPlayed(snapshot),
-      liked: false,
-      disliked: false,
-      sent: null,
-      heard: false,
-      heardRatio: 0,
-    };
-    noteWaveHeard();
-  }
-
-  /** Лайк или дизлайк текущего непрослушанного трека волны. */
-  function noteWaveFavorite(snapshot: AnySnapshot, added: boolean) {
-    if (!waveListen || snapshotKey(snapshot) !== waveListen.key) return;
-    const type = feedbackOnFavorite(waveListen, added);
-    if (!type) return;
-    waveListen.liked = added;
-    waveListen.disliked = !added;
-    postWaveFeedback(type);
-  }
-
-  watch(
-    () =>
-      [state.value.play_source, state.value.current_snapshot ? snapshotKey(state.value.current_snapshot) : ''] as const,
-    () => adoptWaveListen(),
-    { immediate: true },
-  );
-
-  watch(audioPlaying, (playing) => {
-    if (playing) noteWaveHeard();
-  });
-
-  watch(progress, (value) => {
-    if (isApplyingServer() || !waveListen || !isActiveDevice.value || !audioPlaying.value) return;
-    if (feedbackOnProgress(waveListen, value / 100) !== 'like') return;
-    postWaveFeedback('like');
-  });
-
   watch(progress, (next, prev) => {
     const step = next - (prev ?? 0);
     const duration = durationSeconds.value;
@@ -1820,80 +1158,11 @@ export const usePlayerStore = defineStore('player', () => {
     progressSmooth.value = flowing && step > 0 && step <= tickPct;
   });
 
-  // --- Seek: локально сразу, на сервер — одним запросом после остановки драга
-
-  let seekCommitTimer: ReturnType<typeof setTimeout> | null = null;
-  let pendingSeekSeconds: number | null = null;
-
-  function cancelPendingSeek() {
-    if (seekCommitTimer) {
-      clearTimeout(seekCommitTimer);
-      seekCommitTimer = null;
-    }
-    pendingSeekSeconds = null;
-  }
-
-  function commitSeek() {
-    seekCommitTimer = null;
-    if (pendingSeekSeconds == null) return;
-    // Бэк принимает только целые секунды (api.md §5).
-    const seconds = Math.round(pendingSeekSeconds);
-    pendingSeekSeconds = null;
-    if (!canCommand.value || isOfflinePlayback()) return;
-    const prevPush = getLastPositionPushSeconds();
-    setLastPositionPushSeconds(seconds);
-    void withDevice((fields) => playerApi.seekTo(seconds, fields)).catch((cause) => {
-      // Позиция на бэк не доехала: метка «наша позиция у сервера» неверна,
-      // иначе следующий housekeeping-ивент снялся бы как чужой seek.
-      setLastPositionPushSeconds(prevPush);
-      // Скачанное мотается локально и без бэка: офлайн-сессия, без тоста (баг 14).
-      if (state.value.current_snapshot && isOfflinePlayable(state.value.current_snapshot) && isServerUnreachable(cause)) {
-        markOfflineSession();
-        return;
-      }
-      toastError(cause, 'Не удалось перемотать');
-    });
-  }
-
-  function seek(seconds: number) {
-    const max = durationSeconds.value;
-    if (!max) return;
-    // Целые секунды — как у бэка (api.md §5): миллисекундная точность
-    // прогрессу не нужна, а дёргалась от неё он постоянно.
-    const clamped = Math.round(Math.min(max, Math.max(0, seconds)));
-    // Транспортный приказ элемента — через ядро и драйвер: локальный seek
-    // обязан доехать до элемента даже < 2.5 с (мы источник правды своего
-    // звука), драйвер дёргает элемент напрямую и решает край буфера офлайн.
-    dispatchPlayerCommand({ type: 'seek', seconds: clamped });
-    state.value = {
-      ...state.value,
-      position_seconds: clamped,
-    };
-    anchorPosition();
-    if (isOfflinePlayback()) markOfflineSession();
-    // Драг шлёт десятки событий в секунду — на сервер уходит только последняя
-    // позиция, через короткую паузу после отпускания. Пульт тоже шлёт seek —
-    // бэк вещает команду на активное устройство.
-    if (!canCommand.value) return;
-    pendingSeekSeconds = state.value.position_seconds;
-    if (seekCommitTimer) clearTimeout(seekCommitTimer);
-    seekCommitTimer = setTimeout(commitSeek, SEEK_COMMIT_DELAY_MS);
-  }
-
-  function seekRatio(ratio: number) {
-    seek(ratio * durationSeconds.value);
-  }
-
   // --- Режим клипов (api.md §8): серверный флаг clips_enabled — все
   // --- устройства играют в одном режиме (PATCH /options, бродкаст).
   // --- Локальный clipMode — зеркало флага; движки и UI следят за ним.
 
-  /** Зеркало clips_enabled из применённого серверного стейта. */
-  function applyClipsEnabled(enabled: boolean) {
-    if (clipMode.value === enabled) return;
-    clipMode.value = enabled;
-    if (!enabled) clearClip();
-  }
+  const applyClipsEnabled = clips.applyClipsEnabled;
 
   async function toggleClips() {
     // Чистое видео не на что переключать: выключение оставило бы пустой звук.
@@ -1932,142 +1201,26 @@ export const usePlayerStore = defineStore('player', () => {
     }
   }
 
-  function setClipResolving() {
-    clipStatus.value = 'resolving';
-  }
-
-  /** Резолв приехал: клип закрепляется за треком. hls в resolve нет (api.md §8) —
-   *  стартуем на прогрессиве, манифест добирает движок ближайшим get-url.
-   *  Качество между клипами не сбрасываем: выбор пользователя персистится. */
-  function setClipResolved(
-    track: TrackSnapshot,
-    video: VideoSnapshot,
-    streams: VideoStream[],
-    alternatives: VideoSnapshot[] = [],
-  ) {
-    clipTrackKey.value = snapshotKey(track);
-    clipVideo.value = video;
-    const currentKey = snapshotKey(video);
-    clipAlternatives.value = alternatives.filter((item) => snapshotKey(item) !== currentKey);
-    clipStatus.value = 'ready';
-    clipAudioId.value = null;
-    setClipStreams(streams);
-    setClipHls(null);
-    warmCoverImages([video.cover_url, ...clipAlternatives.value.map((item) => item.cover_url)]);
-  }
-
-  /** Клипа нет (video: null) или резолв упал — остаёмся на аудио, индикатор в плеере. */
-  function setClipUnavailable() {
-    clipVideo.value = null;
-    clipAlternatives.value = [];
-    clipTrackKey.value = null;
-    clipStatus.value = 'unavailable';
-    clearClipPlayback();
-  }
-
-  function clearClip() {
-    clipVideo.value = null;
-    clipAlternatives.value = [];
-    clipTrackKey.value = null;
-    clipStatus.value = 'idle';
-    clearClipPlayback();
-  }
-
-  /** POST /videos/bind прошёл: кеш резолва этого трека больше не правда. */
-  function noteVideoBound(track: TrackSnapshot) {
-    invalidateClipResolve(track);
-    if (current.value?.type !== 'track' || snapshotKey(current.value) !== snapshotKey(track)) return;
-    clearClip();
-    clipResolveNonce.value += 1;
-  }
-
-  /** Общая зачистка локальных потоков клипа: streams/HLS/дорожки/высоты. */
-  function clearClipPlayback() {
-    clipStreams.value = [];
-    clipHls.value = null;
-    clipHlsHeights.value = [];
-    clipAudioId.value = null;
-    clipAudioTracks.value = [];
-  }
-
-  // Смена трека инвалидирует клип: движок резолвит заново, пока режим включён.
-  // Тот же ролик, включённый уже как видео (поиск), — не клип на треке.
-  // Потоки не сбрасываем: иначе элемент снимается с плеера и больше не
-  // возвращается, потому что ключ ролика уже считается загруженным.
-  watch(
-    () => (current.value ? snapshotKey(current.value) : null),
-    (key) => {
-      if (key === clipTrackKey.value) return;
-      const overlay = clipVideo.value;
-      if (
-        current.value?.type === 'video' &&
-        overlay &&
-        snapshotKey(overlay) === snapshotKey(current.value)
-      ) {
-        clipVideo.value = null;
-        clipAlternatives.value = [];
-        clipTrackKey.value = null;
-        clipStatus.value = 'idle';
-        return;
-      }
-      clearClip();
-    },
-  );
+  const setClipResolving = clips.setClipResolving;
+  const setClipResolved = clips.setClipResolved;
+  const setClipUnavailable = clips.setClipUnavailable;
+  const clearClip = clips.clearClip;
+  const noteVideoBound = clips.noteVideoBound;
+  const setClipStreams = clips.setClipStreams;
+  const clampClipQualityToStreams = clips.clampClipQualityToStreams;
+  const setClipHls = clips.setClipHls;
+  const setClipHlsHeights = clips.setClipHlsHeights;
+  const setClipAudioTracks = clips.setClipAudioTracks;
+  const setClipAudioId = clips.setClipAudioId;
 
   function setClipQuality(quality: number) {
-    clipQualityTouched = true;
-    preferredClipQuality = quality;
-    preferredClipHlsAuto = false;
-    clipHlsAuto.value = false;
-    clipQuality.value = quality;
+    clips.setClipQuality(quality);
     rememberPlayerPrefs();
   }
 
-  /** HLS-режим: вернуться к ABR (потолок — clipQuality), выбор ручника отменяется. */
   function setClipQualityAuto() {
-    clipQualityTouched = true;
-    preferredClipHlsAuto = true;
-    clipHlsAuto.value = true;
+    clips.setClipQualityAuto();
     rememberPlayerPrefs();
-  }
-
-  /** Потоки видео. Выбор качества здесь не трогаем: у YouTube прогрессив-список —
-   *  один 360p и не описывает HLS-лесенку (кламп по списку — clampClipQualityToStreams). */
-  function setClipStreams(streams: VideoStream[]) {
-    clipStreams.value = streams;
-  }
-
-  /** Прогрессив-режим (get-url без hls): выбранное качество вне списка потоков → максимум из списка. */
-  function clampClipQualityToStreams() {
-    clipQuality.value = clampQualityToStreams(clipQuality.value, clipStreams.value);
-  }
-
-  /** HLS-адаптация: сменился манифест — высоты и дорожки устарели, ждём свежие из него. */
-  function setClipHls(hls: VideoHls | null) {
-    if (clipHls.value?.manifest_url !== hls?.manifest_url) {
-      clipHlsHeights.value = [];
-      clipAudioTracks.value = [];
-      if (clipAudioId.value != null) clipAudioId.value = null;
-    }
-    clipHls.value = hls;
-  }
-
-  /** Высоты из разобранного манифеста: пункты селекта; выбор недоступен → максимум. */
-  function setClipHlsHeights(heights: number[]) {
-    const normalized = normalizeHlsHeights(heights, clipQuality.value);
-    clipHlsHeights.value = normalized.heights;
-    clipQuality.value = normalized.quality;
-  }
-
-  /** Дорожки из разобранного манифеста; выбранная не доехала — сброс на default. */
-  function setClipAudioTracks(tracks: ClipAudioTrack[]) {
-    clipAudioTracks.value = tracks;
-    clipAudioId.value = pickAvailableAudioTrack(clipAudioId.value, tracks);
-  }
-
-  /** Выбор аудиодорожки (дубляж): id из манифеста; null — default. */
-  function setClipAudioId(id: string | null) {
-    clipAudioId.value = id;
   }
 
   function openExpanded() {
@@ -2095,32 +1248,20 @@ export const usePlayerStore = defineStore('player', () => {
    * сыпали тостами ошибок.
    */
   function teardownLocalPlayback() {
-    cancelPendingSeek();
     playAbort?.abort();
     playAbort = null;
     playToken += 1;
-    stopPositionTicker();
-    waveListen = null;
-    nextShuffleSeed = null;
+    resetPlayerWave();
     resetPlayerSession();
     resetPlayerDispatcher();
     setLastPositionPushSeconds(null);
-    lastReportedSeconds = 0;
-    lastReportAt = 0;
     state.value = freshPlayerState();
-    anchorPosition();
-    queue.value = [];
-    queueLoaded.value = false;
-    offlineQueueAdds.length = 0;
-    lastQueuePlayId = null;
-    contextItems.value = [];
-    contextKeyLoaded = null;
-    contextHasMore = false;
-    contextNextPage = 2;
-    contextToken += 1;
+    resetPlayerClock();
+    resetPlayerPersist();
+    playerQueue.reset();
+    playerContext.reset();
     expanded.value = false;
-    clipMode.value = false;
-    clearClip();
+    clips.resetClips();
     audioPlaying.value = false;
     playbackStalled.value = false;
     useDownloadsStore().cancelActive();
@@ -2159,7 +1300,7 @@ export const usePlayerStore = defineStore('player', () => {
       queueLoaded.value = value;
     },
     setContextItems: (items) => {
-      contextItems.value = items;
+      playerContext.setItems(items);
     },
     isAudioPlaying: () => audioPlaying.value,
     isActiveDevice: () => isActiveDevice.value,
@@ -2168,7 +1309,7 @@ export const usePlayerStore = defineStore('player', () => {
     writeLocalPosition,
     applyServerDevices: (devices) => useDevicesStore().applyServerDevices(devices),
     applyClipsEnabled,
-    syncContextWithSource: () => void syncContextWithSource(),
+    syncContextWithSource: () => void playerContext.syncWithSource(),
     toastError,
     toastUnregistered,
     withDevice,
@@ -2187,33 +1328,59 @@ export const usePlayerStore = defineStore('player', () => {
     },
   });
 
-  /** Первичная загрузка состояния и рефетч на reconnect (полная подмена зеркала). */
-  function persistPlayer() {
-    if (!persistReady) return;
-    const userId = useAuthStore().user?.id;
-    if (!userId) return;
-    if (!isServerStateApplied() && hydratedUserId !== userId) return;
-    void savePlayerCache(userId, {
+  // Часы позиции и seek живут в src/player/runtime/clock.ts (шаг 9b).
+  initPlayerClock({
+    getState: () => state.value,
+    setPositionSeconds: (seconds) => {
+      state.value = { ...state.value, position_seconds: seconds };
+    },
+    getDurationSeconds: () => durationSeconds.value,
+    isActiveDevice: () => isActiveDevice.value,
+    canCommand: () => canCommand.value,
+    isServerUnreachable,
+    withDevice,
+    applyServerStateMerged,
+    toastError,
+  });
+
+  // Кеш плеера в IndexedDB живёт в src/player/runtime/persist.ts (шаг 9b).
+  initPlayerPersist({
+    getCache: () => ({
       state: state.value,
       queue: queue.value,
       contextItems: contextItems.value,
-    });
-  }
+    }),
+    isServerStateApplied,
+    applyHydrated: (cache) => {
+      state.value = cache.state;
+      queue.value = sortQueue(cache.queue ?? []);
+      queueLoaded.value = true;
+      playerContext.hydrate(
+        cache.contextItems ?? [],
+        contextKeyOf(cache.state.play_source, cache.state.context_ref),
+      );
+      anchorPosition();
+    },
+  });
 
-  watch([state, queue, contextItems], () => persistPlayer());
+  watch([state, queue, contextItems], () => persistPlayerCache());
 
-  /** Последняя копия до ответа сервера. Холодный GET /player её заменяет. */
-  async function hydratePlayer(userId: number) {
-    const row = await loadPlayerCache(userId);
-    if (!row?.state || isServerStateApplied() || useAuthStore().user?.id !== userId) return;
-    state.value = row.state;
-    queue.value = sortQueue(row.queue ?? []);
-    queueLoaded.value = true;
-    contextItems.value = row.contextItems ?? [];
-    contextKeyLoaded = contextKeyOf(row.state.play_source, row.state.context_ref);
-    hydratedUserId = userId;
-    anchorPosition();
-  }
+  // Волна (окно, станции, фидбек непрослушанного) — src/player/runtime/wave.ts (шаг 9c).
+  initPlayerWave({
+    getState: () => state.value,
+    play: (snapshot, source, opts) => playSnapshot(snapshot, source, { contextItems: opts?.contextItems }),
+    reloadWaveContext: () => {
+      playerContext.reloadWave();
+    },
+    isActiveDevice: () => isActiveDevice.value,
+    isAudioPlaying: () => audioPlaying.value,
+    getProgressRatio: () => progress.value / 100,
+    getPositionSeconds: () => positionSeconds.value,
+    withDevice,
+    toastError,
+    toastUnregistered,
+  });
+  bindWaveFeedback();
 
   function bindServerPlayback() {
     const auth = useAuthStore();
@@ -2242,21 +1409,20 @@ export const usePlayerStore = defineStore('player', () => {
         if (authed) {
           startPositionTicker();
           unbindReconnect ??= onRealtimeReconnect(() => {
-            void syncQueueAfterConnect();
+            void playerQueue.syncAfterConnect();
             void resync();
           });
           const userId = auth.user?.id;
           void (async () => {
-            if (userId) await hydratePlayer(userId);
+            if (userId) await hydratePlayerCache(userId);
             if (!useAuthStore().isAuthed) return;
-            persistReady = true;
+            markPlayerPersistReady();
             if (online !== true) return;
-            void syncQueueAfterConnect();
+            void playerQueue.syncAfterConnect();
             void resync();
           })();
         } else {
-          persistReady = false;
-          hydratedUserId = null;
+          resetPlayerPersist();
           resetServerSync();
           teardownLocalPlayback();
           void clearPlayerCache();
@@ -2279,7 +1445,7 @@ export const usePlayerStore = defineStore('player', () => {
     if (engineLoading.value) parts.push('get-url');
     if (streamWarming.value) parts.push('ждёт playing');
     if (playbackStalled.value) parts.push('буфер');
-    if (pendingSeekSeconds != null) parts.push('seek');
+    if (hasPendingSeek()) parts.push('seek');
     return parts.length ? parts.join(' · ') : null;
   });
 
@@ -2368,7 +1534,7 @@ export const usePlayerStore = defineStore('player', () => {
     enqueueSnapshot,
     removeQueueItem,
     reorderQueue,
-    skipNext: () => skipNext('manual'),
+    skipNext,
     skipPrevious,
     adjacentSnapshots,
     handleTrackEnded,

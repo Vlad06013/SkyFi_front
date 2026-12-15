@@ -1,7 +1,7 @@
 import { computed, defineComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { storeToRefs } from 'pinia';
 import { openExpanded, skipNext, skipPrevious, togglePlay } from '@/player/adapters/ui';
-import { usePlayerStore } from '@/stores/player';
+import { usePlayerStore } from '@/player/runtime/store';
 import { clipBuffering, clipBufferPercent } from '@/player/drivers/video/video-buffer';
 import { clipFrameReady, clipSurface, setMiniClipHost } from '@/player/drivers/video/video-driver';
 import ClipLikeMenu from '@/components/ClipLikeMenu/ClipLikeMenu.vue';

@@ -96,8 +96,10 @@ composables (`useX.ts`) рядом; template распух — подблоки
 - `types/` — TS-модели снапшотов и enum-значения (зеркало
   api.md §2, готовая копия — contracts.md). Единственное место, где живут строковые
   литералы типов и источников.
-- `stores/` — Pinia: player, queue, library, offline,
-  devices. Состояние и действия, без обращений к DOM.
+- `stores/` — Pinia: favorites, downloads, devices, auth и др.
+  Состояние и действия, без обращений к DOM. Плеер живёт в
+  `src/player/` (`core/` + `runtime/` + `drivers/` + `adapters/`,
+  см. `docs/player.md`); его Pinia-фасад — `src/player/runtime/store.ts`.
 - `composables/` — переиспользуемая логика (usePlaybackScheme,
   useEchoSuppress, useDownloads, ...). Скрипты-компаньоны
   компонентов держатся маленькими за счёт composables.
@@ -428,7 +430,7 @@ composables (`useX.ts`) рядом; template распух — подблоки
 
 Синхронизация контекста между устройствами — указатель, не
 содержимое: `play_source` + `context_ref` в серверном стейте,
-каждое устройство материализует список сам (`lib/context-resolver.ts`):
+каждое устройство материализует список сам (`src/player/runtime/context.ts` поверх `lib/context-resolver.ts`):
 favorites/uploads/волна — одним запросом, search v2 — по ref
 `v2/<resource>/<section или ->/<query>` (`GET /search/v2`;
 «-» — без фильтра секции). Старый ref без префикса — прежний
@@ -1219,7 +1221,7 @@ base64 в `.part` → rename, без кодирования на главном 
 заход перерезолвит трек.
 Назад резолв не греем: «назад» чаще рестартит текущий трек, а
 повторный резолв уже игравшего дешёвый. Поверх тёплых ссылок —
-«стартовый набор» HLS (`lib/hls-warm.ts`): манифест → init →
+«стартовый набор» HLS (`src/player/drivers/video/hls-warm.ts`): манифест → init →
 первые 8 сегментов ступени, с которой реально стартуем, и
 аудиогруппы этой ступени (`AUDIO="…"`, не первой `DEFAULT=YES`:
 у YouTube дефолтных групп несколько, hls.js включает ту, что

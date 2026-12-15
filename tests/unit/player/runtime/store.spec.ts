@@ -16,10 +16,12 @@ import { useFavoritesStore } from '@/stores/favorites';
 import { useDevicesStore } from '@/stores/devices';
 import { useDownloadsStore } from '@/stores/downloads';
 import { useOnlineStore } from '@/stores/online';
-import { usePlayerStore } from '@/stores/player';
+import { usePlayerStore } from '@/player/runtime/store';
 import { useToastStore } from '@/stores/toast';
 import { bindPlayerDispatcher, createDispatcher } from '@/player/runtime/dispatcher';
+import { resetPlayerSession } from '@/player/runtime/session';
 import type { PlaybackDriver } from '@/player/drivers/types';
+import { applyTestPlayerState, bindTestPlayerDispatcher } from '../test-dispatcher';
 import type { PlayerDevice, QueueItem, SearchPagePayload, TrackSnapshot, VideoSnapshot } from '@/types';
 
 vi.mock('@/api/queue', () => ({
@@ -103,7 +105,7 @@ function makeItem(id: number, position: number, snapshot: TrackSnapshot | null =
   };
 }
 
-describe('stores/player: очередь', () => {
+describe('runtime/store: очередь', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
     fetchQueueMock.mockReset();
@@ -205,7 +207,7 @@ const clip: VideoSnapshot = {
   watch_url: null,
 };
 
-describe('stores/player: подмена снапшота клипом', () => {
+describe('runtime/store: подмена снапшота клипом', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
   });
@@ -264,7 +266,7 @@ describe('stores/player: подмена снапшота клипом', () => {
   });
 });
 
-describe('stores/player: качество клипа', () => {
+describe('runtime/store: качество клипа', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
   });
@@ -323,7 +325,7 @@ describe('stores/player: качество клипа', () => {
   });
 });
 
-describe('stores/player: рассинхрон сервера с реальным воспроизведением', () => {
+describe('runtime/store: рассинхрон сервера с реальным воспроизведением', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
     bindPlayerDispatcher(null);
@@ -554,7 +556,7 @@ describe('stores/player: рассинхрон сервера с реальным
 });
 
 
-describe('stores/player: активация устройства', () => {
+describe('runtime/store: активация устройства', () => {
   const me: PlayerDevice = {
     device_uuid: 'uuid-1',
     name: 'Мой телефон',
@@ -749,7 +751,7 @@ describe('stores/player: активация устройства', () => {
 });
 
 
-describe('stores/player: realtime-синхронизация', () => {
+describe('runtime/store: realtime-синхронизация', () => {
   const me: PlayerDevice = {
     device_uuid: 'uuid-1',
     name: 'Мой телефон',
@@ -1024,7 +1026,7 @@ describe('stores/player: realtime-синхронизация', () => {
 });
 
 
-describe('stores/player: version-gate сокет-стейтов', () => {
+describe('runtime/store: version-gate сокет-стейтов', () => {
   const other: PlayerDevice = {
     device_uuid: 'uuid-2',
     name: 'Планшет',
@@ -1088,7 +1090,7 @@ describe('stores/player: version-gate сокет-стейтов', () => {
 });
 
 
-describe('stores/player: context_ref команды /play', () => {
+describe('runtime/store: context_ref команды /play', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
     vi.clearAllMocks();
@@ -1152,7 +1154,7 @@ describe('stores/player: context_ref команды /play', () => {
   });
 });
 
-describe('stores/player: резолвер контекста по паре источник+ref', () => {
+describe('runtime/store: резолвер контекста по паре источник+ref', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
     vi.clearAllMocks();
@@ -1250,7 +1252,7 @@ describe('stores/player: резолвер контекста по паре ис�
 });
 
 
-describe('stores/player: режим клипов — серверный clips_enabled', () => {
+describe('runtime/store: режим клипов — серверный clips_enabled', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
     vi.clearAllMocks();
@@ -1356,7 +1358,7 @@ describe('stores/player: режим клипов — серверный clips_en
   });
 });
 
-describe('stores/player: офлайн', () => {
+describe('runtime/store: офлайн', () => {
   const seekToMock = vi.mocked(playerApi.seekTo);
 
   beforeEach(() => {
@@ -1408,7 +1410,7 @@ describe('stores/player: офлайн', () => {
 });
 
 
-describe('stores/player: позиционный репорт', () => {
+describe('runtime/store: позиционный репорт', () => {
   const seekToMock = vi.mocked(playerApi.seekTo);
   const me: PlayerDevice = {
     device_uuid: 'uuid-1',
@@ -1846,7 +1848,7 @@ describe('stores/player: позиционный репорт', () => {
   });
 });
 
-describe('stores/player: сессия устройства при команде', () => {
+describe('runtime/store: сессия устройства при команде', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
     pausePlaybackMock.mockReset();
@@ -1901,7 +1903,7 @@ describe('stores/player: сессия устройства при команде
   });
 });
 
-describe('stores/player: выход из аккаунта', () => {
+describe('runtime/store: выход из аккаунта', () => {
   const me: PlayerDevice = {
     device_uuid: 'uuid-1',
     name: 'Мой телефон',
@@ -1967,7 +1969,7 @@ describe('stores/player: выход из аккаунта', () => {
   });
 });
 
-describe('stores/player: восстановление соединения после офлайн-сессии', () => {
+describe('runtime/store: восстановление соединения после офлайн-сессии', () => {
   const me: PlayerDevice = {
     device_uuid: 'uuid-1',
     name: 'Мой телефон',
@@ -1978,6 +1980,8 @@ describe('stores/player: восстановление соединения по�
 
   beforeEach(() => {
     setActivePinia(createPinia());
+    resetPlayerSession();
+    bindTestPlayerDispatcher();
     vi.clearAllMocks();
     const auth = useAuthStore();
     auth.user = { id: 1 } as never;
@@ -1988,6 +1992,7 @@ describe('stores/player: восстановление соединения по�
   });
 
   afterEach(() => {
+    bindPlayerDispatcher(null);
     vi.restoreAllMocks();
   });
 
@@ -2140,7 +2145,7 @@ describe('stores/player: восстановление соединения по�
   });
 });
 
-describe('stores/player: скачанный трек при мёртвом бэке (баг 14)', () => {
+describe('runtime/store: скачанный трек при мёртвом бэке (баг 14)', () => {
   const me: PlayerDevice = {
     device_uuid: 'uuid-1',
     name: 'Мой телефон',
@@ -2249,7 +2254,7 @@ describe('stores/player: скачанный трек при мёртвом бэ�
   });
 });
 
-describe('stores/player: офлайн-очередь (баг 24)', () => {
+describe('runtime/store: офлайн-очередь (баг 24)', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
     vi.clearAllMocks();
@@ -2324,7 +2329,7 @@ describe('stores/player: офлайн-очередь (баг 24)', () => {
   });
 });
 
-describe('stores/player: хвост очереди при уходе в контекст', () => {
+describe('runtime/store: хвост очереди при уходе в контекст', () => {
   const me: PlayerDevice = {
     device_uuid: 'uuid-1',
     name: 'Мой телефон',
@@ -2405,12 +2410,13 @@ describe('stores/player: хвост очереди при уходе в конт
   });
 });
 
-describe('stores/player: офлайн после конца буфера', () => {
+describe('runtime/store: офлайн после конца буфера', () => {
   const saved: TrackSnapshot = { ...track, source_id: 'dl-1', title: 'скачанный' };
   const savedNext: TrackSnapshot = { ...track, source_id: 'dl-2', title: 'следующий скачанный' };
 
   beforeEach(async () => {
     setActivePinia(createPinia());
+    resetPlayerSession();
     vi.clearAllMocks();
     const auth = useAuthStore();
     auth.user = { id: 1 } as never;
@@ -2429,15 +2435,17 @@ describe('stores/player: офлайн после конца буфера', () =>
     vi.spyOn(useDownloadsStore(), 'isDownloaded').mockImplementation(
       (snapshot) => snapshot.source_id === 'dl-1' || snapshot.source_id === 'dl-2',
     );
+    bindTestPlayerDispatcher();
   });
 
   afterEach(() => {
+    bindPlayerDispatcher(null);
     vi.restoreAllMocks();
   });
 
   it('конец буфера включает первый скачанный трек избранного и не зовёт play', async () => {
     const player = usePlayerStore();
-    player.state = { ...player.state, current_snapshot: track, is_playing: true, play_source: 'wave' };
+    applyTestPlayerState({ current_snapshot: track, is_playing: true, play_source: 'wave' });
 
     player.continueOfflineDownloads();
     await flushPromises();
@@ -2479,7 +2487,7 @@ describe('stores/player: офлайн после конца буфера', () =>
       (snapshot: TrackSnapshot) =>
         snapshot.source_id === 'dl-1' || snapshot.source_id === 'dl-2' || snapshot.source_id === 'wave-2',
     );
-    player.state = { ...player.state, current_snapshot: track, is_playing: true, play_source: 'wave' };
+    applyTestPlayerState({ current_snapshot: track, is_playing: true, play_source: 'wave' });
 
     expect(player.previewNext?.source_id).toBe('dl-1');
     player.skipNext();
@@ -2510,7 +2518,7 @@ describe('stores/player: офлайн после конца буфера', () =>
 
   it('пока офлайн трек доигрывает по скачанному, онлайн возвращает в волну только в конце', async () => {
     const player = usePlayerStore();
-    player.state = { ...player.state, current_snapshot: track, is_playing: true, play_source: 'wave' };
+    applyTestPlayerState({ current_snapshot: track, is_playing: true, play_source: 'wave' });
     player.continueOfflineDownloads();
     await flushPromises();
 
@@ -2589,7 +2597,7 @@ describe('stores/player: офлайн после конца буфера', () =>
     const downloaded = useDownloadsStore().isDownloaded as ReturnType<typeof vi.fn>;
     downloaded.mockReturnValue(false);
     const player = usePlayerStore();
-    player.state = { ...player.state, current_snapshot: track, is_playing: true, play_source: 'wave' };
+    applyTestPlayerState({ current_snapshot: track, is_playing: true, play_source: 'wave' });
 
     player.continueOfflineDownloads();
     await flushPromises();
@@ -2601,7 +2609,7 @@ describe('stores/player: офлайн после конца буфера', () =>
 
   it('пока буфер волны звучит, play ставит паузу и не уходит в скачанное', async () => {
     const player = usePlayerStore();
-    player.state = { ...player.state, current_snapshot: track, is_playing: true, play_source: 'wave' };
+    applyTestPlayerState({ current_snapshot: track, is_playing: true, play_source: 'wave' });
     player.setAudioPlaying(true);
 
     await player.togglePlay();
@@ -2613,7 +2621,7 @@ describe('stores/player: офлайн после конца буфера', () =>
 
   it('залипший «играет» на оборванном буфере включает скачанное', async () => {
     const player = usePlayerStore();
-    player.state = { ...player.state, current_snapshot: track, is_playing: true, play_source: 'wave' };
+    applyTestPlayerState({ current_snapshot: track, is_playing: true, play_source: 'wave' });
     player.setAudioPlaying(true);
     player.setPlaybackStalled(true, 40);
 
@@ -2625,7 +2633,7 @@ describe('stores/player: офлайн после конца буфера', () =>
   });
 });
 
-describe('stores/player: станции волны', () => {
+describe('runtime/store: станции волны', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
     playSnapshotMock.mockReset();
@@ -2634,12 +2642,19 @@ describe('stores/player: станции волны', () => {
     // в фолбэк уходил их список, а не ожидаемое «В избранном пусто».
     vi.mocked(favoritesApi.fetchFavorites).mockReset();
     vi.mocked(favoritesApi.fetchFavorites).mockRejectedValue(new Error('network disabled in tests'));
+    // syncContextWithSource при applyServerState материализует окно волны —
+    // без мока живой запрос падал и переводил онлайн-стор в офлайн. Пустое
+    // окно, чтобы фолбэк loadFavoritesContext не подхватывал его как список.
+    vi.spyOn(waveApi, 'fetchWaveWindow').mockResolvedValue([] as never);
     useAuthStore().user = { id: 1 } as never;
     useDevicesStore().myDeviceUuid = 'uuid-1';
     useOnlineStore().isOnline = true;
+    resetPlayerSession();
+    bindTestPlayerDispatcher();
   });
 
   afterEach(() => {
+    bindPlayerDispatcher(null);
     vi.restoreAllMocks();
     waveApi.waveStationId.value = null;
     waveApi.waveStationName.value = '';
@@ -2730,13 +2745,13 @@ describe('stores/player: станции волны', () => {
     const stations = vi.spyOn(waveApi, 'fetchWaveStations').mockResolvedValue(catalog as never);
     const fresh = { ...track, source_id: 'fresh' };
     vi.spyOn(waveApi, 'postWaveStation').mockResolvedValue([{ ...fresh, played: false }] as never);
-    player.state = { ...player.state, current_snapshot: track, is_playing: true, play_source: 'wave' };
+    applyTestPlayerState({ current_snapshot: track, is_playing: true, play_source: 'wave' });
     playSnapshotMock.mockResolvedValue({
       state: { ...player.state, current_snapshot: fresh, is_playing: true, play_source: 'wave', active_device_id: 'uuid-1' },
       queue: [],
     } as never);
 
-    player.skipNext('ended');
+    player.handleTrackEnded();
     await flushPromises();
 
     expect(stations).toHaveBeenCalledTimes(1);
@@ -2754,9 +2769,9 @@ describe('stores/player: станции волны', () => {
     const player = readyPlayer();
     vi.spyOn(waveApi, 'isWaveWindowExhausted').mockReturnValue(false);
     const stations = vi.spyOn(waveApi, 'fetchWaveStations').mockResolvedValue(catalog as never);
-    player.state = { ...player.state, current_snapshot: track, is_playing: true, play_source: 'wave' };
+    applyTestPlayerState({ current_snapshot: track, is_playing: true, play_source: 'wave' });
 
-    player.skipNext('ended');
+    player.handleTrackEnded();
     await flushPromises();
 
     expect(stations).not.toHaveBeenCalled();
@@ -2769,9 +2784,9 @@ describe('stores/player: станции волны', () => {
     waveApi.waveStationId.value = 'rec:a';
     vi.spyOn(waveApi, 'isWaveWindowExhausted').mockReturnValue(true);
     const stations = vi.spyOn(waveApi, 'fetchWaveStations').mockResolvedValue(catalog as never);
-    player.state = { ...player.state, current_snapshot: track, is_playing: true, play_source: 'wave' };
+    applyTestPlayerState({ current_snapshot: track, is_playing: true, play_source: 'wave' });
 
-    player.skipNext('ended');
+    player.handleTrackEnded();
     await flushPromises();
 
     expect(stations).not.toHaveBeenCalled();
@@ -2784,9 +2799,9 @@ describe('stores/player: станции волны', () => {
     vi.spyOn(waveApi, 'isWaveWindowExhausted').mockReturnValue(true);
     vi.spyOn(waveApi, 'fetchWaveStations').mockResolvedValue(catalog as never);
     vi.spyOn(waveApi, 'postWaveStation').mockRejectedValue(new Error('Неизвестная станция.'));
-    player.state = { ...player.state, current_snapshot: track, is_playing: true, play_source: 'wave' };
+    applyTestPlayerState({ current_snapshot: track, is_playing: true, play_source: 'wave' });
 
-    player.skipNext('ended');
+    player.handleTrackEnded();
     await flushPromises();
 
     expect(waveApi.postWaveStation).toHaveBeenCalledWith('rec:b', expect.any(Object), expect.any(AbortSignal));

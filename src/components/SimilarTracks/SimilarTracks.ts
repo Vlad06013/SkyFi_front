@@ -10,7 +10,7 @@ import { PLAY_SOURCE_SINGLE } from '@/lib/play-sources';
 import { useFavoritesStore } from '@/stores/favorites';
 import { useOnlineStore } from '@/stores/online';
 import { playOrToggle } from '@/player/adapters/ui';
-import { usePlayerStore } from '@/stores/player';
+import { usePlayerStore } from '@/player/runtime/store';
 import { useToastStore } from '@/stores/toast';
 import type { SnapshotSource, TrackSnapshot, WithFavorite } from '@/types';
 

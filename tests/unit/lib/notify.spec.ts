@@ -4,7 +4,7 @@ import type { Router } from 'vue-router';
 
 import { ackQueueReveal, queueRevealPending } from '@/lib/player-reveal';
 import { openSocialTarget } from '@/lib/notify';
-import { usePlayerStore } from '@/stores/player';
+import { usePlayerStore } from '@/player/runtime/store';
 import type { AnySnapshot } from '@/types';
 
 const track: AnySnapshot = {

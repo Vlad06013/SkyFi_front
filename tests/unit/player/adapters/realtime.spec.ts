@@ -9,7 +9,7 @@ import {
 } from '@/player/adapters/realtime';
 import * as queueApi from '@/api/queue';
 import * as waveApi from '@/api/wave';
-import { usePlayerStore } from '@/stores/player';
+import { usePlayerStore } from '@/player/runtime/store';
 import { useToastStore } from '@/stores/toast';
 import type { QueueItem, TrackSnapshot } from '@/types';
 import type { PlaybackStateUpdatedPayload } from '@/types/realtime';

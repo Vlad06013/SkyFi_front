@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { readPlayerDevicePrefs, writePlayerDevicePrefs } from '@/lib/player-prefs';
+import { readPlayerDevicePrefs, writePlayerDevicePrefs } from '@/player/runtime/prefs';
 
 const memory = vi.hoisted(() => new Map<string, string>());
 
@@ -15,7 +15,7 @@ vi.mock('@capacitor/preferences', () => ({
   },
 }));
 
-describe('lib/player-prefs', () => {
+describe('runtime/prefs', () => {
   beforeEach(() => {
     memory.clear();
   });

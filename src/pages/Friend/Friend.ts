@@ -24,7 +24,7 @@ import { PLAY_SOURCE_SINGLE } from '@/lib/play-sources';
 import { sortRowStyle, startListSort, type ListSortState } from '@/lib/list-sort';
 import { playOrToggle, playSnapshot } from '@/player/adapters/ui';
 import { useFriendsStore } from '@/stores/friends';
-import { usePlayerStore } from '@/stores/player';
+import { usePlayerStore } from '@/player/runtime/store';
 import { useToastStore } from '@/stores/toast';
 import type {
   AlbumSnapshot,

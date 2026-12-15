@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fetchEntityDetails } from '@/api/details';
 import MiniPlayer from '@/components/MiniPlayer/MiniPlayer.vue';
 import NowPlaying from '@/components/NowPlaying/NowPlaying.vue';
-import { usePlayerStore } from '@/stores/player';
+import { usePlayerStore } from '@/player/runtime/store';
 import type { TrackSnapshot } from '@/types';
 
 const routerPush = vi.fn().mockResolvedValue(undefined);

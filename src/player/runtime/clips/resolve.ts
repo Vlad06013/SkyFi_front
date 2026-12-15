@@ -7,7 +7,7 @@ import { snapshotKey } from '@/player/core/transitions';
 import { clipLog } from '@/lib/clip-log';
 import { getCachedStream } from '@/lib/stream-url-cache';
 import { useOnlineStore } from '@/stores/online';
-import { usePlayerStore } from '@/stores/player';
+import { usePlayerStore } from '@/player/runtime/store';
 import { useToastStore } from '@/stores/toast';
 import { clipBuffering } from '@/player/drivers/video/video-buffer';
 import { loadVideo, maybeHintCookies, refreshStreams, scheduleTtlRefresh } from '@/player/drivers/video/video-driver';

@@ -9,19 +9,8 @@ import App from './App.vue';
 import router from './router';
 import { onUnauthorized } from '@/api/http';
 import { bindSessionRealtime, restartRealtime } from '@/realtime';
-import { useAudioPlayback } from '@/player/drivers/audio/audio-driver';
-import { createAudioDriver, setAudioDriverEvents } from '@/player/drivers/audio/audio-driver';
-import { createVideoDriver, setVideoDriverEvents } from '@/player/drivers/video/video-driver';
-import { combineDrivers } from '@/player/drivers/types';
-import { bindMediaKeys } from '@/player/adapters/media-keys';
-import { bindMediaSession } from '@/player/adapters/media-session';
-import { bindPlayerOutput } from '@/player/drivers/output';
-import { bindPlayerDispatcher, createDispatcher } from '@/player/runtime/dispatcher';
-import { isOfflinePlayback, isOfflinePlayable } from '@/player/runtime/session';
-import { useStreamPrefetch } from '@/composables/useStreamPrefetch';
+import { initPlayer } from '@/player';
 import { getClipVideoElement } from '@/player/drivers/elements';
-import { useVideoPlayback } from '@/player/drivers/video/video-driver';
-import { useClipResolve } from '@/player/runtime/clips/resolve';
 import { useAuthStore } from '@/stores/auth';
 import { useAppStore } from '@/stores/app';
 import { useDevicesStore } from '@/stores/devices';
@@ -33,7 +22,7 @@ import { endpointReady } from '@/lib/endpoints';
 import { hydrateStreamCache } from '@/lib/stream-url-cache';
 import { useDownloadsStore } from '@/stores/downloads';
 import { useLayoutStore } from '@/stores/layout';
-import { usePlayerStore } from '@/stores/player';
+import { usePlayerStore } from '@/player/runtime/store';
 
 import '@ionic/vue/css/core.css';
 import '@ionic/vue/css/normalize.css';
@@ -104,54 +93,12 @@ void useLayoutStore(pinia)
         // Ссылки get-url из прошлой сессии — до движка, иначе он запросит текущий трек заново.
         await hydrateStreamCache();
         await useDownloadsStore(pinia).hydrate();
-        // Плеер: серверное состояние + реконнект-рефетч + аудио-движок.
-        usePlayerStore(pinia).bindServerPlayback();
-        useAudioPlayback();
-        // Диспетчер ядра: эффекты ядра исполняются через PlaybackDriver'ы
-        // (аудио+видео в маршрутизаторе); факты элемента доходят до ядра.
-        // Команды стора переключаются по одной (seek/restart/транспорт —
-        // уже через ядро; play — зеркалирование).
-        const playerStore = usePlayerStore(pinia);
-        const dispatcher = createDispatcher({
-          core: {
-            isOffline: () => isOfflinePlayback(),
-            isPlayableOffline: (snapshot) => isOfflinePlayable(snapshot),
-            rollId: () => crypto.randomUUID(),
-          },
-          driver: combineDrivers(createAudioDriver(), createVideoDriver()),
-          onCommand: (command) => {
-            // Факт ended с элемента: стор пропускает сессионные гейты
-            // (возврат в волну / офлайн-фолбэк) и передаёт track-ended ядру.
-            if (command.type === 'track-ended') playerStore.handleTrackEnded();
-          },
-          onPlayIntent: (snapshot, source, position) => {
-            // Ядро выбрало снапшот для игры (переход по ended) — исполняем
-            // через серверную координацию стора (локальный старт + /play).
-            void playerStore.playSnapshot(snapshot, source, { rollSeed: false, position });
-          },
-          onLoadContext: (source, contextRef, reason) => {
-            // Конец контекста: стор расширяет страницу/станцию волны или
-            // уходит в фолбэк избранного.
-            void playerStore.handleLoadContext(source, contextRef, reason);
-          },
-        });
-        bindPlayerDispatcher(dispatcher);
-        setAudioDriverEvents((event) => dispatcher.handleDriverEvent(event));
-        setVideoDriverEvents((event) => dispatcher.handleDriverEvent(event));
+        // Плеер: ядро + драйверы + адаптеры входов + рантайм-подписки
+        // собираются в композиционном корне src/player/index.ts.
+        const dispatcher = initPlayer();
         if (import.meta.env.DEV) {
           (window as unknown as { __playerDispatcher: typeof dispatcher }).__playerDispatcher = dispatcher;
         }
-        // Факт звука для тестов «до звука» и будущего эквалайзера.
-        bindPlayerOutput();
-        bindMediaKeys();
-        // Нативная медиасессия: foreground-service, иначе фон глушит звук.
-        bindMediaSession();
-        useVideoPlayback();
-        // Резолв «трек → клип» (api.md §8): после видео-движка — порядок
-        // вотчеров резолв до подъёма потоков.
-        useClipResolve();
-        // Предзагрузка stream URL: 2 трека вперёд/назад, только на активном (§9).
-        useStreamPrefetch();
         // Картинки, упавшие в офлайне, догружаем на возврате сети.
         bindImageRetry();
         // FCM: каналы chat/friends, токен на бэк, тап в чат или профиль заявки.

@@ -23,7 +23,7 @@ import {
   toggleRepeat,
   toggleShuffle,
 } from '@/player/adapters/ui';
-import { usePlayerStore } from '@/stores/player';
+import { usePlayerStore } from '@/player/runtime/store';
 import type { AnySnapshot } from '@/types';
 
 const pushMock = vi.fn();

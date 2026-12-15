@@ -51,7 +51,7 @@ import { pushBackOverlay } from '@/lib/hardware-back';
 import { flashPress } from '@/lib/press-flash';
 import { trackPointer } from '@/lib/pointer-drag';
 import { formatTime } from '@/lib/time';
-import { usePlayerStore } from '@/stores/player';
+import { usePlayerStore } from '@/player/runtime/store';
 import { useOnlineStore } from '@/stores/online';
 import { useLayoutStore } from '@/stores/layout';
 import { useToastStore } from '@/stores/toast';

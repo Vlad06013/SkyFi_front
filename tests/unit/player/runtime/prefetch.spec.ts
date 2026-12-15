@@ -4,13 +4,13 @@ import { effectScope } from 'vue';
 import { flushPromises } from '@vue/test-utils';
 import * as audioApi from '@/api/audio';
 import * as videosApi from '@/api/videos';
-import { useStreamPrefetch } from '@/composables/useStreamPrefetch';
+import { useStreamPrefetch } from '@/player/runtime/prefetch';
 import { clearClipResolveCache } from '@/lib/clip-resolve-cache';
 import { clearStreamCache } from '@/lib/stream-url-cache';
-import * as hlsWarm from '@/lib/hls-warm';
+import * as hlsWarm from '@/player/drivers/video/hls-warm';
 import { useAuthStore } from '@/stores/auth';
 import { useDevicesStore } from '@/stores/devices';
-import { usePlayerStore } from '@/stores/player';
+import { usePlayerStore } from '@/player/runtime/store';
 import type { TrackSnapshot, VideoSnapshot } from '@/types';
 
 vi.mock('@/api/player', () => ({
@@ -38,8 +38,8 @@ vi.mock('@/api/videos', () => ({
   resolveVideo: vi.fn(),
 }));
 
-vi.mock('@/lib/hls-warm', async () => {
-  const actual = await vi.importActual<typeof import('@/lib/hls-warm')>('@/lib/hls-warm');
+vi.mock('@/player/drivers/video/hls-warm', async () => {
+  const actual = await vi.importActual<typeof import('@/player/drivers/video/hls-warm')>('@/player/drivers/video/hls-warm');
   return { ...actual, warmHlsStart: vi.fn() };
 });
 

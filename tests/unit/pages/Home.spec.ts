@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { waveStationId, waveStationName, waveStationPending, WAVE_STATION_DEFAULT } from '@/api/wave';
 import Home from '@/pages/Home/Home.vue';
 import { useOnlineStore } from '@/stores/online';
-import { usePlayerStore } from '@/stores/player';
+import { usePlayerStore } from '@/player/runtime/store';
 import type { PlaySource, TrackSnapshot } from '@/types';
 
 vi.mock('vue-router', async () => {

@@ -6,7 +6,7 @@ import type { PlaybackDriver } from '@/player/drivers/types';
 import { useAuthStore } from '@/stores/auth';
 import { useDevicesStore } from '@/stores/devices';
 import { useOnlineStore } from '@/stores/online';
-import { usePlayerStore } from '@/stores/player';
+import { usePlayerStore } from '@/player/runtime/store';
 import type { TrackSnapshot } from '@/types';
 
 vi.mock('@/api/player', () => ({

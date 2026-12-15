@@ -3,7 +3,7 @@ import { storeToRefs } from 'pinia';
 import { trackClipLine, videoClipLine } from '@/lib/clip-caption';
 import { toggleSnapshotLike, useSnapshotLike } from '@/composables/useSnapshotLike';
 import { useFavoritesStore } from '@/stores/favorites';
-import { usePlayerStore } from '@/stores/player';
+import { usePlayerStore } from '@/player/runtime/store';
 
 const rowPx = 38.2;
 const chromePx = 18;

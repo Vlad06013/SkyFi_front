@@ -11,7 +11,7 @@ import {
   toggleClips,
   togglePlay,
 } from '@/player/adapters/ui';
-import { usePlayerStore } from '@/stores/player';
+import { usePlayerStore } from '@/player/runtime/store';
 import { useOnlineStore } from '@/stores/online';
 import { useLayoutStore } from '@/stores/layout';
 import { useFavoritesStore } from '@/stores/favorites';

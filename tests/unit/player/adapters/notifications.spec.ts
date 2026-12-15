@@ -3,7 +3,7 @@ import { createPinia, setActivePinia } from 'pinia';
 import type { Router } from 'vue-router';
 import { openPlayerQueueTarget } from '@/player/adapters/notifications';
 import { ackQueueReveal, queueRevealPending } from '@/lib/player-reveal';
-import { usePlayerStore } from '@/stores/player';
+import { usePlayerStore } from '@/player/runtime/store';
 import type { TrackSnapshot } from '@/types';
 
 const track: TrackSnapshot = {

@@ -23,7 +23,7 @@ import { clipLog } from '@/lib/clip-log';
 import { bufferAheadSeconds } from '@/lib/buffer-ranges';
 import { cacheVideoStreams, getCachedStream, invalidateStream } from '@/lib/stream-url-cache';
 import { useLayoutStore } from '@/stores/layout';
-import { usePlayerStore } from '@/stores/player';
+import { usePlayerStore } from '@/player/runtime/store';
 import { useToastStore } from '@/stores/toast';
 import { useYoutubeStore } from '@/stores/youtube';
 import {

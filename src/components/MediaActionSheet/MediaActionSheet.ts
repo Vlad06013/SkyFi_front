@@ -15,7 +15,7 @@ import { useDevicesStore } from '@/stores/devices';
 import { useFavoritesStore } from '@/stores/favorites';
 import { useFriendsStore, type FriendEntry } from '@/stores/friends';
 import { activateDevice } from '@/player/adapters/ui';
-import { usePlayerStore } from '@/stores/player';
+import { usePlayerStore } from '@/player/runtime/store';
 import { useToastStore } from '@/stores/toast';
 import type { MediaSheet, MenuEntity } from '@/lib/media-menu';
 import type { PlayerDevice } from '@/types';

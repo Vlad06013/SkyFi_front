@@ -9,7 +9,7 @@ import {
 } from '@/player/adapters/media-keys';
 import { useAuthStore } from '@/stores/auth';
 import { useDevicesStore } from '@/stores/devices';
-import { usePlayerStore } from '@/stores/player';
+import { usePlayerStore } from '@/player/runtime/store';
 import type { TrackSnapshot } from '@/types';
 
 vi.mock('@/api/player', () => ({

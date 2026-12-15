@@ -1,6 +1,6 @@
 import type { Router } from 'vue-router';
 import { revealQueue } from '@/lib/player-reveal';
-import { usePlayerStore } from '@/stores/player';
+import { usePlayerStore } from '@/player/runtime/store';
 
 /**
  * Адаптер системных уведомлений (src/player/adapters): тап по пушу или

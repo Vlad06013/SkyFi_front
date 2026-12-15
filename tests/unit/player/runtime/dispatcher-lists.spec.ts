@@ -4,7 +4,7 @@ import { flushPromises } from '@vue/test-utils';
 import { nextTick } from 'vue';
 import * as devicesApi from '@/api/devices';
 import * as favoritesApi from '@/api/favorites';
-import * as libraryCache from '@/lib/library-cache';
+import { db } from '@/lib/library-cache';
 import * as playerApi from '@/api/player';
 import * as queueApi from '@/api/queue';
 import * as searchApi from '@/api/search';
@@ -25,7 +25,7 @@ import { useAuthStore } from '@/stores/auth';
 import { useDevicesStore } from '@/stores/devices';
 import { useFavoritesStore } from '@/stores/favorites';
 import { useOnlineStore } from '@/stores/online';
-import { usePlayerStore } from '@/stores/player';
+import { usePlayerStore } from '@/player/runtime/store';
 import type { PlayerStateView, QueueItem, QueueItemStatus, TrackSnapshot, WaveItem } from '@/types';
 
 vi.mock('@/api/player', () => ({
@@ -432,12 +432,13 @@ describe('runtime/dispatcher: зеркало очереди и контекст�
       play_source: 'favorites',
       version: 1,
     };
-    vi.spyOn(libraryCache, 'loadPlayerCache').mockResolvedValue({
+    vi.spyOn(db.player, 'get').mockResolvedValue({
+      userId: 1,
       state: cachedState,
       queue: [makeItem(4, 1, trackB)],
       contextItems: [trackA, trackC],
     });
-    vi.spyOn(libraryCache, 'savePlayerCache').mockResolvedValue();
+    vi.spyOn(db.player, 'put').mockResolvedValue(1);
 
     const player = usePlayerStore();
     player.bindServerPlayback();

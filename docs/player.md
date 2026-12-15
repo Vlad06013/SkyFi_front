@@ -89,20 +89,26 @@ src/player/
     trace.ts                — трейс command → decision → event
                               (ассертится в тестах, в dev — консоль)
   runtime/                  — приложение вокруг ядра
-    store.ts                — реактивный фасад для UI; на время миграции
-                              держит API нынешнего стора
+    store.ts                — реактивный фасад для UI (usePlayerStore) +
+                              серверная координация команд (/play,
+                              pause/resume, repeat/shuffle/clips)
     source-resolver.ts      — источник звука снапшота: локальный файл →
                               кеш ссылок → get-url (единственное место,
                               знающее про downloads/api/online)
     server-sync.ts          — серверное зеркало: version-gate, слияние
-                              по владению, resync/reconnect, репорт
-                              позиции, активация устройств
+                              по владению, resync/reconnect, нормализация
+                              чужих команд ядру, активация устройств
     session.ts              — офлайн: расхождение с сервером, фолбэк
-                              на скачанное, offline-буфер команд
-    clock.ts                — позиция: якорь, экстраполяция, тикер,
-                              seek с отложенным коммитом
-    clips/                  — клип-режим (дробим сразу: багов плотнее
-                              всего тут)
+                              на скачанное
+    clock.ts                — позиция: якорь, экстраполяция, тикер
+                              репорта, seek с отложенным коммитом
+    context.ts              — материализованный контекст по указателю
+                              (play_source + context_ref) + пагинация
+    queue.ts                — серверная очередь: CRUD, офлайн-добавки
+                              с досылом, дочистка playing_now
+    clips/                  — клип-режим
+      state.ts              — реактивное состояние клипа, качество,
+                              дорожки, инвалидация по смене трека
       resolve.ts            — резолв: /videos/resolve, статусы
                               idle→resolving→ready/unavailable, кеш
                               (clip-resolve-cache), инвалидация по bind/
@@ -117,9 +123,7 @@ src/player/
     wave.ts                 — волна: окно, станции, фидбек
     prefetch.ts             — что греть заранее: соседние stream URL,
                               резолв клипов вперёд, политика hls-warm
-                              (переезд useStreamPrefetch)
     prefs.ts                — громкость/качество клипа + персист
-                              (переезд player-prefs.ts)
     persist.ts              — гидратация/сохранение кеша плеера
   drivers/                  — вывод звука и видео
     types.ts                — PlaybackDriver: prepare/play/pause/seek/
@@ -170,21 +174,21 @@ src/player/
   тонкий фасад. Ядро не включаем раньше выноса офлайн/серверных
   забот — иначе они вернутся в него обратно.
 
-| Сейчас | Куда |
+| Было | Стало |
 |---|---|
-| `lib/playback-engine.ts` | `core/transitions.ts` |
-| `lib/context-resolver.ts` | `core/context.ts` (сетевая обвязка — runtime) |
-| `stores/player.ts` | разбирается: `core/*` + `runtime/*` |
-| `composables/useAudioPlayback.ts` | `drivers/audio/*` + `runtime/source-resolver.ts` |
-| `composables/useVideoPlayback.ts` | `drivers/video/*` + `runtime/clips.ts` |
-| `lib/hls-engine.ts` | `drivers/video/hls-driver.ts` |
-| `lib/media-session.ts`, `lib/media-keys.ts`, `lib/media-unlock.ts` | `adapters/*` |
-| `lib/wave-feedback.ts` + waveApi-обвязка | `runtime/wave.ts` |
-| `lib/player-prefs.ts` | `runtime/prefs.ts` |
-| `lib/clip-resolve-cache.ts`, `lib/hls-warm.ts`, `lib/stream-url-cache.ts`, `lib/own-stream.ts` | `runtime/source-resolver.ts`, `runtime/clips.ts`, `drivers/video/*` |
-| `lib/library-cache.ts` (плеерная часть) | `runtime/persist.ts` |
-| `composables/useStreamPrefetch.ts` | `runtime/prefetch.ts` |
-| `lib/hls-warm.ts` | механизм warm-кеша — `drivers/video/hls-warm.ts`; политика «когда/что греть» — `runtime/prefetch.ts` |
+| `lib/playback-engine.ts` | `core/transitions.ts` (старый удалён) |
+| `lib/context-resolver.ts` | чистые части — `core/context.ts`, состояние/пагинация — `runtime/context.ts`; сетевые функции страниц остаются в `lib/context-resolver.ts` |
+| `stores/player.ts` (2459 строк) | удалён: переходы — `core/*`, фасад и серверная координация — `runtime/store.ts` (~1550 строк) + `runtime/{queue,context,clips/state}.ts` |
+| `composables/useAudioPlayback.ts` | `drivers/audio/*` + `runtime/source-resolver.ts` (старый удалён) |
+| `composables/useVideoPlayback.ts` | `drivers/video/*` + `runtime/clips/*` (старый удалён) |
+| `lib/hls-engine.ts` | `drivers/video/hls-driver.ts` (старый удалён) |
+| `lib/media-session.ts`, `lib/media-keys.ts`, `lib/media-unlock.ts`, `lib/tv-remote.ts`, `lib/open-snapshot.ts` | `adapters/*` (старые удалены) |
+| `lib/wave-feedback.ts` + waveApi-обвязка | `runtime/wave.ts` (старый удалён) |
+| `lib/player-prefs.ts` | `runtime/prefs.ts` (старый удалён) |
+| `lib/clip-resolve-cache.ts`, `lib/stream-url-cache.ts`, `lib/own-stream.ts` | остаются в `lib/` как общие кеши/хранилища (используются также main.ts, stores/auth.ts, страницами); политика — в `runtime/source-resolver.ts`, `runtime/clips/*`, `runtime/prefetch.ts` |
+| `lib/library-cache.ts` (плеерная часть) | `runtime/persist.ts` (схема Dexie едина в `lib/library-cache.ts`) |
+| `composables/useStreamPrefetch.ts` | `runtime/prefetch.ts` (старый удалён) |
+| `lib/hls-warm.ts` | механизм warm-кеша — `drivers/video/hls-warm.ts`; политика «когда/что греть» — `runtime/prefetch.ts` (старый удалён) |
 | `lib/scrub-preview.ts` | остаётся у UI (окошко превью под курсором, к плееру не относится) |
 | `composables/useClipChoices.ts`, `useResolvedClip.ts` | UI-адаптеры над `runtime/clips/` |
 | `lib/buffer-ranges.ts`, `lib/buffer-progress.ts` | остаются в `lib/` (чистые утилиты) |
@@ -516,8 +520,8 @@ tests/e2e/specs/player/     — слой 2: реальный браузер «д
        на моке очереди (`3.mp3`, честные `duration_ms` и эхо `/play`).
        Юниты 883/883, vue-tsc и eslint по изменённым файлам чистые,
        все 5 cypress-спеков плеера зелёные.
-   8d. 🚧 Адаптеры входов (2026-12-14, код + автотесты готовы; ЖДЁТ
-       ручного прогона пользователем). Все 7 файлов src/player/adapters/
+   8d. ✅ Адаптеры входов (2026-12-14, ручной прогон принят 2026-12-15).
+       Все 7 файлов src/player/adapters/
        на месте, старые файлы удалены в том же изменении:
        - Переезд без переписывания (git mv): `lib/media-keys.ts`,
          `lib/media-session.ts`, `lib/media-unlock.ts`, `lib/tv-remote.ts`
@@ -554,10 +558,9 @@ tests/e2e/specs/player/     — слой 2: реальный браузер «д
        спеков плеера зелёные; `auth.cy.ts`, `fixes-auth.cy.ts`,
        `search-details.cy.ts` падают одинаково и на чистом HEAD —
        живой дев-бэк отвечает 422 на GET /user / логин (окружение,
-       не регрессия фронта). **Осталось:** ручной прогон пользователем
-       вместе с 8e (чек-лист ниже).
-   8e. 🚧 Снятие параллельных путей (2026-12-15, код + автотесты готовы;
-       ЖДЁТ ручного прогона пользователем вместе с 8d).
+       не регрессия фронта).
+   8e. ✅ Снятие параллельных путей (2026-12-15, ручной прогон принят
+       2026-12-15 вместе с 8d).
        - Драйверы = исполнители эффектов + эмиттеры фактов. Из
          `useAudioPlayback` и `useVideoPlayback` удалены параллельные
          вотчеры `is_playing` (транспорт), `[position_seconds, mediaSeek]`
@@ -593,7 +596,7 @@ tests/e2e/specs/player/     — слой 2: реальный браузер «д
        E2E `baseline.cy.ts` дополнен шагом чужих команд по сокету
        (пауза на 2 с → resume со seek на 6 с, ассерты до звука).
        Юниты 907/907, vue-tsc и eslint чистые, все 5 cypress-спеков
-       плеера зелёные. **Осталось:** ручной прогон пользователем:
+       плеера зелёные. Чек-лист ручного прогона (пройден 2026-12-15):
        - тапы по спискам (трек/видео/альбом), тоггл по текущему треку;
        - мини-плеер (кнопки, свайпы вперёд/назад) и развёрнутый плеер
          (play/pause, seek драгом, repeat=one, shuffle, очередь);
@@ -605,7 +608,37 @@ tests/e2e/specs/player/     — слой 2: реальный браузер «д
        - TV-пульт (фокус, стрелки влево/вправо — seek с разгоном);
        - второе устройство (пульт): play/pause/seek/next/shuffle/repeat,
          перехват активности туда-обратно.
-9. Схлопывание старого стора, удаление фасадной обвязки.
+9. ✅ Схлопывание старого стора (2026-12-15, инкременты 9a–9d).
+   `src/stores/player.ts` (было 2459 строк) удалён; композиционный корень
+   `src/player/index.ts` (`initPlayer()`) заменил блок сборки в main.ts.
+   - 9a. `src/player/index.ts` (`initPlayer`); снесены мёртвые фолбэки
+     без диспетчера (`offlineNext`/`offlinePrevious` стора, `runAction`,
+     `expandContextFor`, `restartTrack`); `previewNext`/`previewPrevious`
+     зовут чистые `resolveOffline*` из ядра. Тесты стора переведены на
+     боевой диспетчер (`tests/unit/player/test-dispatcher.ts`).
+   - 9b. `runtime/clock.ts` (якорь, экстраполяция, тикер репорта, seek с
+     отложенным коммитом — через `PlayerClockBridge`), `runtime/prefs.ts`
+     (переезд `lib/player-prefs.ts`), `runtime/persist.ts` (плеерная часть
+     `lib/library-cache.ts` + правила гидратации/записи кеша). Спеки:
+     `clock.spec.ts`, `prefs.spec.ts`.
+   - 9c. `runtime/wave.ts` (`lib/wave-feedback.ts` + окно/станции/учёт
+     захода через `WaveRuntimeBridge`), `runtime/prefetch.ts` (переезд
+     `useStreamPrefetch`), `drivers/video/hls-warm.ts` (переезд
+     `lib/hls-warm.ts`). Спеки переехали зеркалом + кейсы моста волны.
+   - 9d. `runtime/clips/state.ts` (`createClipModeState`: refs/мутаторы
+     клипа, качество/дорожки, инвалидация по смене трека),
+     `runtime/queue.ts` (`createPlayerQueue`: CRUD, офлайн-добавки,
+     дочистка playing_now), `runtime/context.ts` (`createPlayerContext`:
+     резолв по указателю, пагинация, токены гонок). Фасад перенесён в
+     `runtime/store.ts` (все импорты `@/stores/player` переключены на
+     `@/player/runtime/store`, старый файл удалён).
+   Итог: юниты 917/917, vue-tsc чисто, eslint по плееру чисто (в src/
+   остаются 3 pre-existing ошибки HEAD в YandexNotice/Chat/Chats), все
+   5 cypress-спеков плеера зелёные. Осознанный остаток: `runtime/store.ts`
+   (~1550 строк) держит серверную координацию команд (`playSnapshot`,
+   `commitTransport`, `commitRestart`, `toggleRepeat/Shuffle/Clips`,
+   десинк-флаги); при следующем касании транспорта можно выделить
+   `runtime/playback.ts`, отдельного big-bang не требуется.
 
 ## Согласовано (2026-12-13)
 

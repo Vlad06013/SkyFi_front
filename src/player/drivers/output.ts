@@ -1,7 +1,7 @@
 import { watch } from 'vue';
 import { getAudioElement } from '@/player/drivers/elements';
 import { snapshotKey } from '@/player/core/transitions';
-import { usePlayerStore } from '@/stores/player';
+import { usePlayerStore } from '@/player/runtime/store';
 import { debugLog } from '@/lib/debug-log';
 
 /**

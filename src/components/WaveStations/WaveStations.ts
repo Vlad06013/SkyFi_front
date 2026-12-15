@@ -6,7 +6,7 @@ import { usePageRefresh } from '@/composables/usePageRefresh';
 import { resolveUrl } from '@/lib/endpoints';
 import { useOnlineStore } from '@/stores/online';
 import { selectWaveStation } from '@/player/adapters/ui';
-import { usePlayerStore } from '@/stores/player';
+import { usePlayerStore } from '@/player/runtime/store';
 import { useYandexStore } from '@/stores/yandex';
 import type { WaveStation, WaveStationsPayload } from '@/types';
 

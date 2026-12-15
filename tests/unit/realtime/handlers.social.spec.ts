@@ -10,7 +10,7 @@ import {
 } from '@/realtime/handlers/social';
 import { useChatsStore } from '@/stores/chats';
 import { useFriendsStore } from '@/stores/friends';
-import { usePlayerStore } from '@/stores/player';
+import { usePlayerStore } from '@/player/runtime/store';
 import { useToastStore } from '@/stores/toast';
 import * as queueApi from '@/api/queue';
 import type { FriendshipPayload } from '@/types';

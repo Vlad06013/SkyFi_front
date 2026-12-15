@@ -7,7 +7,7 @@ import { ApiError } from '@/api/http';
 import { fetchSimilarTracks } from '@/api/tracks';
 import SimilarTracks from '@/components/SimilarTracks/SimilarTracks.vue';
 import { PLAY_SOURCE_SINGLE } from '@/lib/play-sources';
-import { usePlayerStore } from '@/stores/player';
+import { usePlayerStore } from '@/player/runtime/store';
 import { useToastStore } from '@/stores/toast';
 import type { TrackSnapshot, WithFavorite } from '@/types';
 

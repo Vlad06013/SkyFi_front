@@ -19,7 +19,7 @@ import { PLAY_SOURCE_FAVORITES, PLAY_SOURCE_SINGLE, PLAY_SOURCE_UPLOADS } from '
 import { artistsLine, snapshotCover, trackCover } from '@/lib/cover';
 import { fold } from '@/lib/download-search';
 import { resolveUrl } from '@/lib/endpoints';
-import { usePlayerStore } from '@/stores/player';
+import { usePlayerStore } from '@/player/runtime/store';
 import { useFavoritesStore } from '@/stores/favorites';
 import { useUploadsStore } from '@/stores/uploads';
 import { useDownloadsStore } from '@/stores/downloads';

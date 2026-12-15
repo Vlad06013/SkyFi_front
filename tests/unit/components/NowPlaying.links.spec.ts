@@ -4,7 +4,7 @@ import { createPinia, setActivePinia } from 'pinia';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fetchEntityDetails } from '@/api/details';
 import NowPlaying from '@/components/NowPlaying/NowPlaying.vue';
-import { usePlayerStore } from '@/stores/player';
+import { usePlayerStore } from '@/player/runtime/store';
 import { useToastStore } from '@/stores/toast';
 import type { TrackSnapshot } from '@/types';
 

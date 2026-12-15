@@ -2,7 +2,7 @@ import { bufferAheadSeconds } from '@/lib/buffer-ranges';
 import { isLocalPlaybackUrl } from '@/lib/download-files';
 import { getAudioElement } from '@/player/drivers/elements';
 import { useOnlineStore } from '@/stores/online';
-import { usePlayerStore } from '@/stores/player';
+import { usePlayerStore } from '@/player/runtime/store';
 
 /**
  * Аудио-буфер (src/player/drivers/audio): факты о буфере элемента — где

@@ -8,7 +8,7 @@ import { useAppUpdateStore } from '@/stores/app-update';
 import { useLayoutStore } from '@/stores/layout';
 import { bindTvRemote } from '@/player/adapters/tv-remote';
 import { closeExpanded, openExpanded, seek } from '@/player/adapters/ui';
-import { usePlayerStore } from '@/stores/player';
+import { usePlayerStore } from '@/player/runtime/store';
 
 export default defineComponent({
   name: 'TabsLayout',

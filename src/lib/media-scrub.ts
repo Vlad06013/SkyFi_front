@@ -1,4 +1,4 @@
-import { usePlayerStore } from '@/stores/player';
+import { usePlayerStore } from '@/player/runtime/store';
 import { snapshotKey } from '@/player/core/transitions';
 import { seek } from '@/player/adapters/ui';
 

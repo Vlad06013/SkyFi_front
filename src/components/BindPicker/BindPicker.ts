@@ -9,7 +9,7 @@ import { artistsLine, trackCover } from '@/lib/cover';
 import { fold } from '@/lib/download-search';
 import { resolveUrl } from '@/lib/endpoints';
 import { useFavoritesStore } from '@/stores/favorites';
-import { usePlayerStore } from '@/stores/player';
+import { usePlayerStore } from '@/player/runtime/store';
 import { useToastStore } from '@/stores/toast';
 import type { MenuEntity } from '@/lib/media-menu';
 import type { TrackSnapshot, VideoSnapshot } from '@/types';
