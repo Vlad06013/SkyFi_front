@@ -16,8 +16,13 @@ import { recordNetEvent } from '@/lib/net-log';
  * без него мёртвый бэк обнаруживался только таймаутами сокета.
  */
 
-/** Разрыв → офлайн с задержкой: краткий флап WiFi не дёргает плеер. */
+/** Разрыв уже живого сокета → офлайн с задержкой: краткий флап WiFi не дёргает плеер. */
 const OFFLINE_GRACE_MS = 3_000;
+/**
+ * Холодный старт (флаг ещё null): первое падение сокета включает офлайн
+ * целиком через секунду. Connected внутри неё таймер гасит.
+ */
+const COLD_START_OFFLINE_GRACE_MS = 1_000;
 /** Повторный resolveEndpoint (ipify) — не чаще раза в минуту. */
 const RESOLVE_COOLDOWN_MS = 60_000;
 /** Столько сетевых/5xx фейлов подряд при живом сокете = принудительный офлайн. */
@@ -89,10 +94,22 @@ export const useOnlineStore = defineStore('online', () => {
    */
   function scheduleOffline(event: 'disconnect' | 'unavailable' | 'failed', detail = '') {
     if (graceTimer || isOnline.value === false) return;
+    const delay = isOnline.value === null ? COLD_START_OFFLINE_GRACE_MS : OFFLINE_GRACE_MS;
     graceTimer = setTimeout(() => {
       graceTimer = null;
       setOnline(false, event, detail);
-    }, OFFLINE_GRACE_MS);
+    }, delay);
+  }
+
+  /**
+   * Ошибка транспорта до первого connect. Pusher на оборванном рукопожатии
+   * остаётся в connecting и наружу молчит до unavailable; если error всё же
+   * пришёл, холодный грейс стартует с него. На живой сессии не смотрим:
+   * там офлайн решает разрыв с длинным грейсом.
+   */
+  function noteSocketTransportError(detail = '') {
+    if (isOnline.value !== null) return;
+    scheduleOffline('failed', detail);
   }
 
   /** Сокет разорвался (realtime): офлайн после грейса. */
@@ -167,6 +184,7 @@ export const useOnlineStore = defineStore('online', () => {
     probeAtStartup,
     noteSocketConnected,
     noteSocketDisconnected,
+    noteSocketTransportError,
     noteSessionEnded,
     noteSocketFailed,
     setReconnectHandler,

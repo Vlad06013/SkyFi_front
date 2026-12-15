@@ -31,6 +31,7 @@ vi.mock('@/api/http', async (importOriginal) => {
 import { clearNetLog, netLog } from '@/lib/net-log';
 
 const GRACE_MS = 3_000;
+const COLD_GRACE_MS = 1_000;
 
 describe('stores/online — детект на сокете', () => {
   beforeEach(() => {
@@ -167,6 +168,48 @@ describe('stores/online — детект на сокете', () => {
 
     online.noteSessionEnded();
     expect(online.isOnline).toBeNull();
+  });
+
+  it('холодный старт: ошибка транспорта — офлайн через секунду', () => {
+    const online = useOnlineStore();
+
+    online.noteSocketTransportError('websocket closed');
+    expect(online.isOnline).toBeNull();
+
+    vi.advanceTimersByTime(999);
+    expect(online.isOnline).toBeNull();
+    vi.advanceTimersByTime(1);
+    expect(online.isOnline).toBe(false);
+    expect(netLog.value.at(-1)).toMatchObject({ event: 'failed', transition: 'offline' });
+  });
+
+  it('холодный старт: connect внутри короткого грейса отменяет офлайн', () => {
+    const online = useOnlineStore();
+
+    online.noteSocketTransportError();
+    vi.advanceTimersByTime(500);
+    online.noteSocketConnected();
+    vi.advanceTimersByTime(COLD_GRACE_MS * 2);
+    expect(online.isOnline).toBe(true);
+  });
+
+  it('холодный старт: disconnect тоже короткая секунда, не грейс живой сессии', () => {
+    const online = useOnlineStore();
+
+    online.noteSocketDisconnected();
+    vi.advanceTimersByTime(COLD_GRACE_MS - 1);
+    expect(online.isOnline).toBeNull();
+    vi.advanceTimersByTime(1);
+    expect(online.isOnline).toBe(false);
+  });
+
+  it('живая сессия: ошибка транспорта офлайн не планирует', () => {
+    const online = useOnlineStore();
+    online.noteSocketConnected();
+
+    online.noteSocketTransportError('websocket closed');
+    vi.advanceTimersByTime(GRACE_MS * 2);
+    expect(online.isOnline).toBe(true);
   });
 
   it('onOnline: хендлер вызывается на каждый переход в онлайн', () => {

@@ -196,6 +196,20 @@ export function startRealtime(userId: number) {
     status.value = 'offline';
     void online.noteSocketFailed('failed');
   });
+  connection.bind('error', (payload: unknown) => {
+    if (!alive()) return;
+    online.noteSocketTransportError(socketErrorDetail(payload));
+  });
+}
+
+function socketErrorDetail(payload: unknown): string {
+  if (payload instanceof Error) return payload.message;
+  if (typeof payload === 'object' && payload && 'error' in payload) {
+    const error = (payload as { error: unknown }).error;
+    if (error instanceof Error) return error.message;
+    if (typeof error === 'string') return error;
+  }
+  return '';
 }
 
 /** Рестарт соединения (force-offline детектор, смена endpoint уже через watch ниже). */

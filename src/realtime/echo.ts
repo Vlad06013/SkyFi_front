@@ -69,6 +69,11 @@ export function createEcho(): Echo<'reverb'> {
     // успевает в серверный грейс.
     activity_timeout: 15_000,
     pong_timeout: 5_000,
+    // Оборванное рукопожатие (сокет в панели уже finished) pusher не
+    // сообщает, пока не выйдет unavailableTimeout. Дефолт 10 с — холодный
+    // старт с мёртвым бэком столько и «думает». Секунда: живое соединение
+    // успевает сбросить таймер, мёртвое отдаёт unavailable в онлайн-стор.
+    unavailableTimeout: 1_000,
 
     authEndpoint: target.authUrl,
 
