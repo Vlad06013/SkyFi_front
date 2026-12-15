@@ -254,21 +254,29 @@ Sanctum: каждый запрос по токену обновляет его `
 (он же `last_seen_at` устройства в списках) — отдельного
 heartbeat-роута нет.
 
-Потеря активного устройства останавливает воспроизведение:
-у активного нет ни живого сокета (разрыв), ни свежего
-`last_used_at` его токена (порог
-90 с, подстраховка планировщиком раз в минуту) — бэк сам
-ставит стейт в stop (`is_playing: false`, позиция сохраняется),
-обнуляет `active_device_id` и шлёт `playback.state.updated` со
-свежей `version`. Авто-выбора нового активного и
-авто-возобновления нет: play с любого устройства сам делает его
-активным. Признака «активности» у самого устройства нет —
-активное определяется только `active_device_id` состояния.
+Presence — только индикатор доступности устройства: разрыв
+сокета сам по себе состояние плеера не меняет. Если активное
+устройство потеряло presence (нет ни живого сокета, ни свежего
+`last_used_at`; порог 90 с), планировщик раз в минуту ставит
+`is_playing: false`, сохраняет позицию и `active_device_id` и шлёт
+`playback.state.updated` со свежей `version`. Автоматического
+снятия назначения нет: `active_device_id` всегда отдаётся честно —
+даже когда назначенное устройство офлайн; его доступность клиент
+видит в `devices[].is_online`.
+
+Назначение меняется при ручном `activate`, удалении активной
+сессии и в командах воспроизведения: `POST /play` и `POST /resume`
+назначают `origin_device_id` активным, если активного ещё нет
+или оно офлайн. Если активное устройство онлайн, команда с другого
+устройства работает как пульт и активность не перехватывает.
+`GET /player` только читает состояние и ничего не назначает.
+Автоматические вызовы `activate` перед `play`/`resume` не нужны:
+`activate` остаётся только для ручного переключения воспроизведения.
 
 | Метод/путь | Тело → Ответ |
 |---|---|
 | `GET /` | → `{devices: [{device_uuid, name, type, last_seen_at, is_online}]}` — все сессии; автопротухания списка нет, офлайн помечается `is_online` |
-| `PATCH /{device}/activate` (60/мин) | `{origin_device_id, command_id}` → это устройство — активное (играет); `{device}` в пути — `device_uuid` |
+| `PATCH /{device}/activate` (60/мин) | `{origin_device_id, command_id}` → ручное переключение: это устройство — активное; перед `play`/`resume` вызывать не нужно; `{device}` в пути — `device_uuid` |
 | `POST /push-token` (60/мин) | `{device_uuid, fcm_token, push_enabled?}` → `{message, push_enabled}` — привязать FCM-токен к устройству (подключение пушей); `push_enabled=false` — выключить доставку на это устройство (например, ТВ); чужое/несуществующее устройство — 404 |
 | `DELETE /{device}` | тело `{origin_device_id, command_id}` → удалить сессию: устройство и его токен; если она была активной, воспроизведение останавливается; `{device}` в пути — `device_uuid` |
 
@@ -284,8 +292,8 @@ is_playing, repeat_mode: off|one|all, shuffle_enabled,
 clips_enabled, version,
 play_source, previous_play_source, previous_play_source_snapshot|
 null, context_ref|null, shuffle_seed|null,
-active_device_id|null (device_uuid активного устройства),
-devices[] }, queue: QueueItem[] }`.
+active_device_id|null (device_uuid назначенного устройства,
+возвращается и когда оно офлайн), devices[] }, queue: QueueItem[] }`.
 
 `QueueItem`: `{id, player_state_id, added_by_user_id, position,
 status: pending|playing_now|played|skipped, snapshot|null}`.
@@ -591,8 +599,9 @@ YouTube можно вставить и с `resource=yandex_music&type=audio`,
 
 Тело — track-снапшот. Ответ — `{tracks: [TrackSnapshot]}`: подборка
 похожих треков от ресурса-источника (рекомендации отдаёт Яндекс
-Музыка, обычно ~20 снапшотов; пустой список — похожих нет).
-Работает только для `source_type: "yandex_music"`: у других
+Музыка, обычно ~20 снапшотов; пустой список — похожих нет). Каждый
+трек помечается `is_favorite` (единым запросом по тройкам, как в
+поиске). Работает только для `source_type: "yandex_music"`: у других
 источников 422 «Источник не поддерживает похожие треки», Яндекс не
 подключён — 422.
 
@@ -881,7 +890,7 @@ handshake `POST /broadcasting/auth` — путь на корне origin, вне
 
 | Ивент | Каналы | Payload | Когда |
 |---|---|---|---|
-| `playback.state.updated` | User.{id} | `{state, queue, origin_device_id, command_id}` | любая команда плеера, начало сессии (register/login/QR-вход), logout/удаление устройства, стоп при потере активного устройства (presence, см. §4); `state`/`queue` — тот же JSON, что `GET /player` |
+| `playback.state.updated` | User.{id} | `{state, queue, origin_device_id, command_id}` | любая команда плеера, начало сессии (register/login/QR-вход), logout/удаление устройства, стоп при удалении активного устройства и автостоп при потере его presence; `state`/`queue` — тот же JSON, что `GET /player` |
 | `playback.queue.updated` | User.{id} | `{item: Snapshot\|null, origin_device_id, command_id}` | add (item — полный снапшот элемента — тост «добавлено»), remove/reorder (null). Реалтайм-очередь есть только у владельца: экран очереди друга перечитывается через `GET /friends/{user}/queue` при открытии |
 | `playback.wave.updated` | User.{id} | `{origin_device_id, command_id}` | окно волны выросло (холодный старт, догрузка): клиент делает `GET /wave` и заменяет локальную копию, воспроизведение не трогает. Эхо-поля информационные: глушение эха на этот ивент не распространяется — при догрузке из джобы play оба null, и инициатор play тоже обновляет копию |
 | `upload.extract.updated` | User.{id} | `{id, status, progress, message, video, snapshot}` | прогресс «вытащить звук» (§15): та же форма, что `data` у `POST /uploads/extract` и `GET /uploads/extract/{id}`. `snapshot` — трек-загрузка, когда `status=completed`, иначе `null` |
@@ -890,7 +899,7 @@ handshake `POST /broadcasting/auth` — путь на корне origin, вне
 | `friend.online` | User.{id} каждого друга (личный канал) | `{user_id}` | друг вошёл в онлайн (сокет/сессия). Мгновенное обновление is_online в списках и шапке чата |
 | `friend.offline` | User.{id} каждого друга (личный канал) | `{user_id}` | друг офлайн: logout, удаление сессии, разрыв сокета |
 | `playback.device.connected` | User.{id} | `{device, origin_device_id}` | начало сессии (register/login/QR-вход); переход устройства в онлайн по сокету (presence) |
-| `playback.device.changed` | User.{id} | `{device_uuid, origin_device_id}` | смена активного устройства |
+| `playback.device.changed` | User.{id} | `{device_uuid, origin_device_id}` | ручная смена активного устройства через `activate` |
 | `playback.device.disconnected` | User.{id} | `{device_uuid, device_name, origin_device_id, command_id}` | logout; удаление устройства с пульта; устройство офлайн по сокету (разрыв, сразу) |
 | `friendship.request.sent` | получатель | дружба целиком `{id, sender{...}, receiver{...}, status}` | заявка |
 | `friendship.request.accepted` | отправитель | то же | принята |

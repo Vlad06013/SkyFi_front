@@ -142,7 +142,7 @@ describe('realtime/handlers/devices', () => {
     expect(store.devices.map((d) => d.device_uuid)).toEqual([uuid(2)]);
   });
 
-  it('disconnected: удалённое было активным — активного больше нет', () => {
+  it('disconnected: офлайн назначенного устройства не снимает active_device_id', () => {
     const store = useDevicesStore();
     store.loaded = true;
     store.devices = [device(1), device(2)];
@@ -156,7 +156,7 @@ describe('realtime/handlers/devices', () => {
       command_id: null,
     });
 
-    expect(player.state.active_device_id).toBeNull();
+    expect(player.state.active_device_id).toBe(uuid(1));
   });
 
   it('disconnected: удалённое не было активным — стейт плеера не тронут', () => {

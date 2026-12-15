@@ -24,18 +24,16 @@ export function handleDeviceConnected(payload: PlaybackDeviceConnectedPayload) {
   if (isNew) useToastStore().show(payload.device.name, 'новое устройство в сети');
 }
 
-/** playback.device.changed (api.md §17): смена активного устройства — патч стейта плеера. */
+/** playback.device.changed (api.md §17): ручной activate — патч стейта плеера. */
 export function handleDeviceChanged(payload: PlaybackDeviceChangedPayload) {
   if (payload?.device_uuid == null) return;
   applyPlayerActiveDevice(payload.device_uuid);
 }
 
-/** playback.device.disconnected (api.md §17): logout, удаление сессии с пульта или офлайн по сокету (разрыв + грейс). В сторе помечаем офлайн и сверяем список с бэком: удалённая сессия пропадёт. Было активным — активного больше нет. */
+/** playback.device.disconnected (api.md §17): logout, удаление сессии с пульта или офлайн по сокету. Помечаем офлайн и сверяем список: удалённая сессия пропадёт. Назначение active_device_id не снимаем — его меняет стейт плеера. */
 export function handleDeviceDisconnected(payload: PlaybackDeviceDisconnectedPayload) {
   if (payload?.device_uuid == null) return;
   useDevicesStore().applyDisconnected(payload.device_uuid);
-  const player = usePlayerStore();
-  const wasActive = player.state.active_device_id === payload.device_uuid;
-  recordNetEvent('presence', `устройство офлайн: ${payload.device_uuid}${wasActive ? ' (было активным)' : ''}`);
-  if (wasActive) applyPlayerActiveDevice(null);
+  const assigned = usePlayerStore().state.active_device_id === payload.device_uuid;
+  recordNetEvent('presence', `устройство офлайн: ${payload.device_uuid}${assigned ? ' (назначено активным)' : ''}`);
 }

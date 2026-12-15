@@ -45,8 +45,8 @@ export const useDevicesStore = defineStore('devices', () => {
   }
 
   // --- Мутации списка: общие для ответов API и сокет-ивентов playback.device.*
-  // Признака «активности» у устройства нет (api.md §4): активное определяется
-  // только state.active_device_id плеера (stores/player.applyActiveDevice).
+  // Признака «активности» у устройства нет (api.md §4): назначение —
+  // state.active_device_id плеера, в том числе когда это устройство офлайн.
 
   /**
    * Сид без запроса: тот же список сессий приезжает в state.devices ответа

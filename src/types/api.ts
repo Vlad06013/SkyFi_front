@@ -110,7 +110,7 @@ export interface PlayerStateView {
   clips_enabled: boolean;
   /** Opaque-сид детерминированного шаффла: одинаковый порядок на всех устройствах. */
   shuffle_seed: string | null;
-  /** device_uuid активного устройства; null — никто не воспроизводит. */
+  /** device_uuid назначенного устройства (даже офлайн); null — устройство не назначено. */
   active_device_id: string | null;
   devices: PlayerDevice[];
 }

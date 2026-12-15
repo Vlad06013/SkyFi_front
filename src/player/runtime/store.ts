@@ -63,7 +63,6 @@ import {
   applySocketState as applySocketStateSync,
   activateDevice as activateDeviceSync,
   applyActiveDevice as applyActiveDeviceSync,
-  ensureActiveForPlayback as ensureActiveForPlaybackSync,
   getLastPositionPushSeconds,
   initServerSync,
   isServerStateApplied,
@@ -289,10 +288,6 @@ export const usePlayerStore = defineStore('player', () => {
 
   async function activateDevice(deviceUuid: string): Promise<boolean> {
     return activateDeviceSync(deviceUuid);
-  }
-
-  async function ensureActiveForPlayback() {
-    return ensureActiveForPlaybackSync();
   }
 
   function applyActiveDevice(deviceUuid: string | null) {
@@ -594,9 +589,8 @@ export const usePlayerStore = defineStore('player', () => {
     const localSound = isOfflinePlayable(snapshot);
     // Оптимистичный старт: на LTE ответ /play едет секунды, а тап уже выбрал
     // трек. Применяем его сразу (движки параллельно идут за потоком — звук
-    // стартует раньше), при ошибке откатываемся. Пульт не оптимизируем: его
-    // resync/активация ниже переписали бы стейт до ответа дважды. Скачанное
-    // стартует всегда и ДО активации: ждать мёртвый бэк нельзя.
+    // стартует раньше), при ошибке откатываемся. Пульт ждёт ответ.
+    // Скачанное стартует всегда: ждать мёртвый бэк нельзя.
     const optimistic = isActiveDevice.value || localSound;
     const prevState = state.value;
     if (optimistic) {
@@ -611,14 +605,11 @@ export const usePlayerStore = defineStore('player', () => {
       mirrorPlayToCore(snapshot, playbackSource, { ...opts, position: startPosition });
     }
     // Пока синхронизация скачанного летит, локальный транспорт — правда:
-    // resync/само-активация сливают стейт по владению, а не подменяют его
-    // серверным (механика бага 10), иначе force-подмена вернула бы старый трек.
+    // reconnect сливает стейт по владению, а не подменяет его серверным
+    // (механика бага 10), иначе force-подмена вернула бы старый трек.
     if (localSound) markOfflineSession();
-    // «Играть будет это устройство»: без онлайн-активного активируемся сами.
-    if (!isActiveDevice.value) {
-      await ensureActiveForPlayback();
-      if (token !== playToken) return;
-    }
+    // /play сам назначает это устройство, если активного нет или оно офлайн
+    // (api.md §4). Отдельный activate перед командой не шлём.
     // /play стартует трек с 0 и на сервере: housekeeping-broadcast'ы будут
     // нести 0 — позиция наша, слияние по владению, не подмена.
     const prevPush = getLastPositionPushSeconds();
@@ -796,14 +787,7 @@ export const usePlayerStore = defineStore('player', () => {
 
   async function commitTransport(wantPlaying: boolean) {
     if (state.value.is_playing === wantPlaying) return;
-    if (wantPlaying) {
-      unlockMediaPlayback();
-      // Resume = «играть здесь»: без онлайн-активного активируемся сами.
-      if (canCommand.value && !isOfflinePlayback() && !isActiveDevice.value) {
-        await ensureActiveForPlayback();
-        if (state.value.is_playing) return;
-      }
-    }
+    if (wantPlaying) unlockMediaPlayback();
     if (!canCommand.value || isOfflinePlayback()) {
       if (!wantPlaying) cancelPendingSeek();
       // Играть нескачанное в офлайне нечем — иначе «play» без звука,
@@ -1399,25 +1383,6 @@ export const usePlayerStore = defineStore('player', () => {
 
   function bindServerPlayback() {
     const auth = useAuthStore();
-    // Сервер обнуляет active_device_id, когда presence активного протухает
-    // (api.md §4, планировщик раз в минуту): сеть могла задушить heartbeat
-    // на время, а мы остаёмся фактическим активным — звук идёт, а стейт уже
-    // «пульт», движок глушит поток посреди воспроизведения. Возвращаем себе
-    // активность; чужую (другой uuid) не перехватываем — выбор пользователя.
-    let reactivating = false;
-    watch(isActiveDevice, async (active, was) => {
-      if (active || was !== true || reactivating) return;
-      if (!audioPlaying.value || !canCommand.value || isOfflinePlayback()) return;
-      if (state.value.active_device_id != null) return;
-      const uuid = useDevicesStore().myDeviceUuid;
-      if (!uuid) return;
-      reactivating = true;
-      try {
-        await activateDevice(uuid);
-      } finally {
-        reactivating = false;
-      }
-    });
     watch(
       () => [auth.isAuthed, useOnlineStore().isOnline] as const,
       ([authed, online]) => {

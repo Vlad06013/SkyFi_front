@@ -135,9 +135,9 @@ export async function resync(): Promise<void> {
     // последнему репорту. Пульт и холодный старт — полная подмена зеркала.
     const mine = useDevicesStore().myDeviceUuid;
     const stillActive = serverStateApplied && mine != null && payload.state?.active_device_id === mine;
-    // Фактический источник звука держим локальным и когда сервер уже
-    // обнулил active_device_id (presence протухло, пока сеть душила
-    // heartbeat): force-подмена серверным замером отматывала бы песню.
+    // Звук уже идёт на этом устройстве: транспорт локальный. Серверный
+    // замер, в том числе автопауза после потери presence, не отматывает
+    // играющий элемент.
     const playingHere = mine != null && b.isAudioPlaying() && b.canCommand();
     // Офлайн-сессия (играли/паузили без сети): локальный транспорт —
     // правда, серверный стейт протух ещё до офлайна (баг 10).
@@ -198,7 +198,8 @@ export function applyServerStateMerged(payload: PlayerStatePayload): void {
   b.syncContextWithSource();
 }
 
-// --- Активное устройство: активация и авто-активация (api.md §4)
+// --- Активное устройство: ручной activate (api.md §4).
+// play/resume назначают сами, если активного нет или оно офлайн.
 
 /**
  * Активация устройства (api.md §4). Ответ — полный стейт плеера: применяем
@@ -236,26 +237,9 @@ export async function activateDevice(deviceUuid: string): Promise<boolean> {
 }
 
 /**
- * Перед «играй здесь» (/play, resume): активное устройство могло умереть
- * без бродкаста — потерю presence бэк наружу не вещает (api.md §4/§17).
- * Освежаем стейт; онлайн-активного нет — активируемся сами, иначе
- * остаёмся пультом чужого активного устройства.
- */
-export async function ensureActiveForPlayback(): Promise<void> {
-  const b = requireBridge();
-  const devices = useDevicesStore();
-  if (!devices.myDeviceUuid) return;
-  await resync();
-  if (b.isActiveDevice()) return;
-  const active = b.getState().active_device_id;
-  const activeOnline = active != null && b.getState().devices.some((device) => device.device_uuid === active);
-  if (!activeOnline) await activateDevice(devices.myDeviceUuid);
-}
-
-/**
- * Сокет playback.device.changed/disconnected: активное устройство сменилось
- * вне команд плеера — патчим стейт, версию не трогаем (ближайший стейт
- * с бэка перезапишет). Аудио-движок отреагирует вотчером isActiveDevice.
+ * Сокет playback.device.changed: ручная смена активного через activate.
+ * Патчим стейт, версию не трогаем (ближайший стейт с бэка перезапишет).
+ * Аудио-движок отреагирует вотчером isActiveDevice.
  */
 export function applyActiveDevice(deviceUuid: string | null): void {
   const b = requireBridge();

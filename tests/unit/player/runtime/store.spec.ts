@@ -642,25 +642,15 @@ describe('runtime/store: активация устройства', () => {
     expect(playSnapshotMock).toHaveBeenCalledTimes(1);
   });
 
-  it('playSnapshot: онлайн-активного нет — сначала активация, потом /play', async () => {
+  it('playSnapshot: активного нет — /play без предварительной активации', async () => {
     const player = playerWith(null);
-    fetchPlayerStateMock.mockResolvedValue({
-      state: { ...player.state, active_device_id: null, devices: [] },
-      queue: [],
-    } as never);
-    activateDeviceMock.mockResolvedValue({
-      state: { ...player.state, active_device_id: 'uuid-1', devices: [me] },
-      queue: [],
-    } as never);
     playSnapshotMock.mockResolvedValue({ state: { ...player.state }, queue: [] } as never);
 
     await player.playSnapshot(track, 'favorites');
 
-    expect(activateDeviceMock).toHaveBeenCalledWith('uuid-1', expect.anything());
+    expect(activateDeviceMock).not.toHaveBeenCalled();
+    expect(fetchPlayerStateMock).not.toHaveBeenCalled();
     expect(playSnapshotMock).toHaveBeenCalledTimes(1);
-    expect(activateDeviceMock.mock.invocationCallOrder[0]).toBeLessThan(
-      playSnapshotMock.mock.invocationCallOrder[0],
-    );
   });
 
   it('playSnapshot: активно другое онлайн-устройство — остаёмся пультом', async () => {
@@ -703,16 +693,8 @@ describe('runtime/store: активация устройства', () => {
     expect(player.state.current_snapshot).toMatchObject({ source_id: 't9' });
   });
 
-  it('togglePlay (resume): активного нет — активация + resume', async () => {
+  it('togglePlay (resume): активного нет — resume без активации', async () => {
     const player = playerWith(null);
-    fetchPlayerStateMock.mockResolvedValue({
-      state: { ...player.state, active_device_id: null, devices: [] },
-      queue: [],
-    } as never);
-    activateDeviceMock.mockResolvedValue({
-      state: { ...player.state, active_device_id: 'uuid-1', devices: [me] },
-      queue: [],
-    } as never);
     resumePlaybackMock.mockResolvedValue({
       state: { ...player.state, is_playing: true, active_device_id: 'uuid-1', devices: [me] },
       queue: [],
@@ -720,7 +702,8 @@ describe('runtime/store: активация устройства', () => {
 
     await player.togglePlay();
 
-    expect(activateDeviceMock).toHaveBeenCalledWith('uuid-1', expect.anything());
+    expect(activateDeviceMock).not.toHaveBeenCalled();
+    expect(fetchPlayerStateMock).not.toHaveBeenCalled();
     expect(resumePlaybackMock).toHaveBeenCalledTimes(1);
     expect(player.state.is_playing).toBe(true);
   });
