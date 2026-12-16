@@ -17,7 +17,8 @@ html[data-layout='car'] {
   --title-size: 18px;
   --meta-size: 15px;
   --tab-label: 11px;
-  --tab-icon: 22px;
+  --tab-icon: 28px;
+  --arc-icon: 64px;
   --appbar-logo: 26px;
   --hero-name-size: 32px;
   /* Фиксированные 88px на коротком ландшафте залезали на меню. */
@@ -30,8 +31,9 @@ html[data-layout='car'] .sky-shell:not(.is-wave) {
   border-right: 0;
 }
 
+/* Меню — только иконки: подпись на коротком ландшафте съедает высоту. */
 html[data-layout='car'] .tab-label {
-  display: block;
+  display: none;
 }
 
 html[data-layout='car'] .sky-shell:not(.is-wave) .sky-dock {
@@ -50,7 +52,14 @@ html[data-layout='car'] .tab {
 html[data-layout='car'] .tab svg {
   width: var(--tab-icon);
   height: var(--tab-icon);
-  margin-bottom: 2px;
+  margin-bottom: 0;
+}
+
+/* Строка прогресса главной (аудио и видео) — 60px: таскать ползунок
+   пальцем в машине по 5-пиксельной полосе невозможно. */
+html[data-layout='car'] .wave-name .wave-pill,
+html[data-layout='car'] .wave-pill-lane .wave-pill {
+  --play: 60px;
 }
 
 /* Диск отдаёт высоту, кнопка масштабируется токеном. Сцену не клипаем:
@@ -83,8 +92,12 @@ html[data-layout='car'] .wave-controls .fab svg {
   height: 38%;
 }
 
+/* Все строки снапшотов одной высоты: палец попадает в строку с первого
+   раза, список не «дышит» при смене треков. */
 html[data-layout='car'] .track-row,
 html[data-layout='car'] .pl-row {
+  height: 60px;
+  box-sizing: border-box;
   padding: 5px 8px;
   gap: 14px;
 }
@@ -107,18 +120,24 @@ html[data-layout='car'] .track-dur {
   font-size: 15px;
 }
 
+/* Мини-плеер тоньше: обложка 40px и однопиксельные поля вместо 44/8px. */
 html[data-layout='car'] .mini-player {
-  padding: 8px 12px;
+  padding: 4px 10px;
+}
+
+html[data-layout='car'] .mini-player .thumb {
+  width: 40px;
+  height: 40px;
 }
 
 html[data-layout='car'] .mini-player .fab.small {
-  width: 48px;
-  height: 48px;
+  width: 40px;
+  height: 40px;
 }
 
 html[data-layout='car'] .mini-player .fab.small svg {
-  width: 22px;
-  height: 22px;
+  width: 20px;
+  height: 20px;
 }
 
 html[data-layout='car'] .wave-disc.is-idle {
