@@ -17,8 +17,8 @@ html[data-layout='car'] {
   --title-size: 18px;
   --meta-size: 15px;
   --tab-label: 11px;
-  --tab-icon: 28px;
-  --arc-icon: 64px;
+  --tab-icon: 34px;
+  --arc-icon: 80px;
   --appbar-logo: 26px;
   --hero-name-size: 32px;
   /* Фиксированные 88px на коротком ландшафте залезали на меню. */
@@ -41,7 +41,7 @@ html[data-layout='car'] .sky-shell:not(.is-wave) .sky-dock {
 }
 
 html[data-layout='car'] .tabbar {
-  padding: 4px 8px 5px;
+  padding: 8px 10px 10px;
   border-radius: 16px;
 }
 
@@ -60,6 +60,40 @@ html[data-layout='car'] .tab svg {
 html[data-layout='car'] .wave-name .wave-pill,
 html[data-layout='car'] .wave-pill-lane .wave-pill {
   --play: 60px;
+}
+
+html[data-layout='car'] .wave-pill.is-pair {
+  min-height: 60px;
+}
+
+/* Текст в строке прогресса крупнее; в клипе две строки (трек + видео)
+   помещаются в 60px пилюли. Сердечко — крупнее, попасть пальцем. */
+html[data-layout='car'] .wave-pill-text {
+  font-size: 15px;
+}
+
+html[data-layout='car'] .wave-pill-text.is-pair {
+  font-size: 13.5px;
+}
+
+html[data-layout='car'] .wave-pill .icon-btn {
+  flex-basis: 44px;
+  width: 44px;
+  height: 44px;
+}
+
+html[data-layout='car'] .wave-pill .icon-btn svg {
+  width: 24px;
+  height: 24px;
+}
+
+/* Карусель станций: крупнее иконки и подписи. */
+html[data-layout='car'] .wave-arc-name {
+  font-size: 17px;
+}
+
+html[data-layout='car'] .wave-arc.is-stack .wave-arc-name {
+  font-size: 13px;
 }
 
 /* Диск отдаёт высоту, кнопка масштабируется токеном. Сцену не клипаем:
@@ -100,6 +134,7 @@ html[data-layout='car'] .pl-row {
   box-sizing: border-box;
   padding: 5px 8px;
   gap: 14px;
+  margin: 4px 0;
 }
 
 html[data-layout='car'] .track-row .icon-btn,
@@ -185,4 +220,14 @@ html[data-layout='car'] .now-playing .p-actions svg,
 html[data-layout='car'] .now-playing .p-actions .plain svg {
   width: 32px;
   height: 32px;
+}
+
+/* Верхние пилюли (Моё/Поиск) компактнее базового car-размера. */
+html[data-layout='car'] .chip-scroll .chip {
+  font-size: 14px;
+  padding: 5px 12px;
+}
+
+html[data-layout='car'] .chip-scroll .chip-search {
+  padding-inline: 10px;
 }
