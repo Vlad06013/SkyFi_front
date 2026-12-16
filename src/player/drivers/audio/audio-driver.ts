@@ -1,4 +1,5 @@
 import { watch } from 'vue';
+import { isServerUnreachableError } from '@/api/http';
 import { bufferAheadSeconds } from '@/lib/buffer-ranges';
 import { isLocalPlaybackUrl } from '@/lib/download-files';
 import { registerNetActivity } from '@/lib/net-log';
@@ -46,6 +47,9 @@ const localFailed = new Set<string>();
 /** Какая попытка play() ещё актуальна: опоздавший отказ не гасит новый прогрев. */
 let playAttempt = 0;
 
+/** Трек, для которого уже был один ретрай get-url после error элемента. */
+let streamRetriedKey: string | null = null;
+
 /** Позиция старта для ближайшего load(): диспетчер ядра передаёт её явно. */
 let pendingStartPosition: number | null = null;
 
@@ -66,30 +70,49 @@ function mediaVolume(): number {
 }
 
 /**
- * Хвост сетевого потока уже лежит в AudioTrack, сведённый текущей
- * громкостью. Глушить элемент в тот же ход, что и play() следующего,
- * поздно: на волне (длинный буфер, LTE) в момент старта нового слышен
- * кусок предыдущего с той позиции, где переключили, и с той же
- * громкостью. Скачанный файл такого хвоста не держит — в избранном
- * этого нет. Глушим сразу на смене трека, до get-url, и не стартуем
- * следующий, пока устройство не приняло громкость 0.
+ * Хвост потока уже лежит в AudioTrack, сведённый текущей громкостью.
+ * Глушить элемент в тот же ход, что и play() следующего, поздно: в момент
+ * старта нового слышен кусок предыдущего с той позиции, где переключили
+ * (баг 37). То же и у локальных файлов скачанного/избранного: пауза и
+ * remove() играющего на полной громкости элемента дают щелчок/кваканье
+ * (баг 69). Глушим любой исходящий элемент сразу на смене трека, до
+ * get-url, и не стартуем следующий, пока устройство не приняло тишину.
  */
 const DRAIN_MS = import.meta.env.VITEST ? 0 : 180;
+/** Короткое затухание перед нулём: резкий срез mid-peak сам по себе щёлкает. */
+const FADE_MS = import.meta.env.VITEST ? 0 : 40;
 let silencedAt: number | null = null;
+let fadeTimer: number | null = null;
 
-/** У исходящего элемента есть что доглушить: он держал сетевой поток. */
-function hasRemoteTail(el: HTMLAudioElement): boolean {
-  if (!audioElementHeldMedia()) return false;
-  if (!el.currentSrc && !el.hasAttribute('src')) return false;
-  return !isLocalPlaybackUrl(el.currentSrc) && !isLocalPlaybackUrl(el.src);
+function clearFadeTimer(): void {
+  if (fadeTimer != null) {
+    window.clearTimeout(fadeTimer);
+    fadeTimer = null;
+  }
 }
 
-/** Глушение исходящего элемента до подмены src. */
+/** У исходящего элемента есть что доглушить: он держал любой источник (сеть или файл). */
+function hasMediaTail(el: HTMLAudioElement): boolean {
+  if (!audioElementHeldMedia()) return false;
+  return Boolean(el.currentSrc || el.hasAttribute('src'));
+}
+
+/** Глушение исходящего элемента до подмены src (сеть и локальный файл). */
 function silenceOutgoing(el: HTMLAudioElement) {
-  if (!hasRemoteTail(el)) return;
-  el.muted = true;
-  el.volume = 0;
+  if (!hasMediaTail(el)) return;
   if (silencedAt == null) silencedAt = performance.now();
+  if (FADE_MS <= 0 || el.paused || el.volume <= 0) {
+    el.muted = true;
+    el.volume = 0;
+    return;
+  }
+  el.volume = Math.max(0, el.volume * 0.4);
+  clearFadeTimer();
+  fadeTimer = window.setTimeout(() => {
+    fadeTimer = null;
+    el.muted = true;
+    el.volume = 0;
+  }, FADE_MS);
 }
 
 /** Отсрочка с отменой: drain обрывается скипом, не держим старт нового трека. */
@@ -130,6 +153,7 @@ async function commitSource(key: string, url: string, startPosition: number, sig
     return;
   }
   // Раньше нового элемента: вотчер громкости не должен унаследовать ноль.
+  clearFadeTimer();
   silencedAt = null;
   const next = takeElementForSource(mediaVolume());
   bindAudioEvents(next);
@@ -261,6 +285,7 @@ function bindAudioEvents(el: HTMLAudioElement) {
     if (store.effectiveCurrent?.type !== 'track') return;
     debugLog('audio', 'факт playing', { key: snapshotKey(store.effectiveCurrent), at: el.currentTime.toFixed(2) });
     eventSink({ type: 'playing', snapshot: store.effectiveCurrent });
+    streamRetriedKey = null;
     store.setAudioPlaying(true);
     store.setStreamWarming(false);
     store.setPlaybackStalled(false);
@@ -310,12 +335,33 @@ function bindAudioEvents(el: HTMLAudioElement) {
     resumeAt = null;
     debugLog('audio', 'факт error', { code: el.error?.code, src: el.currentSrc.split('?')[0].slice(-60) });
     if (isOwnedBlobUrl(el.src) || isOwnedBlobUrl(el.currentSrc)) releaseOwnedBlob();
-    if (store.effectiveCurrent?.type === 'track') {
-      eventSink({ type: 'error', snapshot: store.effectiveCurrent });
+    const snap = store.effectiveCurrent;
+    if (snap?.type === 'track') {
+      eventSink({ type: 'error', snapshot: snap });
       store.setAudioPlaying(false);
-      invalidateStream(store.effectiveCurrent);
+      invalidateStream(snap);
+      if (useOnlineStore().isOnline === false) {
+        store.continueOfflineDownloads({ force: true });
+        return;
+      }
+      // Сетевой сбой/протухшая подпись CDN онлайн: один повторный get-url
+      // с текущей позиции (как у клипов). Код 3/4 (декодер/формат) — не
+      // признак мёртвой сети, приложение в офлайн из-за него не гоним.
+      const key = snapshotKey(snap);
+      const networkError = el.error?.code === MediaError.MEDIA_ERR_NETWORK;
+      if (store.isActiveDevice && store.state.is_playing && networkError && streamRetriedKey !== key) {
+        streamRetriedKey = key;
+        loadedKey = null;
+        appliedKey = null;
+        pendingStartPosition = el.currentTime;
+        void loadSnapshot(snap);
+        return;
+      }
+      if (store.isActiveDevice && store.state.is_playing && networkError) {
+        useOnlineStore().noteServerUnreachable('ошибка аудиопотока');
+        store.continueOfflineDownloads({ force: true });
+      }
     }
-    if (useOnlineStore().isOnline === false) store.continueOfflineDownloads();
   });
   el.addEventListener('timeupdate', () => {
     if (!live()) return;
@@ -384,6 +430,7 @@ export async function loadSnapshot(snapshot: AnySnapshot | null) {
     // Пауза не останавливает докачку (preload=auto): src снимаем совсем,
     // иначе файл трека тянется в никуда параллельно с HLS клипа.
     if (owned) player.setAudioPlaying(false);
+    clearFadeTimer();
     silencedAt = null;
     if (el.hasAttribute('src')) {
       el.removeAttribute('src');
@@ -392,9 +439,21 @@ export async function loadSnapshot(snapshot: AnySnapshot | null) {
     return;
   }
   const key = snapshotKey(snapshot);
+  // Откат на трек, который уже стоит в элементе (неудачный next в мёртвой
+  // зоне, баг 65): silenceOutgoing успел его заглушить — возвращаем звук.
+  if (key === appliedKey) {
+    if (silencedAt != null) {
+      clearFadeTimer();
+      silencedAt = null;
+      el.muted = false;
+      el.volume = mediaVolume();
+      tryPlay(el);
+    }
+    return;
+  }
   // Бронь до ответа: параллельные вспышки вотчера (несколько апдейтов
   // стейта подряд) с тем же треком не должны дёргать лишний fetch.
-  if (key === appliedKey || key === loadedKey) return;
+  if (key === loadedKey) return;
   loadedKey = key;
   loadAbort?.abort();
   const controller = new AbortController();
@@ -440,11 +499,16 @@ export async function loadSnapshot(snapshot: AnySnapshot | null) {
       debugLog('audio', 'load: скачанный файл не открылся', { key });
     }
     // 'local-broken': скачан, но файл не открылся — движок больше не лезет.
-  } catch {
+  } catch (cause) {
     // Отменён следующим запросом — не ошибка, молча выходим.
     if (controller.signal.aborted) return;
     if (loadedKey === key) loadedKey = null;
-    /* ошибку команды уже показал стор */
+    // get-url упал в мёртвой зоне раньше детекта сокета (баг 65): если /play
+    // по какой-то причине не падал (таймаут длиннее), всё равно уходим в скачанное.
+    if (isServerUnreachableError(cause) && player.isActiveDevice && player.state.is_playing) {
+      useOnlineStore().noteServerUnreachable('get-url');
+      player.continueOfflineDownloads({ force: true });
+    }
   } finally {
     if (loadAbort === controller) loadAbort = null;
   }

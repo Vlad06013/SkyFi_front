@@ -19,7 +19,7 @@ import { useOnlineStore } from '@/stores/online';
 import { usePlayerStore } from '@/player/runtime/store';
 import { useToastStore } from '@/stores/toast';
 import { bindPlayerDispatcher, createDispatcher } from '@/player/runtime/dispatcher';
-import { resetPlayerSession } from '@/player/runtime/session';
+import { resetPlayerSession, shouldResumeWaveAfterCurrent } from '@/player/runtime/session';
 import type { PlaybackDriver } from '@/player/drivers/types';
 import { applyTestPlayerState, bindTestPlayerDispatcher } from '../test-dispatcher';
 import { orderedContext } from '@/player/core/transitions';
@@ -2477,7 +2477,7 @@ describe('runtime/store: офлайн после конца буфера', () =>
     vi.restoreAllMocks();
   });
 
-  it('конец буфера включает первый скачанный трек избранного и не зовёт play', async () => {
+  it('конец буфера включает случайный скачанный трек избранного и не зовёт play', async () => {
     const player = usePlayerStore();
     applyTestPlayerState({ current_snapshot: track, is_playing: true, play_source: 'wave' });
 
@@ -2485,13 +2485,14 @@ describe('runtime/store: офлайн после конца буфера', () =>
     await flushPromises();
 
     expect(playSnapshotMock).not.toHaveBeenCalled();
-    expect(player.state.current_snapshot?.source_id).toBe('dl-1');
+    const firstPick = player.state.current_snapshot?.source_id;
+    expect(['dl-1', 'dl-2']).toContain(firstPick);
     expect(player.state.play_source).toBe('favorites');
     expect(player.state.is_playing).toBe(true);
 
     player.continueOfflineDownloads();
     await flushPromises();
-    expect(player.state.current_snapshot?.source_id).toBe('dl-1');
+    expect(player.state.current_snapshot?.source_id).toBe(firstPick);
   });
 
   it('конец нескачанного трека включает скачанное, даже если ended уже снял play', async () => {
@@ -2506,7 +2507,7 @@ describe('runtime/store: офлайн после конца буфера', () =>
     player.handleTrackEnded();
     await flushPromises();
 
-    expect(player.state.current_snapshot?.source_id).toBe('dl-1');
+    expect(['dl-1', 'dl-2']).toContain(player.state.current_snapshot?.source_id);
     expect(player.state.play_source).toBe('favorites');
     expect(player.state.is_playing).toBe(true);
   });
@@ -2523,10 +2524,11 @@ describe('runtime/store: офлайн после конца буфера', () =>
     );
     applyTestPlayerState({ current_snapshot: track, is_playing: true, play_source: 'wave' });
 
-    expect(player.previewNext?.source_id).toBe('dl-1');
+    // Фолбэк выбирает случайный трек — превью не обещает конкретный.
+    expect(player.previewNext).toBeNull();
     player.skipNext();
     await flushPromises();
-    expect(player.state.current_snapshot?.source_id).toBe('dl-1');
+    expect(['dl-1', 'dl-2', 'wave-2']).toContain(player.state.current_snapshot?.source_id);
     expect(player.state.play_source).toBe('favorites');
     expect(player.state.is_playing).toBe(true);
   });
@@ -2536,7 +2538,7 @@ describe('runtime/store: офлайн после конца буфера', () =>
     player.state = { ...player.state, current_snapshot: track, is_playing: false, play_source: 'wave' };
 
     await player.skipPrevious();
-    expect(player.state.current_snapshot?.source_id).toBe('dl-1');
+    expect(['dl-1', 'dl-2']).toContain(player.state.current_snapshot?.source_id);
     expect(player.state.play_source).toBe('favorites');
   });
 
@@ -2545,7 +2547,7 @@ describe('runtime/store: офлайн после конца буфера', () =>
     player.state = { ...player.state, current_snapshot: track, is_playing: false, play_source: 'wave' };
 
     await player.togglePlay();
-    expect(player.state.current_snapshot?.source_id).toBe('dl-1');
+    expect(['dl-1', 'dl-2']).toContain(player.state.current_snapshot?.source_id);
     expect(player.state.play_source).toBe('favorites');
     expect(useToastStore().toast?.title).not.toBe('Трек не скачан');
   });
@@ -2556,9 +2558,10 @@ describe('runtime/store: офлайн после конца буфера', () =>
     player.continueOfflineDownloads();
     await flushPromises();
 
+    const firstPick = player.state.current_snapshot?.source_id;
     player.handleTrackEnded();
     await flushPromises();
-    expect(player.state.current_snapshot?.source_id).toBe('dl-2');
+    expect(player.state.current_snapshot?.source_id).toBe(firstPick === 'dl-1' ? 'dl-2' : 'dl-1');
 
     const fetchWave = vi.spyOn(waveApi, 'fetchWaveWindow').mockResolvedValue([
       { ...track, played: false },
@@ -2584,6 +2587,54 @@ describe('runtime/store: офлайн после конца буфера', () =>
     expect(player.state.current_snapshot?.source_id).toBe('t1');
   });
 
+  it('мёртвая зона до флага офлайна: сетевой фейл /play нескачанной волны сразу уходит в скачанное (баг 65)', async () => {
+    const player = usePlayerStore();
+    const waveNext: TrackSnapshot = { ...track, source_id: 'wave-2', title: 'следующий в окне' };
+    vi.mocked(favoritesApi.fetchFavorites).mockResolvedValue({
+      tracks: [track, saved, savedNext],
+      videos: [],
+      albums: [],
+      artists: [],
+      playlists: [],
+    } as never);
+    useOnlineStore().isOnline = true;
+    applyTestPlayerState({ current_snapshot: track, is_playing: true, play_source: 'wave', active_device_id: 'uuid-1' });
+    playSnapshotMock.mockResolvedValue({ state: null, queue: [] } as never);
+    await player.playSnapshot(track, 'wave', { contextItems: [track, waveNext] });
+
+    // Сокет ещё считает сеть живой, а бэк уже недостижим.
+    expect(useOnlineStore().isOnline).toBe(true);
+    playSnapshotMock.mockRejectedValue(new ApiError(null, 'network', 'Нет соединения.'));
+
+    await player.skipNext();
+    await flushPromises();
+
+    expect(useOnlineStore().isOnline).toBe(false);
+    expect(player.state.play_source).toBe('favorites');
+    expect(['dl-1', 'dl-2']).toContain(player.state.current_snapshot?.source_id);
+    expect(player.state.is_playing).toBe(true);
+    expect(useToastStore().toast).toBeNull();
+    expect(shouldResumeWaveAfterCurrent()).toBe(true);
+  });
+
+  it('ручной выбор скачанного трека снимает возврат в волну (баг 67)', async () => {
+    const player = usePlayerStore();
+    applyTestPlayerState({ current_snapshot: track, is_playing: true, play_source: 'wave' });
+    player.continueOfflineDownloads();
+    await flushPromises();
+    expect(shouldResumeWaveAfterCurrent()).toBe(true);
+
+    // Пользователь сам открыл список и включил конкретный скачанный трек.
+    await player.playSnapshot(saved, 'favorites');
+    expect(shouldResumeWaveAfterCurrent()).toBe(false);
+
+    const fetchWave = vi.spyOn(waveApi, 'fetchWaveWindow');
+    useOnlineStore().isOnline = true;
+    player.handleTrackEnded();
+    await flushPromises();
+    expect(fetchWave).not.toHaveBeenCalled();
+  });
+
   it('возврат сети посреди скачанного не подменяет трек волной с сервера', async () => {
     const player = usePlayerStore();
     player.state = {
@@ -2596,7 +2647,8 @@ describe('runtime/store: офлайн после конца буфера', () =>
     player.bindServerPlayback();
     player.continueOfflineDownloads();
     await flushPromises();
-    expect(player.state.current_snapshot?.source_id).toBe('dl-1');
+    const picked = player.state.current_snapshot?.source_id;
+    expect(['dl-1', 'dl-2']).toContain(picked);
 
     fetchPlayerStateMock.mockResolvedValue({
       state: {
@@ -2612,7 +2664,7 @@ describe('runtime/store: офлайн после конца буфера', () =>
     useOnlineStore().isOnline = true;
     await flushPromises();
 
-    expect(player.state.current_snapshot?.source_id).toBe('dl-1');
+    expect(player.state.current_snapshot?.source_id).toBe(picked);
     expect(player.state.is_playing).toBe(true);
     expect(player.state.play_source).toBe('favorites');
   });
@@ -2661,7 +2713,7 @@ describe('runtime/store: офлайн после конца буфера', () =>
 
     await player.togglePlay();
 
-    expect(player.state.current_snapshot?.source_id).toBe('dl-1');
+    expect(['dl-1', 'dl-2']).toContain(player.state.current_snapshot?.source_id);
     expect(player.state.play_source).toBe('favorites');
     expect(player.state.is_playing).toBe(true);
   });

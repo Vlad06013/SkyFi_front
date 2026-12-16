@@ -1,3 +1,5 @@
+import { installFakeReverb, stubStartupProbe } from '../../support/player';
+
 /**
  * Переходы по ended решает ядро (8b): очередь из двух треков.
  * Первый трек (1.mp3, ~3.2 с) доигрывает реально до конца → факт ended
@@ -6,9 +8,6 @@
  * Затем seek на хвост второго трека (2.mp3, ~25 с) → ended → ядро берёт
  * последний pending (3.mp3, ~12.8 с). Ассерты: current ядра, потребление
  * queuePending и факт звука output на каждом шаге.
- *
- * Сеть: живой бэк нужен только для стартового зонда онлайна и сокета;
- * все данные плеера и ссылки потоков перехвачены.
  */
 
 const TRACK_A = {
@@ -93,8 +92,10 @@ describe('плеер: ended → ядро ведёт по очереди из д�
     currentSource = 'favorites';
     serverQueue = [queueItem(11, 1, TRACK_B), queueItem(12, 2, TRACK_C)];
 
+    stubStartupProbe();
     cy.intercept({ method: 'GET', url: '**/api/v1/skyfy/**' }, envelope({}));
     cy.intercept({ method: 'POST', url: '**/api/v1/skyfy/**' }, envelope({}));
+    cy.intercept('POST', '**/broadcasting/auth', { auth: 'e2e-auth' });
 
     cy.intercept('GET', '**/yandex-music/auth/device/status', envelope({ status: 'connected', connected: true }));
     cy.intercept('GET', '**/wave/stations', envelope({
@@ -114,7 +115,8 @@ describe('плеер: ended → ядро ведёт по очереди из д�
       req.reply(envelope({ state: playerState({ active_device_id: activeUuid, version }), queue: serverQueue }));
     }).as('activate');
     cy.intercept('POST', '**/player/play', (req) => {
-      const body = req.body as { snapshot?: typeof TRACK_A; playback_source?: string };
+      const body = req.body as { snapshot?: typeof TRACK_A; playback_source?: string; origin_device_id?: string };
+      activeUuid = body.origin_device_id ?? activeUuid;
       const snapshot = body.snapshot ?? TRACK_A;
       // Жизненный цикл очереди (api.md §6): прежний playing_now удаляется,
       // выбранный pending становится playing_now.
@@ -156,7 +158,7 @@ describe('плеер: ended → ядро ведёт по очереди из д�
         }),
       );
     }).as('seek');
-    cy.intercept('GET', '**/favorites', envelope({ tracks: [] })).as('getFavorites');
+    cy.intercept('GET', '**/favorites', envelope({ tracks: [], videos: [], albums: [], artists: [], playlists: [] })).as('getFavorites');
 
     cy.intercept('POST', '**/audio/get-url', (req) => {
       const body = req.body as { source_id?: string };
@@ -166,6 +168,7 @@ describe('плеер: ended → ядро ведёт по очереди из д�
 
     cy.visit('/', {
       onBeforeLoad(win) {
+        installFakeReverb(win);
         win.localStorage.setItem('CapacitorStorage.skyfi.session', JSON.stringify(SESSION));
       },
     });
@@ -211,7 +214,6 @@ describe('плеер: ended → ядро ведёт по очереди из д�
         'favorites',
       );
     });
-    cy.wait('@activate');
     cy.wait('@play');
     cy.wait('@getUrl');
     assertSounding('e2e-queue-a', false);

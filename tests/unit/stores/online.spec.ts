@@ -135,6 +135,30 @@ describe('stores/online — детект на сокете', () => {
     expect(reconnects).toEqual(['restart']);
   });
 
+  it('noteServerUnreachable: сетевой фейл плеера в окне грейса сразу включает офлайн и рестарт сокета (баг 65)', () => {
+    const online = useOnlineStore();
+    const reconnects: string[] = [];
+    online.setReconnectHandler(() => reconnects.push('restart'));
+    online.noteSocketConnected();
+
+    // Сокет ещё жив (или в грейсе разрыва), но команда плеера уже упала по сети.
+    online.noteSocketDisconnected();
+    expect(online.isOnline).toBe(true);
+    online.noteServerUnreachable('play нескачанного');
+
+    expect(online.isOnline).toBe(false);
+    expect(reconnects).toEqual(['restart']);
+    expect(netLog.value.at(-1)).toMatchObject({
+      event: 'force-offline',
+      detail: 'play нескачанного',
+      transition: 'offline',
+    });
+
+    // Поздний грейс разрыва не дёргает повторно.
+    vi.advanceTimersByTime(GRACE_MS * 2);
+    expect(online.isOnline).toBe(false);
+  });
+
   it('успешный ответ сбрасывает серию фейлов', () => {
     const online = useOnlineStore();
     online.noteSocketConnected();

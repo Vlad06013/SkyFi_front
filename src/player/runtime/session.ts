@@ -1,4 +1,5 @@
-import { snapshotKey } from '@/player/core/transitions';
+import { Preferences } from '@capacitor/preferences';
+import { orderedContext, snapshotKey } from '@/player/core/transitions';
 import { debugLog } from '@/lib/debug-log';
 import { useDownloadsStore } from '@/stores/downloads';
 import { useFavoritesStore } from '@/stores/favorites';
@@ -42,11 +43,22 @@ function requireBridge(): SessionBridge | null {
   return bridge;
 }
 
-/** Полный локальный сброс (logout): расхождение, возврат в волну, лок фолбэка. */
+function fallbackStorageKey(userId: number | null): string {
+  return `skyfi.wave-fallback.${userId ?? 0}`;
+}
+
+/**
+ * Полный локальный сброс (logout): расхождение, возврат в волну, лок фолбэка.
+ * Сохранённый на устройстве флаг возврата тоже стираем — чужой сессии он не нужен.
+ */
 export function resetPlayerSession(): void {
   offlineSession = false;
-  resumeWaveAfterCurrent = false;
   fallbackInflight = null;
+  if (resumeWaveAfterCurrent || resumeWaveKey != null) {
+    resumeWaveAfterCurrent = false;
+    resumeWaveKey = null;
+    void Preferences.remove({ key: fallbackStorageKey(fallbackUserId) }).catch(() => undefined);
+  }
 }
 
 // --- Расхождение с сервером (бывший offlineSession стора).
@@ -80,18 +92,58 @@ export function clearOfflineSession(): void {
 // --- Возврат в волну после офлайн-фолбэка (бывший resumeWaveAfterCurrent).
 
 let resumeWaveAfterCurrent = false;
+/** Ключ трека волны, с которого ушли в скачанное (диагностика и будущий резюм). */
+let resumeWaveKey: string | null = null;
+let fallbackUserId: number | null = null;
 
 /**
- * Офлайн-фолбэк доигрывает скачанный трек, а сеть вернулась: после его
- * конца возвращаемся в волну, а не остаёмся в фолбэк-контексте. Флаг
- * держится на одно доигрывание.
+ * Офлайн-фолбэк из волны доигрывает скачанные треки: когда сеть вернулась,
+ * ближайший `ended` возвращает в волну, а не остаётся в фолбэк-контексте.
+ * Флаг персистится на устройстве (баг 67): перезапуск приложения офлайн
+ * не должен терять то, что скачанное включено автоматически из-за обрыва,
+ * а не выбрано пользователем руками.
  */
 export function shouldResumeWaveAfterCurrent(): boolean {
   return resumeWaveAfterCurrent;
 }
 
-export function setResumeWaveAfterCurrent(value: boolean): void {
+export function getResumeWaveKey(): string | null {
+  return resumeWaveKey;
+}
+
+export function setResumeWaveAfterCurrent(value: boolean, waveKey: string | null = resumeWaveKey): void {
+  const nextKey = value ? waveKey : null;
+  if (resumeWaveAfterCurrent === value && resumeWaveKey === nextKey) return;
   resumeWaveAfterCurrent = value;
+  resumeWaveKey = nextKey;
+  const key = fallbackStorageKey(fallbackUserId);
+  debugLog('session', value ? 'возврат в волну после скачанного: ждёт ended' : 'возврат в волну снят', {
+    waveKey: nextKey,
+  });
+  if (value) {
+    void Preferences.set({ key, value: JSON.stringify({ waveKey: nextKey }) }).catch(() => undefined);
+  } else {
+    void Preferences.remove({ key }).catch(() => undefined);
+  }
+}
+
+/** Поднять сохранённый на устройстве флаг возврата в волну (старт сессии). */
+export async function hydratePlayerSession(userId: number | null): Promise<void> {
+  fallbackUserId = userId;
+  try {
+    const { value } = await Preferences.get({ key: fallbackStorageKey(userId) });
+    if (fallbackUserId !== userId) return;
+    if (!value) {
+      resumeWaveAfterCurrent = false;
+      resumeWaveKey = null;
+      return;
+    }
+    const parsed = JSON.parse(value) as { waveKey?: unknown };
+    resumeWaveAfterCurrent = true;
+    resumeWaveKey = typeof parsed.waveKey === 'string' ? parsed.waveKey : null;
+  } catch {
+    /* битая запись — как отсутствие флага */
+  }
 }
 
 // --- Факты офлайна.
@@ -143,16 +195,38 @@ export function downloadedFavorites(): TrackSnapshot[] {
   return result;
 }
 
+/**
+ * Случайный порядок скачанного для автофолбэка (баг 66): каждый обрыв
+ * сети раньше начинал с одного и того же downloaded[0]. Перемешиваем
+ * копию по свежему сиду, не трогая серверный shuffle_enabled; если
+ * первым выпал трек, который только что оборвался, меняем его со
+ * вторым — сразу после обрыва та же песня не перезапускается.
+ */
+export function shuffledFallbackContext(
+  candidates: TrackSnapshot[],
+  current: AnySnapshot | null,
+  seed: string,
+): TrackSnapshot[] {
+  const shuffled = orderedContext(candidates, true, seed) as TrackSnapshot[];
+  if (current && shuffled.length > 1 && snapshotKey(shuffled[0]) === snapshotKey(current)) {
+    [shuffled[0], shuffled[1]] = [shuffled[1], shuffled[0]];
+  }
+  return shuffled;
+}
+
 // --- Фолбэк на скачанное (бывший continueOfflineDownloads стора).
 
 let fallbackInflight: Promise<void> | null = null;
 
 /**
  * Офлайн оборвал поток: буфер текущего трека кончился (или волна не
- * скачана) — включаем скачанное. Гейты: уже играем скачанное из
- * избранного — не трогаем; пауза и не force — не стартуем (срыв буфера
- * посреди паузы сам ничего не включает). Пустой список: ручной вызов
- * тостит, автоматический — снимает залипший is_playing.
+ * скачана) — включаем случайный скачанный трек и строим от него контекст.
+ * Гейты: уже играем скачанное из избранного — не трогаем; осознанная
+ * пауза и не force — не стартуем (срыв буфера посреди паузы сам ничего
+ * не включает; сетевой фейл команды зовёт с force). Уход из волны
+ * запоминаем на устройстве: после доигрывания скачанного при живой сети
+ * вернёмся в волну. Пустой список: ручной вызов тостит, автоматический —
+ * снимает залипший is_playing.
  */
 export function continueOfflineDownloads(opts: { force?: boolean; manual?: boolean } = {}): Promise<void> | null {
   if (!isOfflinePlayback()) return null;
@@ -162,12 +236,11 @@ export function continueOfflineDownloads(opts: { force?: boolean; manual?: boole
   const state = session.getState();
   const current = state.current_snapshot;
   if (current && isOfflinePlayable(current) && state.play_source === 'favorites') return null;
-  // Флаг ставим только после удачной смены трека: прошлый переход его
-  // зажёг и не сменил трек — next/prev/play молча выходили бы навсегда.
-  if (shouldResumeWaveAfterCurrent()) setResumeWaveAfterCurrent(false);
   if (!opts.force && !state.is_playing) return null;
 
   const manual = opts.manual === true;
+  const wasWave = state.play_source === 'wave';
+  const waveKey = wasWave && current ? snapshotKey(current) : null;
   fallbackInflight = (async () => {
     const downloaded = downloadedFavorites();
     if (!downloaded.length || !isOfflinePlayback()) {
@@ -186,15 +259,17 @@ export function continueOfflineDownloads(opts: { force?: boolean; manual?: boole
       }
       return;
     }
-    debugLog('session', 'офлайн-фолбэк: переключение на скачанное', { key: snapshotKey(downloaded[0]), count: downloaded.length });
-    await session.play(downloaded[0], 'favorites', { contextItems: downloaded });
+    const context = shuffledFallbackContext(downloaded, current, crypto.randomUUID());
+    const start = context[0];
+    debugLog('session', 'офлайн-фолбэк: переключение на случайное скачанное', {
+      key: snapshotKey(start),
+      count: context.length,
+      fromWave: wasWave,
+    });
+    await session.play(start, 'favorites', { contextItems: context });
     const landed = session.getState().current_snapshot;
-    if (
-      landed &&
-      snapshotKey(landed) === snapshotKey(downloaded[0]) &&
-      session.getState().play_source === 'favorites'
-    ) {
-      setResumeWaveAfterCurrent(true);
+    if (landed && snapshotKey(landed) === snapshotKey(start) && session.getState().play_source === 'favorites') {
+      if (wasWave) setResumeWaveAfterCurrent(true, waveKey);
     }
   })().finally(() => {
     fallbackInflight = null;

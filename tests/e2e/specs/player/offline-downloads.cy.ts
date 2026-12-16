@@ -9,6 +9,7 @@ import {
   makeTrack,
   outputKey,
   seedDownloadedTrack,
+  stubStartupProbe,
   waitForPlayerBoot,
   type FakeReverbControl,
   type TestTrack,
@@ -68,15 +69,19 @@ describe('плеер: скачанное и офлайн-фолбэк волны
   let serverSource = 'wave';
   let getUrlCalls: string[];
   let favoritesHits: number;
+  /** Одноразовый обрыв следующего /play (мёртвая зона до детекта сокета, баг 65). */
+  let killNextPlay = false;
 
   beforeEach(() => {
     getUrlCalls = [];
     favoritesHits = 0;
+    killNextPlay = false;
     activeUuid = 'unknown-device';
     serverVersion = 1;
     serverCurrent = WAVE_TRACK;
     serverSource = 'wave';
 
+    stubStartupProbe();
     cy.intercept({ method: 'GET', url: '**/api/v1/skyfy/**' }, envelope({}));
     cy.intercept({ method: 'POST', url: '**/api/v1/skyfy/**' }, envelope({}));
     // Handshake приватных каналов живёт вне /api и отвечает сырым {auth}.
@@ -119,7 +124,13 @@ describe('плеер: скачанное и офлайн-фолбэк волны
       req.reply(envelope({ state: playerState(activeUuid, ++serverVersion, serverCurrent, serverSource), queue: [] }));
     }).as('activate');
     cy.intercept('POST', '**/player/play', (req) => {
-      const body = req.body as { snapshot?: TestTrack; playback_source?: string };
+      if (killNextPlay) {
+        killNextPlay = false;
+        req.destroy();
+        return;
+      }
+      const body = req.body as { snapshot?: TestTrack; playback_source?: string; origin_device_id?: string };
+      activeUuid = body.origin_device_id ?? activeUuid;
       serverCurrent = body.snapshot ?? WAVE_TRACK;
       serverSource = body.playback_source ?? 'single';
       req.reply(envelope({ state: playerState(activeUuid, ++serverVersion, serverCurrent, serverSource), queue: [] }));
@@ -200,7 +211,6 @@ describe('плеер: скачанное и офлайн-фолбэк волны
   it('сценарий 2: скачанный трек играет из локального Blob без get-url', () => {
     playOnline(DL_LONG, 'favorites', [DL_SHORT, DL_LONG]);
 
-    cy.wait('@activate');
     cy.wait('@play');
     cy.window().should((win) => {
       assertSounding(win, outputKey(DL_LONG));
@@ -306,13 +316,24 @@ describe('плеер: скачанное и офлайн-фолбэк волны
     });
     cy.get('.offline-banner', { timeout: OFFLINE_BANNER_MS }).should('contain', 'Офлайн-режим');
 
-    // Конец буфера волны включает короткий скачанный (3.2 с) — первый в downloads.
+    // Конец буфера волны включает случайный скачанный (баг 66). Для быстрого
+    // честного ended переключаемся на короткий (3.2 с), если выпал длинный.
     cy.window().then((win) => {
       (win as unknown as { __player: { seek(s: number): void } }).__player.seek(24);
     });
     cy.window().should((win) => {
       const w = win as unknown as { __player: { current: { source_id: string } | null } };
-      expect(w.__player.current?.source_id, 'фолбэк встал на короткий скачанный').to.eq(DL_SHORT.source_id);
+      expect([DL_SHORT.source_id, DL_LONG.source_id], 'фолбэк встал на скачанный').to.include(w.__player.current?.source_id);
+    });
+    cy.window().then((win) => {
+      const player = (win as unknown as {
+        __player: {
+          current: { source_id: string } | null;
+          playSnapshot(t: TestTrack, s: string, o: { rollSeed: boolean }): Promise<void>;
+        };
+      }).__player;
+      if (player.current?.source_id === DL_SHORT.source_id) return;
+      return player.playSnapshot(DL_SHORT, 'favorites', { rollSeed: false });
     });
     // Сразу в начало: пока should() ждёт звук, 3.2 с успевают кончиться.
     cy.window().then((win) => {
@@ -342,6 +363,63 @@ describe('плеер: скачанное и офлайн-фолбэк волны
     cy.window().should((win) => {
       const w = win as unknown as { __player: { state: { play_source: string } } };
       expect(w.__player.state.play_source, 'плеер снова в волне').to.eq('wave');
+    });
+  });
+
+  it('сценарий 1в (баг 65): next в мёртвой зоне до детекта сокета сразу включает скачанное и возвращает в волну', () => {
+    playOnline(WAVE_TRACK, 'wave', [WAVE_TRACK, WAVE_NEXT]);
+    cy.wait('@play');
+    cy.wait('@getUrl');
+    cy.window().should((win) => assertSounding(win, outputKey(WAVE_TRACK)));
+
+    // Радио-глушилка: HTTP уже мёртв (рвём один /play следующего трека), а сокет
+    // ещё числится онлайн. Одновременно паркуем реконнект фейк-сокета.
+    cy.window().then((win) => {
+      killNextPlay = true;
+      (win as unknown as { __fakeReverb: FakeReverbControl }).__fakeReverb.block();
+      (win as unknown as { __player: { skipNext(): void } }).__player.skipNext();
+    });
+    cy.wait('@play');
+
+    // Без отката на прежнюю волну и без стопа: офлайн-фолбэк в случайный скачанный.
+    cy.get('.offline-banner', { timeout: 5_000 }).should('contain', 'Офлайн-режим');
+    cy.window().should((win) => {
+      const w = win as unknown as {
+        __player: { current: { source_id: string } | null; state: { play_source: string; is_playing: boolean } };
+      };
+      expect([DL_SHORT.source_id, DL_LONG.source_id], 'включился скачанный, а не откат на волну').to.include(
+        w.__player.current?.source_id,
+      );
+      expect(w.__player.state.play_source).to.eq('favorites');
+      expect(w.__player.state.is_playing).to.eq(true);
+    });
+
+    cy.window().then((win) => {
+      const player = (win as unknown as {
+        __player: {
+          current: { source_id: string } | null;
+          playSnapshot(t: TestTrack, s: string, o: { rollSeed: boolean }): Promise<void>;
+        };
+      }).__player;
+      if (player.current?.source_id === DL_SHORT.source_id) return;
+      return player.playSnapshot(DL_SHORT, 'favorites', { rollSeed: false });
+    });
+    cy.window().then((win) => {
+      (win as unknown as { __player: { seek(s: number): void } }).__player.seek(0);
+    });
+    cy.window().should((win) => assertSounding(win, outputKey(DL_SHORT)));
+
+    // Сеть появилась: короткий скачанный доигрывает и возвращает в волну.
+    cy.window().then((win) => {
+      (win as unknown as { __player: { seek(s: number): void } }).__player.seek(1);
+      (win as unknown as { __fakeReverb: FakeReverbControl }).__fakeReverb.release();
+    });
+    cy.get('.offline-banner', { timeout: OFFLINE_BANNER_MS }).should('not.exist');
+    cy.wait('@getPlayer');
+    cy.wait('@getWave', { timeout: 12_000 });
+    cy.wait('@play', { timeout: 12_000 }).its('request.body').should((body) => {
+      expect(body.snapshot.source_id).to.eq(WAVE_TRACK.source_id);
+      expect(body.playback_source).to.eq('wave');
     });
   });
 });

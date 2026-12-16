@@ -1,3 +1,5 @@
+import { installFakeReverb, stubStartupProbe } from '../../support/player';
+
 /**
  * Baseline видео «снапшот → клип → кадр» (слой 2): реальный код
  * video-driver/hls-driver гоняет реальный прогрессив-файл из docs/player.md
@@ -60,8 +62,10 @@ describe('плеер: видео-снапшот → живой прогресс�
 
     // Catch-all, как в baseline.cy.ts: фейковый токен на живом бэке дал бы
     // 401 и снёс сессию. Конкретные маршруты ниже перекрывают этот.
+    stubStartupProbe();
     cy.intercept({ method: 'GET', url: '**/api/v1/skyfy/**' }, envelope({}));
     cy.intercept({ method: 'POST', url: '**/api/v1/skyfy/**' }, envelope({}));
+    cy.intercept('POST', '**/broadcasting/auth', { auth: 'e2e-auth' });
 
     // Бутовые справочники.
     cy.intercept('GET', '**/yandex-music/auth/device/status', envelope({ status: 'connected', connected: true }));
@@ -83,6 +87,7 @@ describe('плеер: видео-снапшот → живой прогресс�
       req.reply(envelope({ state: playerState({ active_device_id: activeUuid, version: 2 }), queue: [] }));
     }).as('activate');
     cy.intercept('POST', '**/player/play', (req) => {
+      activeUuid = (req.body as { origin_device_id?: string }).origin_device_id ?? activeUuid;
       req.reply(envelope({ state: playerState({ is_playing: true, active_device_id: activeUuid, version: 3 }), queue: [] }));
     }).as('play');
     // Полная форма избранного: гидрация присваивает каждую секцию как есть
@@ -97,6 +102,7 @@ describe('плеер: видео-снапшот → живой прогресс�
 
     cy.visit('/', {
       onBeforeLoad(win) {
+        installFakeReverb(win);
         win.localStorage.setItem('CapacitorStorage.skyfi.session', JSON.stringify(SESSION));
       },
     });
@@ -110,7 +116,6 @@ describe('плеер: видео-снапшот → живой прогресс�
         'search',
       );
     });
-    cy.wait('@activate');
     cy.wait('@play');
     cy.wait('@getVideoUrl');
 

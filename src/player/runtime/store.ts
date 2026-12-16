@@ -1,6 +1,6 @@
 import { acceptHMRUpdate, defineStore } from 'pinia';
 import { computed, ref, watch } from 'vue';
-import { ApiError, isOfflineError } from '@/api/http';
+import { ApiError, isOfflineError, isServerUnreachableError } from '@/api/http';
 import * as playerApi from '@/api/player';
 import * as waveApi from '@/api/wave';
 import { pendingSnapshots, sortQueue } from '@/player/core/queue';
@@ -73,10 +73,10 @@ import {
 import {
   clearOfflineSession,
   continueOfflineDownloads as continueOfflineDownloadsSession,
+  hydratePlayerSession,
   isOfflinePlayback,
   isOfflinePlayable,
   leavingOfflineWave as leavingOfflineWaveSession,
-  downloadedFavorites as downloadedFavoritesSession,
   markOfflineSession,
   resetPlayerSession,
   setResumeWaveAfterCurrent,
@@ -271,12 +271,8 @@ export const usePlayerStore = defineStore('player', () => {
     toast.show('Нет соединения с сервером', 'команда не выполнена — повторите', true);
   }
 
-  /** Бэк недостижим (обрыв/таймаут/5xx) — не путать с отказом (4xx): скачанное переживает это локально. */
   function isServerUnreachable(cause: unknown): boolean {
-    return (
-      cause instanceof ApiError &&
-      (cause.kind === 'network' || cause.kind === 'offline' || cause.kind === 'server')
-    );
+    return isServerUnreachableError(cause);
   }
 
   async function resync() {
@@ -544,11 +540,23 @@ export const usePlayerStore = defineStore('player', () => {
   async function playSnapshot(
     snapshot: AnySnapshot,
     playbackSource: PlaySource = 'single',
-    opts: { rollSeed?: boolean; contextItems?: AnySnapshot[]; contextRef?: string | null; position?: number } = {},
+    opts: {
+      rollSeed?: boolean;
+      contextItems?: AnySnapshot[];
+      contextRef?: string | null;
+      position?: number;
+      /** Внутренний вызов из автофолбэка скачанного: не сбрасывает флаг возврата в волну. */
+      fromFallback?: boolean;
+    } = {},
   ) {
     // До await: жест тапа ещё жив, иначе play() после get-url браузер глушит.
     unlockMediaPlayback();
     if (isOfflinePlayback() && !isOfflinePlayable(snapshot)) return;
+    // Ручной выбор трека в списке (в том числе скачанного) или вход в волну —
+    // это уже не автофолбэк из-за обрыва: при появлении сети в волну сами не уходим.
+    if (!opts.fromFallback && (playbackSource === 'wave' || opts.rollSeed !== false)) {
+      setResumeWaveAfterCurrent(false);
+    }
     const startPosition = Math.max(0, Math.round(opts.position ?? 0));
     const leaving = state.value.current_snapshot;
     const sameTrack =
@@ -658,7 +666,18 @@ export const usePlayerStore = defineStore('player', () => {
       setLastPositionPushSeconds(prevPush);
       // Мёртвый бэк не откатывает скачанный трек: он играет из файла,
       // а офлайн-сессия сохранит его при reconnect-resync (баги 10/14).
-      if (localSound && isServerUnreachable(cause)) return;
+      if (localSound && isServerUnreachable(cause)) {
+        useOnlineStore().noteServerUnreachable('play скачанного');
+        return;
+      }
+      // Мёртвая зона до детекта сокета (баг 65): нескачанный трек не смог
+      // стартовать по сети. Откат на прежний нескачанный трек волны всё равно
+      // молчит — сразу уходим в скачанное вместо стопа на откате.
+      if (optimistic && isActiveDevice.value && isServerUnreachable(cause)) {
+        useOnlineStore().noteServerUnreachable('play нескачанного');
+        markOfflineSession();
+        if (continueOfflineDownloadsSession({ force: true })) return;
+      }
       if (optimistic) {
         state.value = prevState;
         anchorPosition();
@@ -833,6 +852,9 @@ export const usePlayerStore = defineStore('player', () => {
           markOfflineSession();
           return;
         }
+        if (wantPlaying && isActiveDevice.value && isOfflinePlayback()) {
+          if (continueOfflineDownloadsSession({ force: true })) return;
+        }
         state.value = {
           ...state.value,
           is_playing: wasPlaying,
@@ -845,13 +867,17 @@ export const usePlayerStore = defineStore('player', () => {
       applyServerState(payload, { force: true });
     } catch (cause) {
       setLastPositionPushSeconds(prevPush);
-      if (
-        state.value.current_snapshot &&
-        isOfflinePlayable(state.value.current_snapshot) &&
-        isServerUnreachable(cause)
-      ) {
-        markOfflineSession();
-        return;
+      if (isServerUnreachable(cause)) {
+        if (state.value.current_snapshot && isOfflinePlayable(state.value.current_snapshot)) {
+          useOnlineStore().noteServerUnreachable('транспорт скачанного');
+          markOfflineSession();
+          return;
+        }
+        if (wantPlaying && isActiveDevice.value) {
+          useOnlineStore().noteServerUnreachable('resume нескачанного');
+          markOfflineSession();
+          if (continueOfflineDownloadsSession({ force: true })) return;
+        }
       }
       state.value = {
         ...state.value,
@@ -1111,14 +1137,16 @@ export const usePlayerStore = defineStore('player', () => {
     current.value?.artists.map((a) => a.name).join(', ') ?? '',
   );
   const previewNext = computed<AnySnapshot | null>(() => {
-    if (leavingOfflineWaveSession()) return downloadedFavoritesSession()[0] ?? null;
+    // При уходе из нескачанной волны фолбэк выбирает случайный скачанный трек:
+    // показывать первый из списка в превью было бы обещанием не того трека.
+    if (leavingOfflineWaveSession()) return null;
     const action = isOfflinePlayback()
       ? resolveOfflineNext(engineContext(), 'manual', isOfflinePlayable, () => crypto.randomUUID()).action
       : resolveNext(engineContext(), 'manual');
     return action.action === 'play' ? action.snapshot : null;
   });
   const previewPrevious = computed<AnySnapshot | null>(() => {
-    if (leavingOfflineWaveSession()) return downloadedFavoritesSession()[0] ?? null;
+    if (leavingOfflineWaveSession()) return null;
     const action = isOfflinePlayback()
       ? resolveOfflinePrevious(engineContext(), SKIP_RESTART_AFTER, isOfflinePlayable)
       : resolvePrevious(engineContext(), SKIP_RESTART_AFTER);
@@ -1319,7 +1347,7 @@ export const usePlayerStore = defineStore('player', () => {
   // обратную связь (play/стейт/правки) она получает через этот мост.
   initPlayerSession({
     play: (snapshot, source, opts) =>
-      playSnapshot(snapshot, source, { contextItems: opts?.contextItems }),
+      playSnapshot(snapshot, source, { contextItems: opts?.contextItems, fromFallback: true }),
     getState: () => state.value,
     patchState: (patch) => {
       const transportChanged = patch.is_playing !== undefined && patch.is_playing !== state.value.is_playing;
@@ -1395,7 +1423,9 @@ export const usePlayerStore = defineStore('player', () => {
           });
           const userId = auth.user?.id;
           void (async () => {
-            if (userId) await hydratePlayerCache(userId);
+            if (userId) {
+              await Promise.all([hydratePlayerCache(userId), hydratePlayerSession(userId)]);
+            }
             if (!useAuthStore().isAuthed) return;
             markPlayerPersistReady();
             if (online !== true) return;

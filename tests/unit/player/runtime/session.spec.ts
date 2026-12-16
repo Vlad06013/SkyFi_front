@@ -1,14 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { Preferences } from '@capacitor/preferences';
 import {
   clearOfflineSession,
   continueOfflineDownloads,
   downloadedFavorites,
+  hydratePlayerSession,
   initPlayerSession,
   isOfflinePlayable,
   isOfflineSession,
   leavingOfflineWave,
   markOfflineSession,
   resetPlayerSession,
+  setResumeWaveAfterCurrent,
   shouldResumeWaveAfterCurrent,
   type SessionBridge,
 } from '@/player/runtime/session';
@@ -22,6 +25,13 @@ vi.mock('@/stores/online', () => ({ useOnlineStore: vi.fn() }));
 vi.mock('@/stores/downloads', () => ({ useDownloadsStore: vi.fn() }));
 vi.mock('@/stores/favorites', () => ({ useFavoritesStore: vi.fn() }));
 vi.mock('@/stores/toast', () => ({ useToastStore: vi.fn() }));
+vi.mock('@capacitor/preferences', () => ({
+  Preferences: {
+    get: vi.fn(async () => ({ value: null })),
+    set: vi.fn(async () => undefined),
+    remove: vi.fn(async () => undefined),
+  },
+}));
 
 const onlineMock = vi.mocked(useOnlineStore);
 const downloadsMock = vi.mocked(useDownloadsStore);
@@ -173,23 +183,42 @@ describe('continueOfflineDownloads', () => {
     expect(bridge.play).not.toHaveBeenCalled();
   });
 
-  it('force: играет первого кандидата из избранного со списком контекста', async () => {
-    const a = track('a');
-    const b = track('b');
-    mockWorld({ online: false, downloaded: [a, b] });
+  it('force: играет случайного кандидата и строит от него перемешанный контекст (баг 66)', async () => {
+    const candidates = [track('a'), track('b'), track('c'), track('d')];
+    mockWorld({ online: false, downloaded: candidates });
     const { bridge, state } = mockBridge();
     state.current_snapshot = track('w1');
     state.play_source = 'wave';
     const pending = continueOfflineDownloads({ force: true });
     expect(pending).not.toBeNull();
     await pending;
-    expect(bridge.play).toHaveBeenCalledWith(a, 'favorites', { contextItems: [a, b] });
+    expect(bridge.play).toHaveBeenCalledTimes(1);
+    const [start, source, opts] = vi.mocked(bridge.play).mock.calls[0];
+    expect(candidates.map((item) => item.source_id)).toContain(start.source_id);
+    expect(source).toBe('favorites');
+    expect(opts?.contextItems?.[0]).toBe(start);
+    expect(opts?.contextItems?.map((item) => item.source_id).sort()).toEqual(['a', 'b', 'c', 'd']);
   });
 
-  it('успешный фолбэк ставит флаг возврата в волну', async () => {
+  it('разные сиды дают разный порядок, а текущий оборванный трек не повторяется первым', async () => {
+    const candidates = [track('a'), track('b'), track('c'), track('d')];
+    const { shuffledFallbackContext } = await import('@/player/runtime/session');
+    const first = shuffledFallbackContext(candidates, track('w1'), 'seed-1');
+    const second = shuffledFallbackContext(candidates, track('w1'), 'seed-2');
+    expect(first.map((item) => item.source_id)).not.toEqual(second.map((item) => item.source_id));
+    for (const seed of ['s1', 's2', 's3', 's4', 's5']) {
+      const ordered = shuffledFallbackContext(candidates, track('a'), seed);
+      expect(ordered[0].source_id).not.toBe('a');
+      expect(ordered).toHaveLength(4);
+    }
+  });
+
+  it('успешный фолбэк из волны ставит и персистит флаг возврата в волну (баг 67)', async () => {
     const a = track('a');
     mockWorld({ online: false, downloaded: [a] });
     const { bridge, state } = mockBridge();
+    state.current_snapshot = track('w1');
+    state.play_source = 'wave';
     // play имитирует реальный стор: трек приземлился.
     bridge.play = vi.fn().mockImplementation(async () => {
       state.current_snapshot = a;
@@ -197,6 +226,31 @@ describe('continueOfflineDownloads', () => {
     }) as never;
     await continueOfflineDownloads({ force: true });
     expect(shouldResumeWaveAfterCurrent()).toBe(true);
+    expect(Preferences.set).toHaveBeenCalledWith({
+      key: 'skyfi.wave-fallback.0',
+      value: JSON.stringify({ waveKey: 'yandex_music:w1' }),
+    });
+  });
+
+  it('флаг возврата переживает перезапуск (гидратация из Preferences) и снимается вручную', async () => {
+    vi.mocked(Preferences.get).mockResolvedValueOnce({
+      value: JSON.stringify({ waveKey: 'yandex_music:w9' }),
+    });
+    await hydratePlayerSession(7);
+    expect(shouldResumeWaveAfterCurrent()).toBe(true);
+    expect(Preferences.get).toHaveBeenCalledWith({ key: 'skyfi.wave-fallback.7' });
+
+    setResumeWaveAfterCurrent(false);
+    expect(shouldResumeWaveAfterCurrent()).toBe(false);
+    expect(Preferences.remove).toHaveBeenCalledWith({ key: 'skyfi.wave-fallback.7' });
+  });
+
+  it('resetPlayerSession стирает сохранённый флаг у пользователя, который был в сессии', async () => {
+    await hydratePlayerSession(42);
+    setResumeWaveAfterCurrent(true, 'yandex_music:w1');
+    resetPlayerSession();
+    expect(shouldResumeWaveAfterCurrent()).toBe(false);
+    expect(Preferences.remove).toHaveBeenCalledWith({ key: 'skyfi.wave-fallback.42' });
   });
 
   it('кандидатов нет: авто-вызов снимает залипший is_playing', async () => {

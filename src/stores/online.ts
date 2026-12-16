@@ -154,6 +154,22 @@ export const useOnlineStore = defineStore('online', () => {
     consecutiveFails = 0;
   }
 
+  /**
+   * Плеер поймал сетевой/5xx фейл команды или потока в окне, пока сокет
+   * ещё не объявил офлайн (грейс 3 с или half-open TCP в глушилке).
+   * Ждать серию фейлов и таймаут сокета нельзя: активное устройство уже
+   * не может играть — сразу переводим в офлайн и перезапускаем сокет.
+   */
+  function noteServerUnreachable(detail = '') {
+    consecutiveFails = 0;
+    if (graceTimer) {
+      clearTimeout(graceTimer);
+      graceTimer = null;
+    }
+    if (isOnline.value !== false) setOnline(false, 'force-offline', detail || 'плеер: сервер недоступен');
+    reconnectHandler?.();
+  }
+
   function noteHttpFail() {
     if (!socketConnected) return; // офлайн уже по сокету, счётчик не нужен
     consecutiveFails += 1;
@@ -187,6 +203,7 @@ export const useOnlineStore = defineStore('online', () => {
     noteSocketTransportError,
     noteSessionEnded,
     noteSocketFailed,
+    noteServerUnreachable,
     setReconnectHandler,
     onOnline,
   };

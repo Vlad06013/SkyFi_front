@@ -30,6 +30,20 @@ export function envelope(data: unknown) {
   return { errors: null, data, pagination: null };
 }
 
+/**
+ * Стартовый зонд живости бэка (`stores/online.probeAtStartup`, баг 14)
+ * ходит fetch'ем на корень `activeOrigin()` мимо `/api/v1/...`: с https
+ * dev-сервера это mixed-content/живой бэк, и зонд сразу ронял e2e в офлайн.
+ * Отвечаем 200 на корень чужого origin, запросы к самому dev-серверу не трогаем.
+ */
+export function stubStartupProbe(): void {
+  const devOrigin = new URL(Cypress.config('baseUrl')).origin;
+  cy.intercept('GET', /^https?:\/\/[^/?#]+\/?$/, (req) => {
+    if (req.url.startsWith(devOrigin)) return;
+    req.reply({ statusCode: 200, body: 'ok' });
+  });
+}
+
 export function makeTrack(sourceId: string, durationMs: number, title = sourceId): TestTrack {
   return {
     type: 'track',

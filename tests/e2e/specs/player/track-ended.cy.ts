@@ -1,12 +1,11 @@
+import { installFakeReverb, stubStartupProbe } from '../../support/player';
+
 /**
  * Автопереход по естественному концу трека (7d): реальный файл играет до
  * конца, факт ended с элемента доходит до диспетчера ядра и уходит в стор
  * через onCommand — стор решает переход (здесь: фолбэк в избранное, оно
  * пустое → тост). Мокается только координация с бэком и ссылка потока;
  * файл 1.mp3 (~3.2 с) доигрывает реально.
- *
- * Сеть: как в baseline.cy.ts, живой бэк нужен для стартового зонда
- * онлайна и сокета; все данные плеера перехвачены.
  */
 
 const TRACK = {
@@ -63,8 +62,10 @@ describe('плеер: естественный конец трека (ended → 
     // Catch-all под API: фейковый токен на живом бэке дал бы 401, а любой
     // 401 с токеном сносит сессию (onUnauthorized). Конкретные маршруты
     // ниже перекрывают этот: Cypress матчит перехваты в обратном порядке.
+    stubStartupProbe();
     cy.intercept({ method: 'GET', url: '**/api/v1/skyfy/**' }, envelope({}));
     cy.intercept({ method: 'POST', url: '**/api/v1/skyfy/**' }, envelope({}));
+    cy.intercept('POST', '**/broadcasting/auth', { auth: 'e2e-auth' });
 
     // Бутовые справочники (главная спрашивает при входе).
     cy.intercept('GET', '**/yandex-music/auth/device/status', envelope({ status: 'connected', connected: true }));
@@ -86,10 +87,11 @@ describe('плеер: естественный конец трека (ended → 
       req.reply(envelope({ state: playerState({ active_device_id: activeUuid, version: 2 }), queue: [] }));
     }).as('activate');
     cy.intercept('POST', '**/player/play', (req) => {
+      activeUuid = (req.body as { origin_device_id?: string }).origin_device_id ?? activeUuid;
       req.reply(envelope({ state: playerState({ is_playing: true, active_device_id: activeUuid, version: 3 }), queue: [] }));
     }).as('play');
     // Избранное пустое: ended с пустым контекстом уходит в фолбэк и тостит.
-    cy.intercept('GET', '**/favorites', envelope({ tracks: [] })).as('getFavorites');
+    cy.intercept('GET', '**/favorites', envelope({ tracks: [], videos: [], albums: [], artists: [], playlists: [] })).as('getFavorites');
 
     // Поток: короткий реальный файл — успевает доиграть за тест.
     cy.intercept('POST', '**/audio/get-url', (req) => {
@@ -98,6 +100,7 @@ describe('плеер: естественный конец трека (ended → 
 
     cy.visit('/', {
       onBeforeLoad(win) {
+        installFakeReverb(win);
         win.localStorage.setItem('CapacitorStorage.skyfi.session', JSON.stringify(SESSION));
       },
     });
@@ -111,7 +114,6 @@ describe('плеер: естественный конец трека (ended → 
         'favorites',
       );
     });
-    cy.wait('@activate');
     cy.wait('@play');
     cy.wait('@getUrl');
 

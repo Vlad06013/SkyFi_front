@@ -5,6 +5,7 @@ import {
   installFakeReverb,
   makeTrack,
   outputKey,
+  stubStartupProbe,
   waitForPlayerBoot,
   type FakeReverbControl,
   type TestTrack,
@@ -105,6 +106,7 @@ describe('плеер: переходы по реальным файлам', () =
     serverPlaying = false;
     serverPosition = 0;
 
+    stubStartupProbe();
     cy.intercept({ method: 'GET', url: '**/api/v1/skyfy/**' }, envelope({}));
     cy.intercept({ method: 'POST', url: '**/api/v1/skyfy/**' }, envelope({}));
     cy.intercept({ method: 'PATCH', url: '**/api/v1/skyfy/**' }, envelope({}));
@@ -144,7 +146,8 @@ describe('плеер: переходы по реальным файлам', () =
       req.reply(replyState());
     }).as('activate');
     cy.intercept('POST', '**/player/play', (req) => {
-      const body = req.body as { snapshot?: TestTrack; playback_source?: string; context_ref?: string | null };
+      const body = req.body as { snapshot?: TestTrack; playback_source?: string; context_ref?: string | null; origin_device_id?: string };
+      activeUuid = body.origin_device_id ?? activeUuid;
       serverCurrent = body.snapshot ?? T1;
       serverSource = body.playback_source ?? 'single';
       if ('context_ref' in (req.body as object)) serverContextRef = body.context_ref ?? null;
@@ -206,7 +209,6 @@ describe('плеер: переходы по реальным файлам', () =
 
   it('сценарий 3: next внутри списка и у края уходит в избранное, а не на первый трек', () => {
     playInContext(T1);
-    cy.wait('@activate');
     cy.wait('@play');
     cy.wait('@getUrl');
     cy.window().should((win) => assertSounding(win, outputKey(T1)));
@@ -234,7 +236,6 @@ describe('плеер: переходы по реальным файлам', () =
 
   it('сценарий 3: prev дальше 3 с рестартит трек, у начала — переходит назад', () => {
     playInContext(T2);
-    cy.wait('@activate');
     cy.wait('@play');
     cy.window().should((win) => assertSounding(win, outputKey(T2)));
 
@@ -272,7 +273,6 @@ describe('плеер: переходы по реальным файлам', () =
     });
 
     playInContext(T1);
-    cy.wait('@activate');
     cy.wait('@play');
     cy.window().should((win) => {
       assertSounding(win, outputKey(T1));
@@ -291,7 +291,6 @@ describe('плеер: переходы по реальным файлам', () =
 
   it('сценарий 3: 1.mp3 доигрывает сам и включает следующий трек, без seek', () => {
     playInContext(T1);
-    cy.wait('@activate');
     cy.wait('@play');
     cy.window().should((win) => assertSounding(win, outputKey(T1)));
 
@@ -309,7 +308,6 @@ describe('плеер: переходы по реальным файлам', () =
 
   it('сценарий 4: два быстрых next подряд — картинка и звук на последнем треке', () => {
     playInContext(T1);
-    cy.wait('@activate');
     cy.wait('@play');
     cy.window().should((win) => assertSounding(win, outputKey(T1)));
 

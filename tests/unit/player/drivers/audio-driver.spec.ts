@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { flushPromises } from '@vue/test-utils';
 import { fetchAudioUrl } from '@/api/audio';
+import { ApiError } from '@/api/http';
 import { createAudioDriver, setAudioDriverEvents, useAudioPlayback } from '@/player/drivers/audio/audio-driver';
 import { getAudioElement } from '@/player/drivers/elements';
 import { bindPlayerDispatcher } from '@/player/runtime/dispatcher';
@@ -246,6 +247,100 @@ describe('player/drivers/audio-driver', () => {
     await flushPromises();
 
     expect(fallback).toHaveBeenCalledTimes(1);
+  });
+
+  it('мёртвая зона (баг 65): get-url падает по сети до флага офлайна → force-фолбэк в скачанное', async () => {
+    const player = usePlayerStore();
+    useAudioPlayback();
+    fetchAudioUrlMock.mockRejectedValue(new ApiError(null, 'network', 'Нет соединения.'));
+    const fallback = vi.spyOn(player, 'continueOfflineDownloads').mockResolvedValue(undefined);
+
+    player.state = {
+      ...player.state,
+      current_snapshot: trackA,
+      is_playing: true,
+      active_device_id: 'uuid-1',
+      play_source: 'wave',
+    };
+    await flushPromises();
+
+    expect(useOnlineStore().isOnline).toBe(false);
+    expect(fallback).toHaveBeenCalledWith({ force: true });
+  });
+
+  it('мёртвая зона (баг 65): откат на appliedKey снимает глушение silenceOutgoing', async () => {
+    const player = usePlayerStore();
+    useAudioPlayback();
+    let rejectB: ((cause: unknown) => void) | null = null;
+    fetchAudioUrlMock.mockImplementation(async (snapshot) => {
+      if (snapshot.source_id === 'b2') {
+        return new Promise((_resolve, reject) => {
+          rejectB = reject;
+        });
+      }
+      return { url: `http://stream.example/${snapshot.source_id}.mp3`, ttlSec: 600 };
+    });
+    // Фолбэк мокаем пустышкой: смоделируем откат стора на прежний трек сами.
+    vi.spyOn(player, 'continueOfflineDownloads').mockResolvedValue(undefined);
+
+    player.state = {
+      ...player.state,
+      current_snapshot: trackA,
+      is_playing: true,
+      active_device_id: 'uuid-1',
+    };
+    await flushPromises();
+    const el = getAudioElement()!;
+    expect(el.muted).toBe(false);
+    expect(el.volume).toBeCloseTo(0.72, 2);
+
+    player.state = { ...player.state, current_snapshot: trackB };
+    await flushPromises();
+    expect(el.muted).toBe(true);
+    expect(el.volume).toBe(0);
+
+    // Стор откатил состояние на трек A, который всё ещё стоит в элементе.
+    useOnlineStore().isOnline = true;
+    player.state = { ...player.state, current_snapshot: trackA, is_playing: true };
+    await flushPromises();
+    rejectB?.(new ApiError(null, 'network', 'Нет соединения.'));
+    await flushPromises();
+
+    expect(getAudioElement()).toBe(el);
+    expect(el.muted).toBe(false);
+    expect(el.volume).toBeCloseTo(0.72, 2);
+  });
+
+  it('кряканье (баг 69): переход с локального файла тоже глушит исходящий элемент', async () => {
+    const player = usePlayerStore();
+    useAudioPlayback();
+    const localA = 'http://localhost/_capacitor_file_/a.mp3';
+    const localB = 'http://localhost/_capacitor_file_/b.mp3';
+    const playableSpy = vi.spyOn(await import('@/lib/download-files'), 'isLocalPlaybackUrl')
+      .mockImplementation((url) => url === localA || url === localB);
+    fetchAudioUrlMock
+      .mockResolvedValueOnce({ url: localA, ttlSec: 600 })
+      .mockResolvedValueOnce({ url: localB, ttlSec: 600 });
+
+    player.state = {
+      ...player.state,
+      current_snapshot: trackA,
+      is_playing: true,
+      active_device_id: 'uuid-1',
+    };
+    await flushPromises();
+    const first = getAudioElement()!;
+    expect(first.muted).toBe(false);
+
+    player.state = { ...player.state, current_snapshot: trackB };
+    await flushPromises();
+
+    const second = getAudioElement()!;
+    expect(second).not.toBe(first);
+    expect(second.src).toBe(localB);
+    expect(first.muted).toBe(true);
+    expect(first.volume).toBe(0);
+    playableSpy.mockRestore();
   });
 
   it('driver.play/pause: приказы ядра управляют элементом без вотчера is_playing', async () => {

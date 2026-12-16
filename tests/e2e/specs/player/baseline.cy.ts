@@ -1,11 +1,10 @@
+import { installFakeReverb, stubStartupProbe } from '../../support/player';
+
 /**
  * Baseline плеера «тап → звук» (слой 2): реальный код плеера гоняет
  * реальный mp3. Мокается только координация с бэком (стейт, команды)
  * и ссылка потока — на test_audio/1.mp3. Зелёный эталон: дальше тот
  * же спек ловит регрессии при переносе движков.
- *
- * Сеть: как в auth.cy.ts, живой бэк нужен для стартового зонда
- * онлайна и сокета; все данные плеера перехвачены.
  */
 
 const TRACK = {
@@ -95,8 +94,10 @@ describe('плеер: snapshot → test_audio → звук (baseline)', () => {
     // Catch-all под API: фейковый токен на живом бэке дал бы 401, а любой
     // 401 с токеном сносит сессию (onUnauthorized). Конкретные маршруты
     // ниже перекрывают этот: Cypress матчит перехваты в обратном порядке.
+    stubStartupProbe();
     cy.intercept({ method: 'GET', url: '**/api/v1/skyfy/**' }, envelope({}));
     cy.intercept({ method: 'POST', url: '**/api/v1/skyfy/**' }, envelope({}));
+    cy.intercept('POST', '**/broadcasting/auth', { auth: 'e2e-auth' });
 
     // Бутовые справочники (главная спрашивает при входе).
     cy.intercept('GET', '**/yandex-music/auth/device/status', envelope({ status: 'connected', connected: true }));
@@ -118,7 +119,8 @@ describe('плеер: snapshot → test_audio → звук (baseline)', () => {
       req.reply(envelope({ state: playerState({ active_device_id: activeUuid, version: 2 }), queue: serverQueue }));
     }).as('activate');
     cy.intercept('POST', '**/player/play', (req) => {
-      const body = req.body as { snapshot?: typeof TRACK; playback_source?: string };
+      const body = req.body as { snapshot?: typeof TRACK; playback_source?: string; origin_device_id?: string };
+      activeUuid = body.origin_device_id ?? activeUuid;
       currentSnapshot = body.snapshot ?? TRACK;
       currentSource = body.playback_source ?? 'favorites';
       if (currentSource === 'queue') {
@@ -159,7 +161,7 @@ describe('плеер: snapshot → test_audio → звук (baseline)', () => {
       lastPosition = body.position_seconds ?? lastPosition;
       req.reply(envelope({ state: playerState({ current_snapshot: currentSnapshot, play_source: currentSource, position_seconds: body.position_seconds ?? 0, is_playing: true, active_device_id: activeUuid, version: 4 }), queue: serverQueue }));
     }).as('seek');
-    cy.intercept('GET', '**/favorites', envelope({ tracks: [] })).as('getFavorites');
+    cy.intercept('GET', '**/favorites', envelope({ tracks: [], videos: [], albums: [], artists: [], playlists: [] })).as('getFavorites');
 
     // Поток: вместо Яндекса — короткий реальный файл с dev-сервера.
     // Абсолютный URL той же страницы: не наш API (isOwnApiStream=false),
@@ -173,6 +175,7 @@ describe('плеер: snapshot → test_audio → звук (baseline)', () => {
 
     cy.visit('/', {
       onBeforeLoad(win) {
+        installFakeReverb(win);
         // Capacitor Preferences на вебе кладёт ключ с префиксом группы.
         win.localStorage.setItem('CapacitorStorage.skyfi.session', JSON.stringify(SESSION));
       },
@@ -189,7 +192,6 @@ describe('плеер: snapshot → test_audio → звук (baseline)', () => {
         'favorites',
       );
     });
-    cy.wait('@activate');
     cy.wait('@play');
     cy.wait('@getUrl');
 

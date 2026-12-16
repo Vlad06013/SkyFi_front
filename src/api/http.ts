@@ -11,6 +11,14 @@ export function isOfflineError(error: unknown): boolean {
   return error instanceof ApiError && error.kind === 'offline';
 }
 
+/** Бэк недостижим (обрыв/таймаут/5xx) — не путать с отказом (4xx): скачанное переживает это локально. */
+export function isServerUnreachableError(cause: unknown): boolean {
+  return (
+    cause instanceof ApiError &&
+    (cause.kind === 'network' || cause.kind === 'offline' || cause.kind === 'server')
+  );
+}
+
 export class ApiError extends Error {
   readonly status: number | null;
   readonly kind: ApiErrorKind;
@@ -130,7 +138,10 @@ instance.interceptors.response.use(
     return response.data?.data;
   },
   (error) => {
-    if (axios.isAxiosError(error) && error.code === 'ERR_CANCELED') throw error;
+    // Отмена нашим AbortController'ом — не ошибка сети. А вот ERR_CANCELED без
+    // отмены вызывающего (fetch-адаптер axios на net::ERR_ABORTED в мёртвой
+    // зоне, баг 65) — это обрыв соединения, мапим его в network как обычно.
+    if (axios.isAxiosError(error) && error.code === 'ERR_CANCELED' && error.config?.signal?.aborted) throw error;
     // Сетевой/5xx фейл считаем для детектора «сокет жив, HTTP умер»;
     // любой HTTP-ответ (даже 4xx) — признак живого HTTP: счётчик сброс.
     const status = axios.isAxiosError(error) ? (error.response?.status ?? null) : null;
