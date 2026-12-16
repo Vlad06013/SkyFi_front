@@ -118,13 +118,10 @@ describe('drivers/video/hls-warm: isUnmeteredConnection', () => {
 });
 
 describe('drivers/video/hls-warm: startupHeight', () => {
-  it('на Wi-Fi стартуем с выбранной высоты, хоть 4K', () => {
-    expect(startupHeight(2160, true)).toBe(2160);
-  });
-
-  it('на мобильной сети первый сегмент не выше 720', () => {
-    expect(startupHeight(2160, false)).toBe(720);
-    expect(startupHeight(480, false)).toBe(480);
+  it('стартуем всегда с нижней ступени (баг 72), сеть и выбор не влияют', () => {
+    expect(startupHeight(2160, true)).toBe(0);
+    expect(startupHeight(2160, false)).toBe(0);
+    expect(startupHeight(480, false)).toBe(0);
   });
 });
 

@@ -128,7 +128,7 @@ describe('useStreamPrefetch: клип не ждёт аудиоссылку', () 
     expect(resolveVideoMock).toHaveBeenCalledWith(next, expect.any(AbortSignal));
     expect(warmHlsStartMock).toHaveBeenCalledWith(
       '/yt-resource/hls/clip-1/manifest.m3u8',
-      720,
+      0,
       expect.any(AbortSignal),
     );
 

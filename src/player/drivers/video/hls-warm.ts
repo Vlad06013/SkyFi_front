@@ -248,11 +248,16 @@ export function pickVariant(variants: HlsVariant[], pickHeight: number): HlsVari
  * Холодный 4K через relay не отдаёт первый байт за таймаут, запрос
  * обрывается и скачка начинается заново — минута и ноль сегментов в буфере.
  */
-export const STARTUP_HEIGHT = 720;
-
-/** Желаемая высота старта: на Wi-Fi как выбрано, на LTE не выше стартовой ступени. */
+/** Прогрев и старт — всегда с нижней ступени (баг 72). Первый байт приходит
+ * с прогретой/быстрой ступени, ABR поднимает по факту полосы. Вход на
+ * выбранное качество — это десятки секунд холодного origin-pull до первого
+ * кадра: выбранное качество — потолок (autoLevelCapping), а не точка входа.
+ * unmetered оставлен в сигнатуре: точки вызова (applyQuality, прогрев)
+ * не менялись, разницы сетей для старта больше нет. */
 export function startupHeight(desired: number, unmetered: boolean): number {
-  return unmetered ? desired : Math.min(desired, STARTUP_HEIGHT);
+  void desired;
+  void unmetered;
+  return 0;
 }
 
 /** Network Information API (Chromium/WebView): нет API — сеть считаем обычной. */

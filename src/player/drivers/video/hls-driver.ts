@@ -175,9 +175,12 @@ async function createHls(): Promise<Hls> {
           maxRetryDelayMs: 0,
         },
         errorRetry: {
-          // Счётчик общий на все ступени и аудио. Шести хватало на пару 502,
-          // дальше hls.js 502 уже не перезапрашивал, а перебирал ступени.
-          maxNumRetry: 20,
+          // Блуждание по ступеням — зло: каждая смена уровня после
+          // исчерпания ретраев — холодный origin-pull десятки секунд
+          // (баг 72). Три попытки того же сегмента: relay его закеширует,
+          // повтор мгновенный; дальше — fatal в нашу лестницу (get-url →
+          // прогрессив → аудио), а не перебор ступеней hls.js.
+          maxNumRetry: 3,
           retryDelayMs: 300,
           maxRetryDelayMs: 1500,
         },
@@ -268,6 +271,26 @@ export function hlsDetach(): void {
 /** Фатальная сетевая ошибка останавливает загрузку hls.js — будим после ретрая get-url. */
 export function hlsResume(): void {
   if (hls && attachedEl) hls.startLoad();
+}
+
+/** Watchdog: опустить ступень на шаг (внутренняя подсказка ABR, ручной
+ *  режим и потолок не трогаем). false — уже нижняя или HLS не живёт. */
+export function hlsLowerLevel(): boolean {
+  const instance = hls;
+  if (!instance || !attachedEl || !instance.levels.length) return false;
+  const current = instance.loadLevel >= 0 ? instance.loadLevel : instance.currentLevel;
+  if (current <= 0) return false;
+  instance.nextLoadLevel = current - 1;
+  return true;
+}
+
+/** Watchdog: перезапуск загрузки сегментов/плейлистов с текущей позиции
+ *  (зависший лоадер без фатальной ошибки — тихая буксовка). */
+export function hlsKick(): void {
+  const instance = hls;
+  if (!instance || !attachedEl) return;
+  const at = attachedEl.currentTime;
+  instance.startLoad(Number.isFinite(at) && at > 0 ? at : undefined);
 }
 
 type FragStat = {

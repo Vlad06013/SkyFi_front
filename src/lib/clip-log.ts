@@ -1,4 +1,13 @@
-/** Журнал старта клипа в консоли ноутбука: ` [clip] ` и `window.__clipLog`. */
+import { debugLog } from '@/lib/debug-log';
+
+/**
+ * Журнал клипа: ` [clip] ` в консоли, кольцо `window.__clipLog` (300 записей)
+ * и общий debugLog (кольцо 1000 строк, на устройстве читается через
+ * window.__skyfiDebug / журнал). Постоянно включён, DEV-флага нет (баг 72):
+ * зависания видео не воспроизводятся на машине разработчика, поэтому журнал
+ * обязан писать на устройстве — читается через adb logcat / remote debugging.
+ * События разреженные (старт/фатал/ретрай/ступень), не per-frame.
+ */
 
 export interface ClipLogEntry {
   t: string;
@@ -7,10 +16,10 @@ export interface ClipLogEntry {
 }
 
 export function clipLog(event: string, detail?: unknown): void {
-  if (!import.meta.env.DEV) return;
   const text =
     detail == null ? '' : typeof detail === 'string' ? detail : JSON.stringify(detail);
   const entry: ClipLogEntry = { t: new Date().toISOString().slice(11, 23), event, detail: text };
+  debugLog('clip', text ? `${event} ${text}` : event);
   const host = window as Window & { __clipLog?: ClipLogEntry[] };
   const bucket = (host.__clipLog ??= []);
   bucket.push(entry);

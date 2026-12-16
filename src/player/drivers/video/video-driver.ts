@@ -6,7 +6,9 @@ import { invalidateClipResolve } from '@/lib/clip-resolve-cache';
 import { resolveUrl } from '@/lib/endpoints';
 import {
   hlsDetach,
+  hlsKick,
   hlsLoad,
+  hlsLowerLevel,
   hlsResume,
   hlsSetAudioTrack,
   hlsSetQuality,
@@ -27,6 +29,7 @@ import { usePlayerStore } from '@/player/runtime/store';
 import { useToastStore } from '@/stores/toast';
 import { useYoutubeStore } from '@/stores/youtube';
 import {
+  bufferedRanges,
   catchBufferedStart,
   clipBuffering,
   holdProgressWhileBuffering,
@@ -234,6 +237,84 @@ function releaseBuffering() {
 
 /** Какая попытка play() ещё актуальна: опоздавший отказ не гасит новый прогрев. */
 let playAttempt = 0;
+
+// --- Watchdog зависшего клипа (баг 72). Спиннер гас только по playing — любая
+// тихая буксовка hls.js (зависший лоадер плейлиста, append-столл в MSE,
+// исчерпанные ретраи без fatal) оставляла вечное «100% и не стартует».
+
+const WD_INTERVAL_MS = 5_000;
+let wdTimer: ReturnType<typeof setInterval> | null = null;
+/** Позиция и край буфера на прошлом тике: растут — прогресс есть, шаг сбрасываем. */
+let wdLastPos = -1;
+let wdLastBufferedEnd = -1;
+/** Ступень эскалации текущего зависания. */
+let wdStep = 0;
+/** Ключ ролика: смена ролика сбрасывает лестницу. */
+let wdKey: string | null = null;
+
+function stopClipWatchdog() {
+  if (wdTimer != null) {
+    clearInterval(wdTimer);
+    wdTimer = null;
+  }
+}
+
+function resetClipWatchdog(key: string | null) {
+  wdKey = key;
+  wdStep = 0;
+  wdLastPos = -1;
+  wdLastBufferedEnd = -1;
+}
+
+/**
+ * Тик сторожа. Прогресса нет — эскалация по лестнице (каждая ступень —
+ * один тик, прогресс всё сбрасывает): данные есть, а playing не пришёл —
+ * будем play(); HLS — вниз на ступень; дальше перезапуск загрузки; дальше
+ * существующая лестница ошибок (get-url → прогрессив → аудио трека).
+ * Любой исход лучше вечного спиннера.
+ */
+function clipWatchdogTick() {
+  const store = usePlayerStore();
+  const el = getClipVideoElement();
+  const snap = store.clipPlaybackVideo;
+  if (!store.state.is_playing || !store.clipActive || !el || !snap || !appliedKey) {
+    stopClipWatchdog();
+    return;
+  }
+  const key = snapshotKey(snap);
+  if (wdKey !== key) resetClipWatchdog(key);
+  const pos = el.currentTime;
+  const bufferedEnd = bufferedRanges(el).reduce((max, range) => Math.max(max, range.end), 0);
+  if (pos > wdLastPos + 0.2 || bufferedEnd > wdLastBufferedEnd + 0.5) {
+    wdLastPos = pos;
+    wdLastBufferedEnd = bufferedEnd;
+    if (wdStep > 0) {
+      debugLog('video', 'watchdog: прогресс, лестница сброшена', { key, step: wdStep });
+      wdStep = 0;
+    }
+    return;
+  }
+  wdLastPos = pos;
+  wdLastBufferedEnd = bufferedEnd;
+  wdStep += 1;
+  const ahead = bufferAheadSeconds(el.buffered, pos);
+  clipLog('watchdog', `шаг ${wdStep} · ${pos.toFixed(1)}с · запас ${ahead.toFixed(1)}с`);
+  debugLog('video', 'watchdog: прогресса нет, эскалация', { key, step: wdStep, ahead });
+  // Данных впереди хватает, а элемент молчит (playing не пришёл,
+  // автоплей/рассинхрон) — просто будем, источник не трогаем.
+  if (ahead >= 1.5 && el.paused) {
+    tryPlay(el);
+    return;
+  }
+  if (hlsAttached && wdStep === 1 && hlsLowerLevel()) return;
+  if (hlsAttached && wdStep === 2) {
+    hlsKick();
+    return;
+  }
+  // Прогрессив без прогресса или третий+ ступор HLS — в общую лестницу:
+  // она сама движется get-url → прогрессив → аудио трека.
+  handleStreamError();
+}
 
 /**
  * Старт или повтор play(). Прогрев держим до события playing: canplay на
@@ -923,6 +1004,18 @@ export function useVideoPlayback() {
   const player = usePlayerStore();
 
   useVideoBufferMeter();
+
+  // Сторож зависания: спиннер горит — проверяем, что позиция/буфер растут,
+  // и эскалируем до живого исхода. Спиннер погас — сторож не нужен.
+  watch(
+    clipBuffering,
+    (on) => {
+      stopClipWatchdog();
+      if (!on) return;
+      resetClipWatchdog(appliedKey);
+      wdTimer = setInterval(clipWatchdogTick, WD_INTERVAL_MS);
+    },
+  );
 
   // Смена профиля раскладки пересаживает видео: на ТВ мини-хост запрещён (баг 27).
   const layout = useLayoutStore();
