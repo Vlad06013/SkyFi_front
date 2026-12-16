@@ -5,7 +5,7 @@ import { flushPromises } from '@vue/test-utils';
 import * as audioApi from '@/api/audio';
 import * as videosApi from '@/api/videos';
 import { useStreamPrefetch } from '@/player/runtime/prefetch';
-import { clearClipResolveCache, getCachedClipResolve } from '@/lib/clip-resolve-cache';
+import { clearClipResolveCache } from '@/lib/clip-resolve-cache';
 import { clearStreamCache } from '@/lib/stream-url-cache';
 import * as hlsWarm from '@/player/drivers/video/hls-warm';
 import { useAuthStore } from '@/stores/auth';
@@ -74,7 +74,7 @@ const clip: VideoSnapshot = {
 };
 
 describe('useStreamPrefetch: клип не ждёт аудиоссылку', () => {
-  let scope: ReturnType<typeof effectScope>;
+  const scope = effectScope();
 
   afterEach(() => {
     scope.stop();
@@ -85,7 +85,6 @@ describe('useStreamPrefetch: клип не ждёт аудиоссылку', () 
 
   it('резолв следующего клипа стартует, пока аудио-URL того же трека ещё в полёте', async () => {
     setActivePinia(createPinia());
-    scope = effectScope();
     const releases: Array<() => void> = [];
     fetchAudioUrlMock.mockImplementation(
       () =>
@@ -126,7 +125,7 @@ describe('useStreamPrefetch: клип не ждёт аудиоссылку', () 
 
     expect(fetchAudioUrlMock).toHaveBeenCalled();
     expect(releases.length).toBeGreaterThan(0);
-    expect(resolveVideoMock).toHaveBeenCalledWith(next);
+    expect(resolveVideoMock).toHaveBeenCalledWith(next, expect.any(AbortSignal));
     expect(warmHlsStartMock).toHaveBeenCalledWith(
       '/yt-resource/hls/clip-1/manifest.m3u8',
       720,
@@ -135,51 +134,5 @@ describe('useStreamPrefetch: клип не ждёт аудиоссылку', () 
 
     releases.forEach((release) => release());
     await flushPromises();
-  });
-
-  it('резолв, летевший во время смены списка прогрева, всё равно ложится в кеш (быстрые скипы)', async () => {
-    setActivePinia(createPinia());
-    scope = effectScope();
-    const releases: Array<() => void> = [];
-    resolveVideoMock.mockImplementation(
-      () =>
-        new Promise((resolve) => {
-          releases.push(() => resolve({ video: clip, streams: [], ttl_sec: 60, any_videos: [] }));
-        }),
-    );
-
-    const auth = useAuthStore();
-    auth.user = { id: 1, name: 'я', email: 'a@b.c', avatar_url: null };
-    const devices = useDevicesStore();
-    devices.myDeviceUuid = 'this-phone';
-    const player = usePlayerStore();
-    player.state.active_device_id = 'this-phone';
-    player.clipMode = true;
-
-    const current = track('now');
-    const next = track('next');
-    const after = track('after');
-    const third = track('third');
-    scope.run(() => useStreamPrefetch());
-    void player.playSnapshot(current, 'favorites', {
-      contextItems: [current, next, after],
-      rollSeed: false,
-    });
-    await flushPromises();
-    expect(resolveVideoMock).toHaveBeenCalledWith(next);
-
-    // Быстрый скип: список прогрева меняется, тёплый набор обрывается.
-    void player.playSnapshot(next, 'favorites', {
-      contextItems: [next, after, third],
-      rollSeed: false,
-    });
-    await flushPromises();
-    expect(releases.length).toBeGreaterThan(0);
-
-    // Ответ прежнего резолва доехал после обрыва — кеш всё равно получил его,
-    // и следующий переход на 'next' не пойдёт в холодную сеть.
-    releases[0]();
-    await flushPromises();
-    expect(getCachedClipResolve(next)?.video).toEqual(clip);
   });
 });
