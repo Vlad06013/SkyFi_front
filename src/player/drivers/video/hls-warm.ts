@@ -221,6 +221,44 @@ export function parseMediaPlaylistStart(text: string, maxSegments: number): HlsM
   return { initUri, segmentUris };
 }
 
+export interface HlsMediaWindow {
+  initUri: string | null;
+  segmentUris: string[];
+}
+
+/** Окно медиаплейлиста: init + сегменты, покрывающие [fromSeconds, +maxSeconds). */
+export function parseMediaPlaylistWindow(text: string, fromSeconds: number, maxSeconds: number): HlsMediaWindow {
+  let initUri: string | null = null;
+  const segments: Array<{ uri: string; duration: number }> = [];
+  let pendingDuration: number | null = null;
+  for (const raw of text.split('\n')) {
+    const line = raw.trim();
+    if (!line) continue;
+    if (line.startsWith('#EXT-X-MAP:')) {
+      initUri = attr(line, 'URI');
+      continue;
+    }
+    if (line.startsWith('#EXTINF:')) {
+      pendingDuration = Number(line.slice(8).split(',')[0]) || 0;
+      continue;
+    }
+    if (line.startsWith('#')) continue;
+    segments.push({ uri: line, duration: pendingDuration ?? 0 });
+    pendingDuration = null;
+  }
+  const to = fromSeconds + maxSeconds;
+  const segmentUris: string[] = [];
+  let cursor = 0;
+  for (const segment of segments) {
+    const start = cursor;
+    const end = cursor + segment.duration;
+    cursor = end;
+    if (end > fromSeconds && start < to) segmentUris.push(segment.uri);
+    if (start >= to) break;
+  }
+  return { initUri, segmentUris };
+}
+
 /**
  * Ступень под выбор пользователя: высшая не выше желаемой (как
  * pickLevelIndex в hls-engine), выше ничего нет — нижняя; без высот
@@ -339,6 +377,50 @@ export async function warmHlsStart(
     for (const uri of uris) {
       if (parent.aborted) return;
       await fetchBytes(new URL(uri, playlistUrl).toString(), parent);
+    }
+  }
+}
+
+/** Тело уже тёплое — повторно не качаем (догрев ходит по кругу каждые N секунд). */
+async function fetchBytesIfCold(url: string, parent: AbortSignal): Promise<void> {
+  if (lookupWarm(url)) return;
+  await fetchBytes(url, parent);
+}
+
+/**
+ * Догрев уже играющего ролика от позиции (баг 72): init + сегменты, покрывающие
+ * [fromSeconds, fromSeconds + secondsBudget), ступень под pickHeight и её аудио.
+ * Уже тёплые URL пропускаем. Последовательно, один запрос за раз: лимит
+ * параллельных скачек relay общий с живым воспроизведением.
+ */
+export async function warmHlsAhead(
+  manifestUrl: string,
+  fromSeconds: number,
+  secondsBudget: number,
+  pickHeight: number,
+  signal?: AbortSignal,
+): Promise<void> {
+  const parent = signal ?? new AbortController().signal;
+  const masterUrl = resolveUrl(manifestUrl);
+  const masterText = await fetchText(masterUrl, parent);
+  if (!masterText || parent.aborted) return;
+  const master = parseMasterPlaylist(masterText);
+  const playlists: string[] = [];
+  const variant = pickVariant(master.variants, pickHeight);
+  if (variant) playlists.push(new URL(variant.uri, masterUrl).toString());
+  const audioUri = audioForVariant(master, variant);
+  if (audioUri) playlists.push(new URL(audioUri, masterUrl).toString());
+  for (const playlistUrl of playlists) {
+    if (parent.aborted) return;
+    const mediaText = await fetchText(playlistUrl, parent);
+    if (!mediaText) continue;
+    const window = parseMediaPlaylistWindow(mediaText, Math.max(0, fromSeconds), secondsBudget);
+    if (window.initUri) {
+      await fetchBytesIfCold(new URL(window.initUri, playlistUrl).toString(), parent);
+    }
+    for (const uri of window.segmentUris) {
+      if (parent.aborted) return;
+      await fetchBytesIfCold(new URL(uri, playlistUrl).toString(), parent);
     }
   }
 }

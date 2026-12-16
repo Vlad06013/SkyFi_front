@@ -1,8 +1,10 @@
-import { watch } from 'vue';
+import { watch, onScopeDispose } from 'vue';
 import { fetchAudioUrl } from '@/api/audio';
 import { fetchVideoStreams, resolveVideo } from '@/api/videos';
 import { cacheClipResolve, getCachedClipResolve } from '@/lib/clip-resolve-cache';
-import { isUnmeteredConnection, startupHeight, warmHlsStart } from '@/player/drivers/video/hls-warm';
+import { isUnmeteredConnection, startupHeight, warmHlsAhead, warmHlsStart } from '@/player/drivers/video/hls-warm';
+import { hlsStatus } from '@/player/drivers/video/hls-driver';
+import { getClipVideoElement } from '@/player/drivers/elements';
 import { warmCoverImages } from '@/lib/cover';
 import { snapshotKey } from '@/player/core/transitions';
 import { cacheAudioUrl, cacheVideoStreams, getCachedStream } from '@/lib/stream-url-cache';
@@ -194,6 +196,35 @@ export function useStreamPrefetch() {
   }
 
   const keyOf = (snapshot: AnySnapshot | null) => (snapshot ? snapshotKey(snapshot) : null);
+
+  // --- Догрев играющего ролика вперёд (баг 72): стартовый набор греет только
+  // следующий клип, за его пределами плеер жил на живой сети. Раз в 15 с
+  // греем [позиция, +25 с) той ступени, что реально играет (по hlsStatus).
+
+  const AHEAD_WARM_INTERVAL_MS = 15_000;
+  const AHEAD_WARM_BUDGET_SEC = 25;
+  let aheadWarmInflight = false;
+
+  function warmCurrentAhead(): void {
+    if (aheadWarmInflight) return;
+    if (!auth.isAuthed || !player.isActiveDevice || !player.state.is_playing) return;
+    if (player.clipPlaybackVideo == null || online.isOnline === false) return;
+    const cached = getCachedStream(player.clipPlaybackVideo);
+    if (cached?.kind !== 'video' || !cached.hls) return;
+    const el = getClipVideoElement();
+    const from = el && Number.isFinite(el.currentTime) ? el.currentTime : 0;
+    // Ступень фактического воспроизведения; HLS не живёт (прогрессив) — нижняя.
+    const height = hlsStatus().height ?? 0;
+    aheadWarmInflight = true;
+    void warmHlsAhead(cached.hls.manifest_url, from, AHEAD_WARM_BUDGET_SEC, height).catch(() => undefined).finally(() => {
+      aheadWarmInflight = false;
+    });
+  }
+
+  const aheadWarmTimer = setInterval(warmCurrentAhead, AHEAD_WARM_INTERVAL_MS);
+  onScopeDispose(() => {
+    clearInterval(aheadWarmTimer);
+  });
 
   watch(
     [

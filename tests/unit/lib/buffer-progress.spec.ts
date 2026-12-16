@@ -39,4 +39,14 @@ describe('lib/buffer-progress', () => {
     const live: ResumeFrag = { start: 40, end: 45, loaded: 250, total: 1000, live: true };
     expect(resumeBufferPercent(12, [], [live])).toBe(25);
   });
+
+  it('баг 72: процент — путь до ближайшего буфера впереди, а не «какой-то сегмент докачался»', () => {
+    // Плейхед 12, буфер впереди с 20. Дыра 10–20 закрыта, сегмент 20–25 ещё холодный:
+    // играть можно будет, когда закроется путь до конца куска (30).
+    const holeDone: ResumeFrag = { start: 10, end: 20, loaded: 1000, total: 1000 };
+    const after: ResumeFrag = { start: 20, end: 25, loaded: 0, total: 1000 };
+    expect(resumeBufferPercent(12, [{ start: 20, end: 30 }], [holeDone, after])).toBe(50);
+    // Кусок впереди короткий и уже целиком за сегментом на пути — 100 значит resume.
+    expect(resumeBufferPercent(12, [{ start: 20, end: 22 }], [holeDone, { ...after, loaded: 1000 }])).toBe(100);
+  });
 });
