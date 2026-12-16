@@ -102,14 +102,17 @@ export function useStreamPrefetch() {
     if (inflight.has(key)) return;
     inflight.add(key);
     try {
-      const payload = await resolveVideo(track, signal);
-      if (signal.aborted) return;
+      // Сам резолв не отменяем сменой списка: один лёгкий POST, а результат
+      // кладёт в кеш любой переход за ним (иначе быстрые скипы обрывали
+      // прогрев на полпути и каждый переход шёл в холодную сеть).
+      const payload = await resolveVideo(track);
       cacheClipResolve(
         track,
         payload.video,
         payload.streams,
         Array.isArray(payload.any_videos) ? payload.any_videos : [],
       );
+      if (signal.aborted) return;
       const alternatives = Array.isArray(payload.any_videos) ? payload.any_videos : [];
       warmCoverImages([payload.video?.cover_url, ...alternatives.map((item) => item.cover_url)]);
       if (payload.video) {

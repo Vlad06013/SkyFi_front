@@ -663,6 +663,9 @@ export const useDownloadsStore = defineStore('downloads', () => {
       for (const row of data.collections) {
         if (row.coverPath) await publishCover(row.key, row.coverPath, row.coverMime || 'image/jpeg');
       }
+      // Запуск онлайн-ремонта и здесь, не только на флапе сети: приложение,
+      // стартовавшее уже онлайн, иначе никогда не долечивало обложки.
+      if (useOnlineStore().isOnline === true) void repairCovers();
     } catch {
       trackRows.value = [];
       downloadedTrackKeys.clear();

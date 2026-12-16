@@ -1,5 +1,6 @@
 import { effect } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
+import { flushPromises } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Capacitor } from '@capacitor/core';
 import { fetchAudioFile } from '@/api/audio';
@@ -8,6 +9,7 @@ import { loadDownloadDb, saveTrackRecord } from '@/lib/download-db';
 import { downloadTrackFile, fetchEntityDetailsNative, openDownload, saveCoverFromUrl, writeDownload } from '@/lib/download-files';
 import { downloadService } from '@/lib/download-service';
 import { useDownloadsStore } from '@/stores/downloads';
+import { useOnlineStore } from '@/stores/online';
 import type { AlbumSnapshot, EntityDetailsPayload, TrackSnapshot } from '@/types';
 
 vi.mock('@capacitor/core', async (importOriginal) => {
@@ -269,5 +271,35 @@ describe('stores/downloads — индекс скачанных', () => {
     await downloads.hydrate();
     expect(downloads.isDownloaded(track('saved'))).toBe(true);
     expect(downloads.isDownloaded(track('missing'))).toBe(false);
+  });
+
+  it('hydrate онлайн сам запускает докачку недостающих обложек (баг 70): трек не перекачается', async () => {
+    vi.mocked(Capacitor.isNativePlatform).mockReturnValue(false);
+    vi.mocked(loadDownloadDb).mockResolvedValue({
+      tracks: [
+        {
+          key: 'track:yandex_music:old1',
+          snapshot: track('old1'),
+          path: 'tracks/old1.mp3',
+          bytes: 10,
+          coverPath: null,
+          coverMime: null,
+          downloadedAt: 1,
+          searchQuery: 'old1',
+        },
+      ],
+      collections: [],
+      links: [],
+    });
+    setActivePinia(createPinia());
+    useOnlineStore().isOnline = true;
+    const downloads = useDownloadsStore();
+    await downloads.hydrate();
+    await flushPromises();
+
+    expect(saveCoverFromUrl).toHaveBeenCalled();
+    expect(fetchAudioFile).not.toHaveBeenCalled();
+    expect(downloadTrackFile).not.toHaveBeenCalled();
+    expect(downloads.isDownloaded(track('old1'))).toBe(true);
   });
 });
