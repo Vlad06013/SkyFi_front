@@ -4,14 +4,12 @@ import { useOnlineStore } from '@/stores/online';
 
 const hoisted = vi.hoisted(() => {
   return {
-    resolveEndpointMock: vi.fn(async () => false),
     /** Хендлер исходов запросов, который стор регистрирует в http. */
     outcome: null as null | ((ok: boolean) => void),
   };
 });
 
 vi.mock('@/lib/endpoints', () => ({
-  resolveEndpoint: hoisted.resolveEndpointMock,
   activeOrigin: () => 'http://backend.test',
 }));
 
@@ -37,7 +35,6 @@ describe('stores/online — детект на сокете', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
     clearNetLog();
-    hoisted.resolveEndpointMock.mockClear();
     hoisted.outcome = null;
     vi.useFakeTimers();
   });
@@ -77,29 +74,23 @@ describe('stores/online — детект на сокете', () => {
     expect(netLog.value.at(-1)).toMatchObject({ event: 'disconnect', transition: 'offline' });
   });
 
-  it('failed: офлайн после грейса + переспрос адреса сразу (resolveEndpoint)', async () => {
+  it('failed: офлайн после грейса, баннер на ретраях не мигает', () => {
     const online = useOnlineStore();
     online.noteSocketConnected();
 
-    await online.noteSocketFailed('failed');
-    // Баннер не мигает на ретраях: офлайн только после грейса.
+    online.noteSocketFailed('failed');
     expect(online.isOnline).toBe(true);
-    expect(hoisted.resolveEndpointMock).toHaveBeenCalledTimes(1);
 
     vi.advanceTimersByTime(GRACE_MS);
     expect(online.isOnline).toBe(false);
-
-    // Повторный failed — кулдаун resolveEndpoint, зонд не дёргаем.
-    await online.noteSocketFailed('failed');
-    expect(hoisted.resolveEndpointMock).toHaveBeenCalledTimes(1);
   });
 
-  it('unavailable между ретраями сокета: reconnect внутри грейса — офлайна не было', async () => {
+  it('unavailable между ретраями сокета: reconnect внутри грейса — офлайна не было', () => {
     const online = useOnlineStore();
     online.noteSocketConnected();
 
     online.noteSocketDisconnected();
-    await online.noteSocketFailed('unavailable');
+    online.noteSocketFailed('unavailable');
     vi.advanceTimersByTime(GRACE_MS - 1);
     expect(online.isOnline).toBe(true);
 
@@ -108,13 +99,13 @@ describe('stores/online — детект на сокете', () => {
     expect(online.isOnline).toBe(true);
   });
 
-  it('серия разрывов не растягивает грейс: офлайн от первого события', async () => {
+  it('серия разрывов не растягивает грейс: офлайн от первого события', () => {
     const online = useOnlineStore();
     online.noteSocketConnected();
 
     online.noteSocketDisconnected();
     vi.advanceTimersByTime(GRACE_MS - 500);
-    await online.noteSocketFailed('unavailable');
+    online.noteSocketFailed('unavailable');
     vi.advanceTimersByTime(500);
     expect(online.isOnline).toBe(false);
   });

@@ -19,7 +19,7 @@ import { bindImageRetry } from '@/lib/image-retry';
 import { recordNetEvent } from '@/lib/net-log';
 import { desktopApi } from '@/lib/desktop';
 import { initPushNotifications } from '@/lib/push';
-import { endpointReady } from '@/lib/endpoints';
+import { initEndpoints } from '@/lib/endpoints';
 import { hydrateStreamCache } from '@/lib/stream-url-cache';
 import { useDownloadsStore } from '@/stores/downloads';
 import { useLayoutStore } from '@/stores/layout';
@@ -56,6 +56,10 @@ if (Capacitor.getPlatform() === 'android') {
 const app = createApp(App);
 const pinia = createPinia();
 
+// База axios из env — синхронно и до первого запроса. Адрес бэка один:
+// NAT loopback на роутере поднят, внешний IP открывается и из дома.
+initEndpoints();
+
 app.use(pinia);
 app.use(IonicVue, { mode: 'md' });
 app.use(router);
@@ -75,46 +79,42 @@ void useLayoutStore(pinia)
     // когда рендерер реально поднялся (защита от битого OTA, как
     // notifyAppReady у @capgo выше).
     void desktopApi()?.notifyAppReady();
-    // До первого запроса: домашний Wi‑Fi не открывает внешний адрес бэка.
-    // Гвард роутера ждёт ту же promise (endpointReady) — двойного ipify нет.
-    void endpointReady().finally(() => {
-      const online = useOnlineStore(pinia);
-      // Мёртвый бэк: офлайн сразу по зонду, не ждём ~15 с таймаутов сокета (баг 14).
-      void online.probeAtStartup();
-      void appStore.bootstrap().finally(async () => {
-        // Session-scoped сервисы: presence устройства + сокеты (сокет же — источник онлайн-стейта).
-        useDevicesStore(pinia).bindPresence();
-        bindSessionRealtime();
-        // Жизненный цикл в журнале: разбор «что приложение делало в фоне»
-        // (закачка в фоне читается по событиям вокруг паузы/разблокировки).
-        void CapacitorApp.addListener('appStateChange', ({ isActive }) => {
-          recordNetEvent('app-state', isActive ? 'активно' : 'свернуто');
-        });
-        online.setReconnectHandler(restartRealtime);
-        // Свежесть сессии отдельно не проверяем: handshake сокета идёт с
-        // токеном, а любой запрос с протухшим токеном → 401 → onUnauthorized
-        // выше сносит сессию. Профиль свежим делаем лениво — при входе
-        // на страницу «Профиль» (restoreSession({refresh: true}) там).
-        // Ссылки get-url из прошлой сессии — до движка, иначе он запросит текущий трек заново.
-        await hydrateStreamCache();
-        await useDownloadsStore(pinia).hydrate();
-        // Плеер: ядро + драйверы + адаптеры входов + рантайм-подписки
-        // собираются в композиционном корне src/player/index.ts.
-        const dispatcher = initPlayer();
-        if (import.meta.env.DEV) {
-          (window as unknown as { __playerDispatcher: typeof dispatcher }).__playerDispatcher = dispatcher;
-        }
-        // Картинки, упавшие в офлайне, догружаем на возврате сети.
-        bindImageRetry();
-        // FCM: каналы chat/friends, токен на бэк, тап в чат или профиль заявки.
-        initPushNotifications(router);
-        // DEV-диагностика: доступ из консоли (window.__player/__devices/__clipVideo).
-        if (import.meta.env.DEV) {
-          (window as unknown as { __player: ReturnType<typeof usePlayerStore> }).__player = usePlayerStore(pinia);
-          (window as unknown as { __devices: ReturnType<typeof useDevicesStore> }).__devices = useDevicesStore(pinia);
-          (window as unknown as { __clipVideo: () => HTMLVideoElement | null }).__clipVideo = () =>
-            getClipVideoElement();
-        }
+    const online = useOnlineStore(pinia);
+    // Мёртвый бэк: офлайн сразу по зонду, не ждём ~15 с таймаутов сокета (баг 14).
+    void online.probeAtStartup();
+    void appStore.bootstrap().finally(async () => {
+      // Session-scoped сервисы: presence устройства + сокеты (сокет же — источник онлайн-стейта).
+      useDevicesStore(pinia).bindPresence();
+      bindSessionRealtime();
+      // Жизненный цикл в журнале: разбор «что приложение делало в фоне»
+      // (закачка в фоне читается по событиям вокруг паузы/разблокировки).
+      void CapacitorApp.addListener('appStateChange', ({ isActive }) => {
+        recordNetEvent('app-state', isActive ? 'активно' : 'свернуто');
       });
+      online.setReconnectHandler(restartRealtime);
+      // Свежесть сессии отдельно не проверяем: handshake сокета идёт с
+      // токеном, а любой запрос с протухшим токеном → 401 → onUnauthorized
+      // выше сносит сессию. Профиль свежим делаем лениво — при входе
+      // на страницу «Профиль» (restoreSession({refresh: true}) там).
+      // Ссылки get-url из прошлой сессии — до движка, иначе он запросит текущий трек заново.
+      await hydrateStreamCache();
+      await useDownloadsStore(pinia).hydrate();
+      // Плеер: ядро + драйверы + адаптеры входов + рантайм-подписки
+      // собираются в композиционном корне src/player/index.ts.
+      const dispatcher = initPlayer();
+      if (import.meta.env.DEV) {
+        (window as unknown as { __playerDispatcher: typeof dispatcher }).__playerDispatcher = dispatcher;
+      }
+      // Картинки, упавшие в офлайне, догружаем на возврате сети.
+      bindImageRetry();
+      // FCM: каналы chat/friends, токен на бэк, тап в чат или профиль заявки.
+      initPushNotifications(router);
+      // DEV-диагностика: доступ из консоли (window.__player/__devices/__clipVideo).
+      if (import.meta.env.DEV) {
+        (window as unknown as { __player: ReturnType<typeof usePlayerStore> }).__player = usePlayerStore(pinia);
+        (window as unknown as { __devices: ReturnType<typeof useDevicesStore> }).__devices = useDevicesStore(pinia);
+        (window as unknown as { __clipVideo: () => HTMLVideoElement | null }).__clipVideo = () =>
+          getClipVideoElement();
+      }
     });
   });

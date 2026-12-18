@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia';
 import { ref } from 'vue';
-import { activeOrigin, resolveEndpoint } from '@/lib/endpoints';
+import { activeOrigin } from '@/lib/endpoints';
 import { setNetworkOutcomeHandler, setOfflineGate } from '@/api/http';
 import { recordNetEvent } from '@/lib/net-log';
 
@@ -23,8 +23,6 @@ const OFFLINE_GRACE_MS = 3_000;
  * целиком через секунду. Connected внутри неё таймер гасит.
  */
 const COLD_START_OFFLINE_GRACE_MS = 1_000;
-/** Повторный resolveEndpoint (ipify) — не чаще раза в минуту. */
-const RESOLVE_COOLDOWN_MS = 60_000;
 /** Столько сетевых/5xx фейлов подряд при живом сокете = принудительный офлайн. */
 const FAILS_TO_FORCE_OFFLINE = 3;
 /** Стартовый зонд ждёт бэк столько, потом — офлайн сразу (баг 14). */
@@ -36,7 +34,6 @@ export const useOnlineStore = defineStore('online', () => {
 
   let socketConnected = false;
   let graceTimer: ReturnType<typeof setTimeout> | null = null;
-  let lastResolveAt = 0;
   let consecutiveFails = 0;
   let reconnectHandler: (() => void) | null = null;
   const onlineHandlers = new Set<() => void>();
@@ -138,16 +135,11 @@ export const useOnlineStore = defineStore('online', () => {
   /**
    * Сокет не достучался (unavailable/failed): тот же грейс, что и у
    * разрыва (pusher шлёт unavailable между ретраями — мгновенный офлайн
-   * рисовал бы баннер на каждый чих), плюс сразу переспрос адреса.
+   * рисовал бы баннер на каждый чих). Адрес один — переспроса не нужно.
    */
-  async function noteSocketFailed(event: 'unavailable' | 'failed', detail = '') {
+  function noteSocketFailed(event: 'unavailable' | 'failed', detail = '') {
     socketConnected = false;
     scheduleOffline(event, detail);
-    const now = Date.now();
-    if (now - lastResolveAt < RESOLVE_COOLDOWN_MS) return;
-    lastResolveAt = now;
-    // Смена endpointKind перезапустит сокет (watch в realtime/index.ts).
-    await resolveEndpoint();
   }
 
   function noteHttpOk() {
