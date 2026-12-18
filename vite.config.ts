@@ -25,8 +25,6 @@ http2.createSecureServer = ((options: SecureServerOptions = {}, listener?: Reque
   return https.createServer(tls, listener)
 }) as typeof http2.createSecureServer
 
-const PUBLIC_IP_URL = 'https://api.ipify.org?format=json'
-
 /** Адреса этой машины. Прокси на собственный LAN-IP после policy routing
  *  не доходит до docker: ответ уходит в таблицу роутера, а DNAT — в bridge. */
 function ownAddresses(): Set<string> {
@@ -41,23 +39,6 @@ function ownAddresses(): Set<string> {
 
 function reachOwnHost(host: string): string {
   return ownAddresses().has(host) ? '127.0.0.1' : host
-}
-
-/**
- * Домашняя ли сеть у dev-машины — тем же способом, что и в клиенте
- * (lib/endpoints): внешний IP совпадает с хостом бэка. Цель прокси
- * выбирается один раз при старте, поэтому при смене сети dev-сервер
- * перезапускают. Сбой ipify = «не дома»; ручной override — VITE_IS_LOCAL_FORCE.
- */
-async function recognizeHome(wanHost: string): Promise<boolean> {
-  try {
-    const response = await fetch(PUBLIC_IP_URL, { signal: AbortSignal.timeout(2_500) })
-    if (!response.ok) return false
-    const body = (await response.json()) as { ip?: unknown }
-    return typeof body.ip === 'string' && body.ip.trim() === wanHost.trim()
-  } catch {
-    return false
-  }
 }
 
 // https://vitejs.dev/config/
@@ -129,37 +110,21 @@ function buildInfoPlugin(platform: string): Plugin {
   }
 }
 
-export default defineConfig(async ({ command, mode }) => {
+export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), ['VITE_', 'APP_UPDATE_PLATFORM'])
   const wanApi = new URL(env.VITE_API_URL)
-  const localApi = env.VITE_API_URL_LOCAL ? new URL(env.VITE_API_URL_LOCAL) : null
 
   // Канал обновлений десктопа (api.md §19): бэк передаёт APP_UPDATE_PLATFORM
   // в сборку (scripts/release-desktop.sh); локально и в тестах — dev-канал,
   // чтобы случайная сборка не полезла в прод.
   const appUpdatePlatform = process.env.APP_UPDATE_PLATFORM ?? env.APP_UPDATE_PLATFORM ?? 'ubuntu-dev'
 
-  // Куда проксировать, решаем при старте dev-сервера: роутер не умеет
-  // hairpin, поэтому с домашней машины внешний адрес бэка недоступен и
-  // единственный рабочий путь — локальный. Сборке и тестам сеть не нужна.
-  const forceLocal = env.VITE_IS_LOCAL_FORCE === 'true' && Boolean(localApi)
-  // ipify через VPN врёт, и dev-сервер уходил на внешний адрес, который
-  // с этой машины не открывается. Локальный бэк на своём интерфейсе — дома.
-  const localIsHere = Boolean(
-    localApi && (localApi.hostname === 'localhost' || localApi.hostname === '127.0.0.1' || ownAddresses().has(localApi.hostname)),
-  )
-  const home =
-    forceLocal ||
-    localIsHere ||
-    (command === 'serve' && !process.env.VITEST && localApi !== null && (await recognizeHome(wanApi.hostname)))
-  const apiUrl = home && localApi ? localApi : wanApi
-  const apiOrigin = `${apiUrl.protocol}//${reachOwnHost(apiUrl.hostname)}${apiUrl.port ? `:${apiUrl.port}` : ''}`
-  const reverbHost = home && localApi
-    ? env.VITE_REVERB_HOST_LOCAL || localApi.hostname
-    : env.VITE_REVERB_HOST || wanApi.hostname
-  const reverbPort = home && localApi
-    ? env.VITE_REVERB_PORT_LOCAL || localApi.port || '8081'
-    : env.VITE_REVERB_PORT || '8081'
+  // Куда проксировать: NAT loopback на роутере поднят, внешний адрес бэка
+  // открывается и из домашней сети — dev-сервер всегда ходит на
+  // VITE_API_URL, домашней пары больше нет.
+  const apiOrigin = `${wanApi.protocol}//${reachOwnHost(wanApi.hostname)}${wanApi.port ? `:${wanApi.port}` : ''}`
+  const reverbHost = env.VITE_REVERB_HOST || wanApi.hostname
+  const reverbPort = env.VITE_REVERB_PORT || '8081'
 
   return {
     plugins: [

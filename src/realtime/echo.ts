@@ -3,14 +3,14 @@ import Pusher from 'pusher-js';
 import { currentEndpoint } from '@/lib/endpoints';
 import { getSession } from '@/lib/session';
 /*
- * Куда стучаться, решает lib/endpoints: внешний адрес или домашняя пара
- * VITE_*_LOCAL. Здесь только чтение уже выбранной пары.
+ * Адрес сокета — единственная внешняя пара из env (lib/endpoints).
+ * Здесь только чтение уже готовой пары.
  *
  * VITE_REVERB_PROXY=true и только dev: страница https, а Reverb на бэке
  * plain ws — прямое ws:// с https-страницы заблокировано бы как mixed
  * content. Подключаемся на сам dev-сервер (wss://localhost:5173), vite
  * проксирует на Reverb (см. server.proxy в vite.config.ts). В APK флаг
- * не действует: сокет идёт напрямую на выбранный адрес.
+ * не действует: сокет идёт напрямую на адрес из env.
  */
 
 function socketTarget(): { host: string; port: number; scheme: string; authUrl: string } {

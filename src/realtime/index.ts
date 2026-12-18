@@ -1,6 +1,5 @@
 import { readonly, ref, watch } from 'vue';
 import Echo from 'laravel-echo';
-import { endpointKind } from '@/lib/endpoints';
 import { recordNetEvent } from '@/lib/net-log';
 import { createEcho } from '@/realtime/echo';
 import { createRouter } from '@/realtime/router';
@@ -63,7 +62,7 @@ const status = ref<RealtimeStatus>('idle');
 
 let echo: Echo<'reverb'> | null = null;
 let wasConnected = false;
-/** Смена домашняя/внешка рвёт сокет: после нового connect плеер должен забрать стейт. */
+/** Рестарт от force-offline детектора: после нового connect плеер должен забрать стейт. */
 let resyncOnConnect = false;
 /** Какой device.{uuid} канал уже подписан (presence-привязка, api.md §17). */
 let deviceChannelUuid: string | null = null;
@@ -268,7 +267,4 @@ export function bindSessionRealtime() {
     },
     { immediate: true },
   );
-  watch(endpointKind, () => {
-    restartRealtime();
-  });
 }
