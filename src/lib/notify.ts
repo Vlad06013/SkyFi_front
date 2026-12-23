@@ -32,7 +32,8 @@ export function openSocialTarget(router: Router, target: SocialTarget): void {
     return;
   }
   if (target.to === 'friend') {
-    go(router, `/friends/${target.userId}`);
+    // go(router, `/friends/${target.userId}`);
+    go(router, `/friends`);
     return;
   }
   if (target.to === 'chat') {
