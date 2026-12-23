@@ -30,6 +30,7 @@ const config = {
       entry: {
         Name: isDev ? 'SkyFi Dev' : 'SkyFi',
         Icon: isDev ? 'skyfi-desktop-dev' : 'skyfi-desktop',
+        StartupWMClass: isDev ? 'skyfi-desktop-dev' : 'skyfi-desktop',
       },
     },
   },

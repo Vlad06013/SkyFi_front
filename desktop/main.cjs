@@ -26,6 +26,15 @@ const {
 const SCHEME = 'skyfi';
 const DEV_SERVER = process.env.VITE_DEV_SERVER || null;
 
+if (process.platform === 'linux') {
+  const channel = process.env.SKYFI_BUILD_CHANNEL ?? 'dev';
+  const desktopName = channel === 'prod'
+      ? 'skyfi-desktop'
+      : 'skyfi-desktop-dev';
+
+  app.setDesktopName(desktopName);
+}
+
 // До app ready: стандартная схема с fetch/XHR и нормальным URL-парсингом.
 protocol.registerSchemesAsPrivileged([
   { scheme: SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
@@ -91,6 +100,8 @@ function createWindow() {
       autoplayPolicy: 'no-user-gesture-required',
     },
   });
+
+
 
   // Внешние ссылки — в системный браузер, навигацию окна не трогаем.
   window.webContents.setWindowOpenHandler(({ url }) => {
