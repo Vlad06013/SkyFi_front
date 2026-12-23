@@ -69,10 +69,19 @@ function readBuiltinInfo(distDir) {
  */
 function findReadyBundle(root, builtinVersion) {
   const manifest = readManifest(root);
-  if (!manifest || manifest.status !== 'confirmed') return null;
+
+  if (
+      !manifest ||
+      !['pending', 'confirmed'].includes(manifest.status)
+  ) {
+    return null;
+  }
+
   if (compareVersions(manifest.version, builtinVersion) <= 0) return null;
+
   const dir = path.join(root, manifest.version);
   if (!fs.existsSync(path.join(dir, 'index.html'))) return null;
+
   return { version: manifest.version, dir };
 }
 

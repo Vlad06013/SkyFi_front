@@ -22,9 +22,19 @@ const config = {
   linux: {
     target: ['deb'],
     category: 'AudioVideo',
+    icon: 'desktop/icons',
+    executableName: isDev ? 'skyfi-desktop-dev' : 'skyfi-desktop',
     maintainer: 'Vlad06013 <vlaprokudi06013@gmail.com>',
-    // Фирменный суффикс в имени .deb; версия/арх подставляются builder'ом.
     artifactName: `\${productName}-\${version}-ubuntu-\${arch}.\${ext}`,
+    desktop: {
+      entry: {
+        Name: isDev ? 'SkyFi Dev' : 'SkyFi',
+        Icon: isDev ? 'skyfi-desktop-dev' : 'skyfi-desktop',
+      },
+    },
+  },
+  deb: {
+    packageName: isDev ? 'skyfi-desktop-dev' : 'skyfi-desktop',
   },
   win: {
     target: ['nsis'],

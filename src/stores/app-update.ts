@@ -107,16 +107,32 @@ export const useAppUpdateStore = defineStore('app-update', () => {
     if (!manual && useOnlineStore().isOnline === false) return;
     checking.value = true;
     try {
+      // const info = inApk ? await getShellInfo() : null;
+      // shell.value = info?.version ?? null;
+      // const platform = inApk ? shellPlatform(info?.appId) : desktopPlatform();
+      // const update = await fetchAppUpdate(BUNDLE_VERSION, info?.version ?? null, platform);
+
       const info = inApk ? await getShellInfo() : null;
-      shell.value = info?.version ?? null;
+      const desktopInfo = inDesktop ? await bridge!.getInfo() : null;
+
+      const shellVersion = info?.version ?? desktopInfo?.version ?? null;
+      shell.value = shellVersion;
+
       const platform = inApk ? shellPlatform(info?.appId) : desktopPlatform();
-      const update = await fetchAppUpdate(BUNDLE_VERSION, info?.version ?? null, platform);
+
+      const update = await fetchAppUpdate(BUNDLE_VERSION, shellVersion, platform);
+
       if (!update) {
         pending.value = null;
         bundleId.value = null;
         promptOpen.value = false;
         if (manual) {
-          const who = info ? `бандл ${BUNDLE_VERSION} · APK ${info.version}` : `бандл ${BUNDLE_VERSION}`;
+          // const who = info ? `бандл ${BUNDLE_VERSION} · APK ${info.version}` : `бандл ${BUNDLE_VERSION}`;
+          const who = inApk
+              ? `бандл ${BUNDLE_VERSION} · APK ${info?.version ?? '—'}`
+              : inDesktop
+                  ? `бандл ${BUNDLE_VERSION} · Electron ${desktopInfo?.version ?? '—'}`
+                  : `бандл ${BUNDLE_VERSION}`;
           useToastStore().show('Обновлений нет', who);
         }
         return;
