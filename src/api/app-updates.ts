@@ -10,7 +10,9 @@ export function fetchAppUpdate(current: string, shell: string | null, platform: 
     params: {
       platform,
       current,
-      ...(shell != null ? { shell, apk: 1 } : {}),
+      // ...(shell != null ? { shell, apk: 1 } : {}),
+      ...(shell ? { shell } : {}),
+      ...(platform === 'android' && shell ? { apk: 1 } : {}),
     },
   });
 }

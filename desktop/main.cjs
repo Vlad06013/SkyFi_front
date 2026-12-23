@@ -73,7 +73,7 @@ function registerBundleProtocol() {
 }
 
 function createWindow() {
-  const icon = path.join(loadDir ?? app.getAppPath(), 'dist', 'favicon.png');
+  const icon = path.join(app.getAppPath(), 'desktop', 'icons', 'skyfi.png');
   const window = new BrowserWindow({
     width: 1280,
     height: 840,
@@ -124,6 +124,7 @@ function registerIpc() {
     const ready = findReadyBundle(root(), info.version);
     return {
       platform: info.platform,
+      version: app.getVersion(),
       builtinVersion: info.version,
       bundleVersion: ready?.version ?? null,
     };

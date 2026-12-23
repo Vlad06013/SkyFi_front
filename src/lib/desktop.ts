@@ -2,7 +2,12 @@
  *  desktop/preload.cjs. В браузере и в APK его нет — desktopApi() null. */
 export interface DesktopBridge {
   /** Версии встроенного и применённого OTA-бандла + платформа сборки. */
-  getInfo(): Promise<{ platform: string | null; builtinVersion: string; bundleVersion: string | null }>;
+  getInfo(): Promise<{
+    platform: string | null;
+    version: string;
+    builtinVersion: string;
+    bundleVersion: string | null;
+  }>;
   /** Скачать OTA-бандл: нативное скачивание, сверка sha256, распаковка. */
   download(options: { url: string; sha256: string; version: string }): Promise<void>;
   /** Перезапуск приложения на скачанном бандле. */
