@@ -406,9 +406,12 @@ export default defineComponent({
 
     function onPointerDown(event: PointerEvent) {
       if (event.button !== 0) return;
+
       const el = event.currentTarget;
       if (!(el instanceof HTMLElement)) return;
+
       stopGlide();
+
       drag = {
         id: event.pointerId,
         y: sideWheel.value ? event.clientY : event.clientX,
@@ -416,9 +419,33 @@ export default defineComponent({
         moved: false,
         samples: [{ t: performance.now(), rot: rot.value }],
       };
+
       dragging.value = true;
-      el.setPointerCapture(event.pointerId);
+
+      // Захватываем указатель самой кнопкой станции,
+      // чтобы обычный click продолжал приходить на неё.
+      const target = event.target instanceof Element
+          ? event.target.closest<HTMLElement>('.wave-arc-item')
+          : null;
+
+      (target ?? el).setPointerCapture(event.pointerId);
     }
+
+    // function onPointerDown(event: PointerEvent) {
+    //   if (event.button !== 0) return;
+    //   const el = event.currentTarget;
+    //   if (!(el instanceof HTMLElement)) return;
+    //   stopGlide();
+    //   drag = {
+    //     id: event.pointerId,
+    //     y: sideWheel.value ? event.clientY : event.clientX,
+    //     rot: rot.value,
+    //     moved: false,
+    //     samples: [{ t: performance.now(), rot: rot.value }],
+    //   };
+    //   dragging.value = true;
+    //   el.setPointerCapture(event.pointerId);
+    // }
 
     function onPointerMove(event: PointerEvent) {
       if (!drag || event.pointerId !== drag.id) return;
