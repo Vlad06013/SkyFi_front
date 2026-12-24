@@ -5,6 +5,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('skyfiDesktop', {
   getInfo: () => ipcRenderer.invoke('skyfi:info'),
+  getDeviceInfo: () => ipcRenderer.invoke('skyfi:device-info'),
   download: (options) => ipcRenderer.invoke('skyfi:download', options),
   applyUpdate: () => ipcRenderer.invoke('skyfi:apply-update'),
   notifyAppReady: () => ipcRenderer.invoke('skyfi:notify-app-ready'),

@@ -25,6 +25,7 @@ const {
 
 const SCHEME = 'skyfi';
 const DEV_SERVER = process.env.VITE_DEV_SERVER || null;
+const os = require('node:os');
 
 if (process.platform === 'linux') {
   const channel = process.env.SKYFI_BUILD_CHANNEL ?? 'dev';
@@ -140,6 +141,10 @@ function registerIpc() {
       bundleVersion: ready?.version ?? null,
     };
   });
+  ipcMain.handle('skyfi:device-info', () => ({
+    name: os.hostname(),
+    platform: process.platform,
+  }));
   ipcMain.handle('skyfi:download', async (event, options) => {
     await downloadBundle({
       root: root(),

@@ -8,6 +8,11 @@ export interface DesktopBridge {
     builtinVersion: string;
     bundleVersion: string | null;
   }>;
+  /** Имя и платформа компьютера. */
+  getDeviceInfo(): Promise<{
+    name: string;
+    platform: string;
+  }>;
   /** Скачать OTA-бандл: нативное скачивание, сверка sha256, распаковка. */
   download(options: { url: string; sha256: string; version: string }): Promise<void>;
   /** Перезапуск приложения на скачанном бандле. */

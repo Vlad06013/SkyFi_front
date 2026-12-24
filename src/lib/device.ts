@@ -4,6 +4,7 @@ import { Device } from '@capacitor/device';
 import { deviceTypeForLayout } from '@/lib/layout-profile';
 import { useLayoutStore } from '@/stores/layout';
 import type { DeviceInput } from '@/types';
+import { desktopApi } from '@/lib/desktop';
 
 const DEVICE_KEY = 'skyfi.device';
 
@@ -42,6 +43,13 @@ export async function clearDevice(): Promise<void> {
 }
 
 async function resolveDeviceName(): Promise<string> {
+  try {
+    const desktopInfo = await desktopApi()?.getDeviceInfo();
+    if (desktopInfo?.name) return desktopInfo.name;
+  } catch {
+    // Electron API недоступен — пробуем Capacitor.
+  }
+
   try {
     const info = await Device.getInfo();
     if (info.model && !['web', 'unknown'].includes(info.model.toLowerCase())) return info.model;
