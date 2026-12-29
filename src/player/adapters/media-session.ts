@@ -22,8 +22,18 @@ export function bindMediaSession() {
   if (!Capacitor.isNativePlatform()) return;
   const player = usePlayerStore();
 
-  const on = (action: MediaSessionAction, run: ActionHandler) =>
-    void MediaSession.setActionHandler({ action }, run).catch(() => undefined);
+  // Нативная сторона плагина СЪЕДАЕТ вызов на каждое событие
+  // (handler.resolve закрывает PluginCall — следующее нажатие того же
+  // action падает в «No handler»): без перерегистрации работало бы
+  // только первое нажатие с момента bind'а (пауза — да, resume — нет).
+  const on = (action: MediaSessionAction, run: ActionHandler) => {
+    const register = () =>
+      void MediaSession.setActionHandler({ action }, (details) => {
+        register();
+        run(details);
+      }).catch(() => undefined);
+    register();
+  };
   on('play', () => {
     stopMediaScrub();
     void player.hardwareTransport('play');
