@@ -341,10 +341,12 @@ export const usePlayerStore = defineStore('player', () => {
   }
 
   /**
-   * Ручной «вперёд». Стор держит только офлайн-волна-гейт; выбор следующего
-   * (очередь → контекст → previous_* → load-context) делает ядро (8c),
-   * исполнение — тот же путь, что у ended (8b). Без блокировки «переход уже
-   * идёт»: ядро синхронно двигает current, а гонки /play разруливает playToken.
+   * Ручной «вперёд». Стор держит два сессионных гейта: офлайн-волна
+   * (вперёд = скачанное) и ждущий возврат в волну (флаг — стор же
+   * снимает, шагом рулит joinWave ниже); остальное (очередь → контекст →
+   * previous_* → load-context) решает ядро (8c), исполнение — тот же
+   * путь, что у ended (8b). Без блокировки «переход уже идёт»: ядро
+   * синхронно двигает current, а гонки /play разруливает playToken.
    */
   function skipNext() {
     cancelPendingSeek();
@@ -352,6 +354,14 @@ export const usePlayerStore = defineStore('player', () => {
     // а включает скачанное избранное.
     if (leavingOfflineWaveSession()) {
       void continueOfflineDownloadsSession({ force: true });
+      return;
+    }
+    // Скачанное играет автоматически из-за обрыва, сеть вернулась: любой
+    // ручной шаг = автопереход — возвращаем в волну (баг 74). Осознанный
+    // выбор пользователя флаг уже снял — тут не сработает.
+    if (shouldResumeWaveAfterCurrent() && !isOfflinePlayback()) {
+      setResumeWaveAfterCurrent(false);
+      void joinWave();
       return;
     }
     const result = dispatchPlayerCommand({ type: 'next', reason: 'manual' });
@@ -433,7 +443,8 @@ export const usePlayerStore = defineStore('player', () => {
   }
 
   /**
-   * Ручной «назад». Сессионный гейт офлайн-волны — стор; порог рестарта
+   * Ручной «назад». Сессионные гейты — стор (офлайн-волна, ждущий
+   * возврат в волну — симметрично skipNext); порог рестарта
    * (>3 с → рестарт, иначе предыдущий из виртуального потока) решает ядро
    * (8c). Позицию из часов элемента синхронизируем в зеркало ДО команды:
    * timeupdate пишет якорь стора мимо диспетчера, иначе ядро решило бы
@@ -443,6 +454,13 @@ export const usePlayerStore = defineStore('player', () => {
     cancelPendingSeek();
     if (leavingOfflineWaveSession()) {
       await continueOfflineDownloadsSession({ force: true });
+      return;
+    }
+    // Симметрично skipNext: автофолбэк ждёт возврата в волну — ручной
+    // «назад» ведёт себя как автопереход (баг 74).
+    if (shouldResumeWaveAfterCurrent() && !isOfflinePlayback()) {
+      setResumeWaveAfterCurrent(false);
+      void joinWave();
       return;
     }
     syncPlayerDispatcher({ positionSeconds: Math.round(positionSeconds.value) });
@@ -1140,6 +1158,9 @@ export const usePlayerStore = defineStore('player', () => {
     // При уходе из нескачанной волны фолбэк выбирает случайный скачанный трек:
     // показывать первый из списка в превью было бы обещанием не того трека.
     if (leavingOfflineWaveSession()) return null;
+    // Автофолбэк ждёт возврата в волну: следующий шаг — волна (конкретного
+    // трека в превью нет), а не следующий скачанный из контекста (баг 74).
+    if (shouldResumeWaveAfterCurrent() && !isOfflinePlayback()) return null;
     const action = isOfflinePlayback()
       ? resolveOfflineNext(engineContext(), 'manual', isOfflinePlayable, () => crypto.randomUUID()).action
       : resolveNext(engineContext(), 'manual');
@@ -1147,6 +1168,7 @@ export const usePlayerStore = defineStore('player', () => {
   });
   const previewPrevious = computed<AnySnapshot | null>(() => {
     if (leavingOfflineWaveSession()) return null;
+    if (shouldResumeWaveAfterCurrent() && !isOfflinePlayback()) return null;
     const action = isOfflinePlayback()
       ? resolveOfflinePrevious(engineContext(), SKIP_RESTART_AFTER, isOfflinePlayable)
       : resolvePrevious(engineContext(), SKIP_RESTART_AFTER);
