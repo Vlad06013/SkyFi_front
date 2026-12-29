@@ -52,7 +52,6 @@ const trackB = { ...trackA, source_id: 'b2', title: 'B' } as const;
 
 describe('player/drivers/audio-driver', () => {
   let pauseSpy: ReturnType<typeof vi.spyOn>;
-  let loadSpy: ReturnType<typeof vi.spyOn>;
   let playSpy: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
@@ -68,7 +67,6 @@ describe('player/drivers/audio-driver', () => {
     }));
     // jsdom не умеет медиа-методы — глушим шум и следим за вызовами.
     pauseSpy = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => undefined);
-    loadSpy = vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => undefined);
     playSpy = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
   });
 
@@ -77,11 +75,11 @@ describe('player/drivers/audio-driver', () => {
     setAudioDriverEvents(() => undefined);
   });
 
-  it('смена трека: предыдущий элемент глушится, новый поток идёт в свежий', async () => {
+  it('смена трека: старый играет, пока новый буферизуется; обмен по canplay', async () => {
     const player = usePlayerStore();
     useAudioPlayback();
 
-    // Трек A: уходит get-url, поток встаёт в элемент.
+    // Трек A: ссылка уходит, pending-элемент ждёт canplay.
     player.state = {
       ...player.state,
       current_snapshot: trackA,
@@ -90,30 +88,38 @@ describe('player/drivers/audio-driver', () => {
     };
     await flushPromises();
 
-    const first = getAudioElement()!;
+    const first = withSrc()!;
     expect(fetchAudioUrlMock).toHaveBeenCalledTimes(1);
     expect(first.src).toBe('http://stream.example/a1.mp3');
-    expect(loadSpy).not.toHaveBeenCalled();
-    expect(playSpy).toHaveBeenCalled();
-    expect(first.muted).toBe(false);
+    expect(playSpy).not.toHaveBeenCalled();
 
-    // Трек B: тот же элемент на Android WebView отдаёт хвост декодера.
-    // Старый глушим и снимаем, новый src — в свежем элементе.
+    // canplay: обмен, старт.
+    swapIn();
+    await flushPromises();
+    expect(getAudioElement()).toBe(first);
+    expect(playSpy).toHaveBeenCalledTimes(1);
+    pauseSpy.mockClear();
+
+    // Трек B: старый НЕ тронут, пока новый буферизуется.
     player.state = { ...player.state, current_snapshot: trackB };
     await flushPromises();
 
-    const second = getAudioElement()!;
+    const second = withSrc()!;
     expect(fetchAudioUrlMock).toHaveBeenCalledTimes(2);
     expect(second).not.toBe(first);
     expect(second.src).toBe('http://stream.example/b2.mp3');
     expect(second.muted).toBe(false);
-    expect(first.muted).toBe(true);
-    expect(first.volume).toBe(0);
-    expect(first.hasAttribute('src')).toBe(false);
-    expect(loadSpy).toHaveBeenCalledTimes(1);
-    expect(pauseSpy).toHaveBeenCalled();
+    expect(pauseSpy).not.toHaveBeenCalled();
 
-    // Хвост событий старого элемента не рулит новым треком.
+    // canplay: пауза старого и старт нового одним стеком.
+    swapIn();
+    await flushPromises();
+    expect(getAudioElement()).toBe(second);
+    expect(pauseSpy).toHaveBeenCalledTimes(1);
+    expect(first.isConnected).toBe(false);
+    expect(second.volume).toBeCloseTo(0.72, 2);
+
+    // Хвостовые события старого элемента не рулят новым треком.
     const ended = vi.spyOn(player, 'handleTrackEnded').mockImplementation(() => undefined);
     player.setAudioPlaying(true);
     first.dispatchEvent(new Event('ended'));
@@ -268,7 +274,7 @@ describe('player/drivers/audio-driver', () => {
     expect(fallback).toHaveBeenCalledWith({ force: true });
   });
 
-  it('мёртвая зона (баг 65): откат на appliedKey снимает глушение silenceOutgoing', async () => {
+  it('мёртвая зона (баг 65): откат на играющий трек не трогает элемент', async () => {
     const player = usePlayerStore();
     useAudioPlayback();
     let rejectB: ((cause: unknown) => void) | null = null;
@@ -290,28 +296,33 @@ describe('player/drivers/audio-driver', () => {
       active_device_id: 'uuid-1',
     };
     await flushPromises();
+    swapIn();
+    await flushPromises();
+    pauseSpy.mockClear();
     const el = getAudioElement()!;
     expect(el.muted).toBe(false);
     expect(el.volume).toBeCloseTo(0.72, 2);
 
+    // B летит: старый элемент НЕ глушен и НЕ на паузе — играет дальше.
     player.state = { ...player.state, current_snapshot: trackB };
     await flushPromises();
-    expect(el.muted).toBe(true);
-    expect(el.volume).toBe(0);
+    expect(pauseSpy).not.toHaveBeenCalled();
+    expect(el.muted).toBe(false);
+    expect(el.volume).toBeCloseTo(0.72, 2);
 
-    // Стор откатил состояние на трек A, который всё ещё стоит в элементе.
-    useOnlineStore().isOnline = true;
+    // Стор откатил состояние на трек A, который всё ещё играет.
     player.state = { ...player.state, current_snapshot: trackA, is_playing: true };
     await flushPromises();
     rejectB?.(new ApiError(null, 'network', 'Нет соединения.'));
     await flushPromises();
 
     expect(getAudioElement()).toBe(el);
+    expect(pauseSpy).not.toHaveBeenCalled();
     expect(el.muted).toBe(false);
     expect(el.volume).toBeCloseTo(0.72, 2);
   });
 
-  it('кряканье (баг 69): переход с локального файла тоже глушит исходящий элемент', async () => {
+  it('переход с локального файла (баг 69): старый играет, пока новый буферизуется', async () => {
     const player = usePlayerStore();
     useAudioPlayback();
     const localA = 'http://localhost/_capacitor_file_/a.mp3';
@@ -329,17 +340,28 @@ describe('player/drivers/audio-driver', () => {
       active_device_id: 'uuid-1',
     };
     await flushPromises();
+    swapIn();
+    await flushPromises();
     const first = getAudioElement()!;
     expect(first.muted).toBe(false);
+    pauseSpy.mockClear();
 
     player.state = { ...player.state, current_snapshot: trackB };
     await flushPromises();
 
-    const second = getAudioElement()!;
+    const second = withSrc()!;
     expect(second).not.toBe(first);
     expect(second.src).toBe(localB);
-    expect(first.muted).toBe(true);
-    expect(first.volume).toBe(0);
+    // Старый не глушен и не в паузе — звучит, пока новый буферизуется.
+    expect(first.muted).toBe(false);
+    expect(first.volume).toBeCloseTo(0.72, 2);
+    expect(pauseSpy).not.toHaveBeenCalled();
+
+    // Обмен: старый отпущен (вышел из DOM), новый — текущий.
+    swapIn();
+    await flushPromises();
+    expect(getAudioElement()).toBe(second);
+    expect(first.isConnected).toBe(false);
     playableSpy.mockRestore();
   });
 
@@ -352,6 +374,8 @@ describe('player/drivers/audio-driver', () => {
       is_playing: true,
       active_device_id: 'uuid-1',
     };
+    await flushPromises();
+    swapIn();
     await flushPromises();
     expect(getAudioElement()).not.toBeNull();
     playSpy.mockClear();
@@ -366,6 +390,18 @@ describe('player/drivers/audio-driver', () => {
     expect(pauseSpy).toHaveBeenCalledTimes(1);
   });
 });
+
+/** Pending-элемент — последний <audio> в хосте с установленным src
+ *  (текущий, уже звучащий, тоже держит src — он раньше в DOM). */
+function withSrc(): HTMLAudioElement | null {
+  const all = document.querySelectorAll<HTMLAudioElement>('#skyfi-audio audio[src]');
+  return all[all.length - 1] ?? null;
+}
+
+/** Досылаем canplay pending-элементу: драйвер делает обмен. */
+function swapIn(): void {
+  withSrc()?.dispatchEvent(new Event('canplay'));
+}
 
 function stubBuffered(
   el: HTMLAudioElement,

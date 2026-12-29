@@ -362,8 +362,8 @@ export default defineComponent({
           const width = el.clientWidth + gap;
           const threshold = Math.max(swipeThresholdMin, width * swipeThresholdRatio);
           const restartOnly = positionSeconds.value > player.skipRestartAfter;
-          if (dx <= -threshold && previewNext.value) finishSwipe(-width, () => skipNext());
-          else if (dx >= threshold && previewPrevious.value && !restartOnly) finishSwipe(width, () => { void skipPrevious(); });
+          if (dx <= -threshold && player.canStepNext) finishSwipe(-width, () => skipNext());
+          else if (dx >= threshold && player.canStepPrevious && !restartOnly) finishSwipe(width, () => { void skipPrevious(); });
           else if (dx >= threshold && restartOnly) finishSwipe(0, () => { void skipPrevious(); });
           else finishSwipe(0);
         },

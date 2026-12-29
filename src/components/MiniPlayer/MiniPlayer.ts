@@ -170,7 +170,7 @@ export default defineComponent({
     }
 
     function commitNext() {
-      if (!previewNext.value) {
+      if (!player.canStepNext) {
         scrollToSlot(1);
         return;
       }
@@ -182,7 +182,7 @@ export default defineComponent({
 
     function commitPrev() {
       const restartOnly = player.positionSeconds > skipRestartAfter;
-      if (!previewPrevious.value) {
+      if (!player.canStepPrevious) {
         scrollToSlot(1);
         return;
       }

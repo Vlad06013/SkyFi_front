@@ -1174,6 +1174,31 @@ export const usePlayerStore = defineStore('player', () => {
       : resolvePrevious(engineContext(), SKIP_RESTART_AFTER);
     return action.action === 'play' ? action.snapshot : null;
   });
+
+  /**
+   * Шаг переключит что-то, даже если конкретный трек в превью неизвестен
+   * (конец контекста → фолбэк избранного, уход в скачанное офлайн, ждущий
+   * возврат в волну). Гейт свайпа смотрит сюда, а не на previewNext —
+   * иначе свайп отскакивал бы в состояниях, где переход реален.
+   */
+  const canStepNext = computed(() => {
+    if (previewNext.value) return true;
+    if (leavingOfflineWaveSession()) return true;
+    if (shouldResumeWaveAfterCurrent() && !isOfflinePlayback()) return true;
+    const action = isOfflinePlayback()
+      ? resolveOfflineNext(engineContext(), 'manual', isOfflinePlayable, () => crypto.randomUUID()).action
+      : resolveNext(engineContext(), 'manual');
+    return action.action !== 'noop';
+  });
+  const canStepPrevious = computed(() => {
+    if (previewPrevious.value) return true;
+    if (leavingOfflineWaveSession()) return true;
+    if (shouldResumeWaveAfterCurrent() && !isOfflinePlayback()) return true;
+    const action = isOfflinePlayback()
+      ? resolveOfflinePrevious(engineContext(), SKIP_RESTART_AFTER, isOfflinePlayable)
+      : resolvePrevious(engineContext(), SKIP_RESTART_AFTER);
+    return action.action !== 'noop';
+  });
   const album = computed(() => {
     const snap = current.value;
     if (snap?.type === 'track') return snap.album?.title ?? '';
@@ -1539,6 +1564,8 @@ export const usePlayerStore = defineStore('player', () => {
     artist,
     previewNext,
     previewPrevious,
+    canStepNext,
+    canStepPrevious,
     skipRestartAfter: SKIP_RESTART_AFTER,
     album,
     durationSeconds,

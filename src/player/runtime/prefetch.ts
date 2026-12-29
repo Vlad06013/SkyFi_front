@@ -49,20 +49,26 @@ let clipWarmQueue: Promise<void> = Promise.resolve();
 let warmAbort: AbortController | null = null;
 /** Ключи списка, который уже качается. Повтор того же списка не сбрасывает его. */
 let warmingKeys = '';
+/** Аудио-прогрев окна: новый прогон обрывает летящий прежний — запрос
+ *  трека по тапу не должен делить сеть с устаревшим греем (листание). */
+let audioWarmGen = 0;
+let audioWarmAbort: AbortController | null = null;
 
 export function useStreamPrefetch() {
   const player = usePlayerStore();
   const online = useOnlineStore();
   const auth = useAuthStore();
 
-  async function ensureAudio(snapshot: AnySnapshot): Promise<void> {
+  async function ensureAudio(snapshot: AnySnapshot, signal: AbortSignal): Promise<void> {
+    if (signal.aborted) return;
     if (snapshot.type === 'track' && useDownloadsStore().isDownloaded(snapshot)) return;
     if (getCachedStream(snapshot)?.kind === 'audio') return;
     const key = `audio:${snapshotKey(snapshot)}`;
     if (inflight.has(key)) return;
     inflight.add(key);
     try {
-      const payload = await fetchAudioUrl(snapshot);
+      const payload = await fetchAudioUrl(snapshot, signal);
+      if (signal.aborted) return;
       cacheAudioUrl(snapshot, payload.url, payload.ttlSec);
     } catch {
       /* предзагрузка молчит */
@@ -180,18 +186,26 @@ export function useStreamPrefetch() {
     const { ahead, back } = player.adjacentSnapshots(AHEAD_COUNT, BACK_COUNT);
     const clipMode = player.clipMode;
     const clipTracks: TrackSnapshot[] = [];
+    // Новый прогон отменяет летящий прогрев прежнего окна.
+    audioWarmAbort?.abort();
+    const audioController = new AbortController();
+    audioWarmAbort = audioController;
+    const audioGen = ++audioWarmGen;
+    const audioSignal = audioController.signal;
     ahead.forEach((snapshot) => {
+      if (audioGen !== audioWarmGen) return;
       if (snapshot.type === 'video') {
         void ensureVideo(snapshot);
         return;
       }
-      void ensureAudio(snapshot);
+      void ensureAudio(snapshot, audioSignal);
       if (clipMode && snapshot.type === 'track') clipTracks.push(snapshot);
     });
     if (clipTracks.length) enqueueClipWarm(clipTracks);
     for (const snapshot of back) {
+      if (audioGen !== audioWarmGen) break;
       if (snapshot.type === 'video') void ensureVideo(snapshot);
-      else void ensureAudio(snapshot);
+      else void ensureAudio(snapshot, audioSignal);
     }
   }
 
