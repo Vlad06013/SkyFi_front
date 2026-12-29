@@ -50,7 +50,6 @@
               class="track-title mp-link"
               type="button"
               :disabled="entityLinkPending"
-              @pointerdown.stop
               @click.stop="openTrackAlbum(pane.snapshot)"
             >{{ pane.title }}</button>
             <div v-else class="track-title">{{ pane.title }}</div>
@@ -59,7 +58,6 @@
               class="track-artist mp-link"
               type="button"
               :disabled="entityLinkPending"
-              @pointerdown.stop
               @click.stop="openArtist(pane.snapshot)"
             >{{ pane.artist }}</button>
             <div v-else class="track-artist">{{ pane.artist }}</div>

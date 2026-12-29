@@ -256,7 +256,7 @@ describe('components/MiniPlayer — свайпы (баг 15)', () => {
   });
 
   it('свайп, начатый по .track-meta мимо кнопок, переключает трек', async () => {
-    const { wrapper, el, skipNext, pump } = setup();
+    const { wrapper, skipNext, pump } = setup();
     await nextTick();
 
     // Жест начинается по пустому месту .track-meta — не по кнопке .mp-link.
@@ -272,6 +272,30 @@ describe('components/MiniPlayer — свайпы (баг 15)', () => {
     pump(200);
 
     expect(skipNext).toHaveBeenCalledTimes(1);
+    wrapper.unmount();
+  });
+
+  it('свайп, начатый по названию, переключает трек и глушит хвостовой click', async () => {
+    routerPush.mockClear();
+    const { wrapper, skipNext, pump } = setup();
+    await nextTick();
+
+    // Длинное название перекрывает бар — жест начинается по .mp-link.
+    const link = wrapper.get('.mp-pane:nth-child(2) .track-title.mp-link').element as HTMLElement;
+    const bubbled = (type: string, x: number): Event => {
+      const event = pointer(type, x);
+      event.initEvent(type, true, true);
+      return event;
+    };
+    link.dispatchEvent(bubbled('pointerdown', 220));
+    window.dispatchEvent(bubbled('pointermove', 90));
+    window.dispatchEvent(bubbled('pointerup', 90));
+    pump(200);
+
+    expect(skipNext).toHaveBeenCalledTimes(1);
+    // Хвостовой click того же жеста — не переход на альбом.
+    link.dispatchEvent(bubbled('click', 90));
+    expect(routerPush).not.toHaveBeenCalled();
     wrapper.unmount();
   });
 });
@@ -333,6 +357,44 @@ describe('components/MiniPlayer — ссылка на исполнителя', (
       }),
     );
     expect(openExpanded).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
+  it('тап по названию (pointerdown/up без движения) по-прежнему ведёт на деталку', async () => {
+    routerPush.mockClear();
+    vi.mocked(fetchEntityDetails).mockReset();
+    vi.mocked(fetchEntityDetails).mockResolvedValue({
+      entity: { type: 'artist', source_type: 'yandex_music', source_id: 'a1', title: 'A', artists: [], cover_url: null },
+      tracks: { items: [], total: 0, has_more: false },
+      albums: { items: [], total: 0, has_more: false },
+    });
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    const player = usePlayerStore();
+    player.state = {
+      ...player.state,
+      current_snapshot: { ...track('t1'), artists: [{ name: 'Кино', source_id: 'a1' }] },
+      is_playing: false,
+    };
+    const wrapper = mount(MiniPlayer, { global: { plugins: [pinia] } });
+    await nextTick();
+
+    const link = wrapper.get('.mp-pane:nth-child(2) .track-artist.mp-link').element as HTMLElement;
+    const bubbled = (type: string, x: number): Event => {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperties(event, {
+        clientX: { value: x },
+        pointerId: { value: 1 },
+        pointerType: { value: 'touch' },
+        button: { value: 0 },
+      });
+      return event;
+    };
+    link.dispatchEvent(bubbled('pointerdown', 220));
+    window.dispatchEvent(bubbled('pointerup', 220));
+    link.dispatchEvent(bubbled('click', 220));
+
+    await vi.waitFor(() => expect(routerPush).toHaveBeenCalledWith({ path: '/artist/yandex_music/a1' }));
     wrapper.unmount();
   });
 

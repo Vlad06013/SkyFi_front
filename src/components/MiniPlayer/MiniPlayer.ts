@@ -219,9 +219,10 @@ export default defineComponent({
 
     let disarmTapClick: (() => void) | null = null;
 
-    /** Тап по бару открывает развёртку, но хвостовой click этого же жеста не должен
-     *  доставаться кнопкам уже открытого плеера (название трека/артист в футере). */
-    function openExpandedGuarded() {
+    /** Глушит ближайший click (capture) — хвостовой клик жеста: драг/свайп
+     *  не должен доставаться кнопкам под пальцем (название трека/артист,
+     *  кнопки уже открытого плеера). Новый pointerdown или 500 мс — снимают. */
+    function swallowUpcomingClick() {
       disarmTapClick?.();
       let timer: ReturnType<typeof setTimeout> | null = null;
       const disarm = () => {
@@ -239,14 +240,23 @@ export default defineComponent({
       window.addEventListener('click', swallow, { capture: true, once: true });
       window.addEventListener('pointerdown', disarm, { capture: true, once: true });
       timer = setTimeout(disarm, 500);
+    }
+
+    /** Тап по бару открывает развёртку, но хвостовой click этого же жеста не должен
+     *  доставаться кнопкам уже открытого плеера (название трека/артист в футере). */
+    function openExpandedGuarded() {
+      swallowUpcomingClick();
       openExpanded();
     }
 
     function onDragStart(event: PointerEvent) {
       if (event.pointerType === 'mouse' && event.button !== 0) return;
-      // Лайк, play, название и исполнитель — свои кнопки. Тап по остальному
-      // бару (обложка, отступы, прогресс) разворачивает плеер.
-      if (event.target instanceof Element && event.target.closest('.icon-btn, .fab, .mp-link')) return;
+      // Лайк и play — свои кнопки, жест по ним не свайп. Название/исполнитель
+      // (.mp-link) — тоже кнопки, но жест по ним теперь листает: драг глушит
+      // их click (баг 48 сузил ссылку до ширины текста — длинное название
+      // закрывало весь бар, и свайп негде было поймать).
+      if (event.target instanceof Element && event.target.closest('.icon-btn, .fab')) return;
+      const startedOnLink = event.target instanceof Element && event.target.closest('.mp-link') != null;
       const el = trackEl.value;
       if (!el) return;
       // Новый жест посреди докрутки: коммит не теряем, применяем сразу.
@@ -263,9 +273,13 @@ export default defineComponent({
         up: () => {
           dragging.value = false;
           if (Math.abs(lastDx) < tapSlop) {
-            openExpandedGuarded();
+            // Тап по названию/артисту обрабатывает родной click (переход
+            // на альбом/артиста); тап по остальному бару — развёртка.
+            if (!startedOnLink) openExpandedGuarded();
             return;
           }
+          // Драг по ссылке: click этой же панели — хвост жеста, не переход.
+          if (startedOnLink) swallowUpcomingClick();
           // Коммит — сразу по пальцу, не по остановке smooth-скролла (баг 15):
           // дебаунс settle схлопывал быстрые свайпы в один, терял коммит,
           // начатый во время нового драга, а лента, уже стоящая на краю,
