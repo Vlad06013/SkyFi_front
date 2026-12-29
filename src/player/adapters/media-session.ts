@@ -2,6 +2,7 @@ import { Capacitor } from '@capacitor/core';
 import { MediaSession } from '@capgo/capacitor-media-session';
 import type { ActionHandler, MediaSessionAction, MediaSessionPlaybackState } from '@capgo/capacitor-media-session';
 import { watch } from 'vue';
+import { onAudioBecomingNoisy } from '@/lib/audio-focus';
 import { artistsLine, snapshotCover } from '@/lib/cover';
 import { noteMediaScrub, stopMediaScrub } from '@/lib/media-scrub';
 import { hardwareSkip } from '@/player/adapters/media-keys';
@@ -14,7 +15,8 @@ import { usePlayerStore } from '@/player/runtime/store';
  * и позиция зеркалятся из стора; кнопки уведомления/локскрина ведут в те
  * же команды, что медиа-клавиши (media-keys). Удержание next/prev на руле
  * приходит потоком seekforward/seekbackward — это перемотка (media-scrub).
- * В браузере — no-op.
+ * Отключение наушников (провод/Bluetooth) — пауза через нативный
+ * ресивер ACTION_AUDIO_BECOMING_NOISY (lib/audio-focus). В браузере — no-op.
  */
 export function bindMediaSession() {
   if (!Capacitor.isNativePlatform()) return;
@@ -38,6 +40,14 @@ export function bindMediaSession() {
   on('seekto', (details) => {
     stopMediaScrub();
     if (typeof details.seekTime === 'number') player.seek(details.seekTime);
+  });
+
+  // Отключение наушников: пауза, как у любого плеера (баг 73). Пульту
+  // звук не локальный — на его устройстве глушить нечего.
+  onAudioBecomingNoisy(() => {
+    if (!player.isActiveDevice) return;
+    stopMediaScrub();
+    void player.hardwareTransport('pause');
   });
 
   // Звук играет только с активного устройства: пульту сервис и уведомление
