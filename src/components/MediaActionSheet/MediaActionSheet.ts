@@ -63,6 +63,8 @@ export default defineComponent({
 
     const shareUrl = ref<string | null>(null);
     const shareLoading = ref(false);
+    /** Тап по другу в полёте: повторный клик (глючный экран, лаг) не шлёт дубль. */
+    const picking = ref(false);
     let sharePromise: Promise<string | null> | null = null;
 
     /** Публичная ссылка источника с бэка (api.md §13); параллельные вызовы дедуплицируем. */
@@ -115,7 +117,8 @@ export default defineComponent({
     }
 
     async function pickQueue(friend: FriendEntry) {
-      if (!props.entity.snapshot) return;
+      if (!props.entity.snapshot || picking.value) return;
+      picking.value = true;
       try {
         await addToFriendQueue(friend.user.id, props.entity.snapshot);
         toast.show(`${props.entity.title} — ${friend.user.name} в очередь`, 'отправили другу');
@@ -123,11 +126,17 @@ export default defineComponent({
       } catch (cause) {
         if (isOfflineError(cause)) return;
         toast.show(cause instanceof Error ? cause.message : 'Не удалось отправить', '', true);
+      } finally {
+        picking.value = false;
       }
     }
 
     async function pickShare(friend: FriendEntry) {
-      if (!props.entity.snapshot) return;
+      if (!props.entity.snapshot || picking.value) return;
+      // Без гарда повторный тап на медленной сети шлёт то же сообщение
+      // ещё раз (свежий client_uuid — бэк это разные сообщения, и в чате
+      // у друга дубли).
+      picking.value = true;
       const uuid = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
         ? crypto.randomUUID()
         : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
@@ -148,6 +157,8 @@ export default defineComponent({
       } catch (cause) {
         if (isOfflineError(cause)) return;
         toast.show(cause instanceof Error ? cause.message : 'Не удалось поделиться', '', true);
+      } finally {
+        picking.value = false;
       }
     }
 
@@ -209,6 +220,7 @@ export default defineComponent({
       coverImage,
       shareUrl,
       shareLoading,
+      picking,
       close,
       pickQueue,
       pickShare,

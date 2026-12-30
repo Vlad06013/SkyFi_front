@@ -9,6 +9,11 @@
   cursor: pointer;
 }
 
+.friend-row:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .device-here {
   flex-shrink: 0;
   font-size: 12px;

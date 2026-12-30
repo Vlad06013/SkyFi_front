@@ -28,6 +28,7 @@
             :key="friend.user.id"
             class="friend-row"
             type="button"
+            :disabled="picking"
             @click="sheet === 'friend-share' ? pickShare(friend) : pickQueue(friend)"
           >
             <div class="avatar ini" :class="friendTone(friend.user.id)">
