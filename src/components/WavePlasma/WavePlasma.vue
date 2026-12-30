@@ -1,6 +1,7 @@
 <template>
   <div class="wave-plasma" aria-hidden="true">
     <canvas ref="plasma" class="wave-plasma-canvas" width="200" height="200" />
+    <canvas ref="snow" class="wave-snow-canvas" />
   </div>
 </template>
 

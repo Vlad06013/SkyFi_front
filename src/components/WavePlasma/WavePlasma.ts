@@ -41,6 +41,7 @@ export default defineComponent({
   },
   setup(props) {
     const plasma = ref<HTMLCanvasElement | null>(null);
+    const snow = ref<HTMLCanvasElement | null>(null);
     let auraFrame = 0;
     let live = false;
     let plasmaImage: ImageData | null = null;
@@ -54,6 +55,152 @@ export default defineComponent({
     let lastReal = -1;
     let clock = 0;
     const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    interface SnowFlake {
+      x: number;
+      y: number;
+      r: number;
+      vy: number;
+      wobble: number;
+      wobbleSpeed: number;
+      phase: number;
+      alpha: number;
+      /** Скорость сноса ветром (css px/с) — задействуется при воспроизведении. */
+      wind: number;
+      /** Турбулентность: частота и фаза собственного качания порыва снежинки. */
+      turbSpeed: number;
+      turbPhase: number;
+      /** Порог бури: снежинка вылетает, когда буря догоняет этот уровень. */
+      onset: number;
+    }
+
+    let snowFrame = 0;
+    let flakes: SnowFlake[] = [];
+    let snowLast = -1;
+    let snowDpr = 1;
+    /** Порыв: 0 — тихий снег, 1 — снегопад с ветром. Плавно к цели. */
+    let gust = 0;
+    /** Уровень снегопада: дышит сам по себе — бывают затишья вплоть до
+     *  почти пустого неба и обратные нарастания. Медленное блуждание. */
+    let snowLevel = 0.8;
+    let snowLevelAim = 0.8;
+    let snowShiftAt = 0;
+    /** Направление и сила ветра: блуждание по целям, значения подтягиваются
+     *  плавно — развороты редки и проходят через штиль. */
+    let windDir = 0.6;
+    let windDirAim = 0.6;
+    let windGain = 1;
+    let windGainAim = 1;
+    let windShiftAt = 0;
+
+    function seedSnow(width: number, height: number) {
+      const area = (width / snowDpr) * (height / snowDpr);
+      const count = Math.max(130, Math.min(520, Math.round(area / 3000)));
+      // Снежинки рождаются только над верхом видимого окна, растянуто
+      // на четверть экрана вглубь: первая сыпь за секунду, дальше волнами.
+      flakes = Array.from({ length: count }, () => ({
+        x: Math.random() * width,
+        y: -(8 + Math.random() * height * 0.25) * snowDpr,
+        r: (1.2 + Math.random() * 1.6) * snowDpr,
+        vy: (28 + Math.random() * 45) * snowDpr,
+        wobble: (6 + Math.random() * 22) * snowDpr,
+        wobbleSpeed: 0.6 + Math.random() * 1.4,
+        phase: Math.random() * Math.PI * 2,
+        alpha: 0.92 + Math.random() * 0.08,
+        wind: (180 + 300 * Math.sqrt(Math.random())) * snowDpr,
+        turbSpeed: 0.5 + Math.random() * 1.1,
+        turbPhase: Math.random() * Math.PI * 2,
+        onset: Math.random(),
+      }));
+    }
+
+    /** Бэкинг под css-размер канваса (меняется при повороте) + пересев снежинок. */
+    function fitSnow() {
+      const canvas = snow.value;
+      if (!canvas) return false;
+      snowDpr = Math.min(2, window.devicePixelRatio || 1);
+      const w = Math.max(1, Math.round(canvas.clientWidth * snowDpr));
+      const h = Math.max(1, Math.round(canvas.clientHeight * snowDpr));
+      if (canvas.width === w && canvas.height === h && flakes.length) return true;
+      canvas.width = w;
+      canvas.height = h;
+      seedSnow(w, h);
+      return true;
+    }
+
+    function paintSnow(time: number) {
+      const canvas = snow.value;
+      const ctx = canvas?.getContext('2d');
+      if (canvas && ctx && fitSnow()) {
+        const dt = snowLast < 0 ? 0.016 : Math.min(0.05, Math.max(0, (time - snowLast) / 1000));
+        snowLast = time;
+        gust += ((props.playing ? 1 : 0) - gust) * Math.min(1, dt * 1.1);
+        if (time > snowShiftAt) {
+          snowShiftAt = time + 8000 + Math.random() * 12000;
+          // Треть смен погоды — глубокое затишье, остальное — от небольшой
+          // мороси до полной метели. Переходы медленные (см. snowLevel).
+          const roll = Math.random();
+          snowLevelAim = roll < 0.32 ? 0.04 + Math.random() * 0.22 : 0.45 + Math.random() * 0.55;
+        }
+        snowLevel += (snowLevelAim - snowLevel) * Math.min(1, dt * 0.2);
+        if (time > windShiftAt) {
+          windShiftAt = time + 6000 + Math.random() * 6000;
+          // Направление: модуль гуляет плавно, знак переворачивается редко —
+          // разворот — длинная дуга через штиль, а не рывок.
+          const flip = Math.random() < 0.05 ? -1 : 1;
+          const mag = Math.max(0.55, Math.min(1, Math.abs(windDirAim) + (Math.random() - 0.5) * 0.3));
+          windDirAim = flip * mag;
+          // Сила блуждает от текущей, без перекидывания на новое значение.
+          windGainAim = Math.max(0.6, Math.min(1.5, windGainAim + (Math.random() - 0.5) * 0.5));
+        }
+        windDir += (windDirAim - windDir) * Math.min(1, dt * 0.45);
+        windGain += (windGainAim - windGain) * Math.min(1, dt * 0.3);
+        const storm = gust * windGain * Math.abs(windDir);
+        // Сколько снега в небе: дыхание погоды + накидка бури при игре.
+        const level = Math.min(1, snowLevel * (0.65 + 0.8 * storm));
+        // В затишье проседает всё — и количество, и скорость оставшихся.
+        const pace = 0.35 + 0.65 * level;
+        const w = canvas.width;
+        const h = canvas.height;
+        ctx.clearRect(0, 0, w, h);
+        ctx.fillStyle = '#fff';
+        ctx.strokeStyle = '#fff';
+        ctx.lineCap = 'round';
+        for (const flake of flakes) {
+          const turb = 0.65 + 0.55 * Math.sin(time * 0.001 * flake.turbSpeed + flake.turbPhase);
+          const vx = Math.sin(time * 0.001 * flake.wobbleSpeed + flake.phase) * flake.wobble + flake.wind * gust * windDir * windGain * turb;
+          const vy = flake.vy * (1 + gust * 2.2);
+          flake.x += vx * pace * dt;
+          flake.y += vy * pace * dt;
+          if (flake.y > h + flake.r) {
+            // Долетела до низа — снова сверху, в той же колонне.
+            flake.y = -flake.r;
+          }
+          // Вылет за бок — вход с противоположного на ТОЙ ЖЕ высоте:
+          // траектория непрерывная, экран — окно в бесконечный мир.
+          if (flake.x > w + flake.r) flake.x = -flake.r;
+          else if (flake.x < -flake.r) flake.x = w + flake.r;
+          // Снежинка живет, пока уровень погоды выше её порога: в затишье
+          // небо пустеет плавно, по одной гаснущей снежинке.
+          const vis = Math.max(0, Math.min(1, (level - flake.onset) / 0.06));
+          if (vis <= 0) continue;
+          const speed = Math.hypot(vx, vy);
+          // Единый рендер: штрих по вектору полёта длиной от скорости.
+          // На тишине длина ~0 и круглый колпачок рисует точку;
+          // буря растит штрих пропорционально — без переключения режимов.
+          const tail = Math.min(22 * snowDpr, speed * 0.012);
+          const k = tail / Math.max(1, speed);
+          ctx.globalAlpha = flake.alpha * vis;
+          ctx.lineWidth = flake.r * 2;
+          ctx.beginPath();
+          ctx.moveTo(flake.x - vx * k, flake.y - vy * k);
+          ctx.lineTo(flake.x, flake.y);
+          ctx.stroke();
+        }
+        ctx.globalAlpha = 1;
+      }
+      if (live && !reduceMotion) snowFrame = requestAnimationFrame(paintSnow);
+    }
 
     function paintAura(time: number) {
       const canvas = plasma.value;
@@ -130,30 +277,50 @@ export default defineComponent({
       auraFrame = 0;
     }
 
+    function startSnow() {
+      if (!live || snowFrame || reduceMotion) return;
+      snowLast = -1;
+      paintSnow(performance.now());
+    }
+
+    function stopSnow() {
+      cancelAnimationFrame(snowFrame);
+      snowFrame = 0;
+    }
+
     function onVisibility() {
-      if (document.visibilityState === 'hidden') stop();
-      else start();
+      if (document.visibilityState === 'hidden') {
+        stop();
+        stopSnow();
+      } else {
+        start();
+        startSnow();
+      }
     }
 
     onMounted(() => {
       live = true;
       document.addEventListener('visibilitychange', onVisibility);
       start();
+      startSnow();
     });
     onActivated(() => {
       live = true;
       start();
+      startSnow();
     });
     onDeactivated(() => {
       live = false;
       stop();
+      stopSnow();
     });
     onBeforeUnmount(() => {
       live = false;
       stop();
+      stopSnow();
       document.removeEventListener('visibilitychange', onVisibility);
     });
 
-    return { plasma };
+    return { plasma, snow };
   },
 });

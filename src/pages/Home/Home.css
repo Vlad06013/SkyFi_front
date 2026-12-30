@@ -484,6 +484,25 @@ html[data-layout='car'] .wave-page > .wave-arc {
   display: flex;
   align-items: center;
   gap: 8px;
+  position: relative;
+}
+
+/* Новогодний сугроб на пилюле прогресса (assets/snow-cap.png, лист
+   Pngtree 5194775): полоса сидит на верхней кромке пилюлы, одним
+   куском без повтора (repeat давал ошмётки соседних копий по краям).
+   Обычный режим — пилюля в .wave-name-row, клип — прямо в .wave-card.
+   z-index выше пилюли: снег лежит поверх заливки прогресса. */
+.wave-name-row::before,
+.wave-pill-lane .wave-card::before {
+  content: '';
+  position: absolute;
+  z-index: 3;
+  top: -10px;
+  left: 12px;
+  right: 12px;
+  height: 20px;
+  background: url('../../assets/snow-cap.png') no-repeat left bottom / 100% 100%;
+  pointer-events: none;
 }
 
 .wave-name .wave-pill {
