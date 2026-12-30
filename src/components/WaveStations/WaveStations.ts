@@ -198,9 +198,11 @@ export default defineComponent({
       const media = (query: string) => typeof window.matchMedia === 'function' && window.matchMedia(query).matches;
       const landscapeShort = media('(orientation: landscape)') && media('(max-height: 500px)');
       const phoneViewport = media('(max-width: 700px)') || (landscapeShort && media('(max-width: 1000px)'));
-      const phone = layout === 'phone' || (layout !== 'car' && layout !== 'tv' && phoneViewport);
+      // Альбомный низкий экран — правая колонка, как у десктопа: горизонтальная
+      // полоса снизу ложилась поверх прогресс-пилюли плеера (CSS в Home.css).
+      const phone = !landscapeShort && (layout === 'phone' || (layout !== 'car' && layout !== 'tv' && phoneViewport));
       stackLabels.value = phone;
-      sideWheel.value = !phone && layout !== 'tv' && (layout === 'car' || media('(min-width: 1051px)'));
+      sideWheel.value = !phone && layout !== 'tv' && (layout === 'car' || landscapeShort || media('(min-width: 1051px)'));
     }
 
     function measure() {

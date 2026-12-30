@@ -33,9 +33,25 @@
     min-height: 0;
   }
 
-  html[data-layout='phone'] .wave-page > .wave-arc.is-stack {
-    flex: 0 0 auto;
-    height: clamp(64px, 22dvh, 96px);
+  /* Карусель станций — правая колонка, как в браузере: горизонтальная
+     полоса снизу ложилась поверх прогресс-пилюли. Плеер без клипа
+     ужимается в левые 80%, чтобы пилюля не залезала под колонку. */
+  html[data-layout='phone'] .wave-page > .wave-arc {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: auto;
+    width: 20%;
+    height: auto;
+    margin: 0;
+    flex: none;
+    mask-image: linear-gradient(to bottom, transparent, #000 64px, #000 calc(100% - 64px), transparent);
+    -webkit-mask-image: linear-gradient(to bottom, transparent, #000 64px, #000 calc(100% - 64px), transparent);
+  }
+
+  html[data-layout='phone'] .wave-page:not(:has(.wave-stage.is-video)) .wave-stage {
+    padding-right: 20%;
   }
 
   html[data-layout='phone'] .wave-page .wave-disc {
@@ -50,9 +66,23 @@
     min-height: 0;
   }
 
+  /* Та же правая колонка для прочих узких альбомных окон (auto-профиль). */
   html:not([data-layout='car']):not([data-layout='tv']) .wave-page > .wave-arc {
-    flex: 0 0 auto;
-    height: clamp(64px, 22dvh, 96px);
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: auto;
+    width: 20%;
+    height: auto;
+    margin: 0;
+    flex: none;
+    mask-image: linear-gradient(to bottom, transparent, #000 64px, #000 calc(100% - 64px), transparent);
+    -webkit-mask-image: linear-gradient(to bottom, transparent, #000 64px, #000 calc(100% - 64px), transparent);
+  }
+
+  html:not([data-layout='car']):not([data-layout='tv']) .wave-page:not(:has(.wave-stage.is-video)) .wave-stage {
+    padding-right: 20%;
   }
 
   html:not([data-layout='car']):not([data-layout='tv']) .wave-page .wave-disc {
