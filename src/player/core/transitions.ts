@@ -37,7 +37,7 @@ export type EngineAction =
 export type NextReason = 'manual' | 'ended';
 
 /** Порог рестарта текущего трека вместо перехода назад (секунды). */
-export const SKIP_RESTART_AFTER = 3;
+export const SKIP_RESTART_AFTER = 5;
 
 /** Идентичность снапшота на проводе — пара source_type + source_id (api.md §1.5). */
 export function snapshotKey(snapshot: AnySnapshot): string {

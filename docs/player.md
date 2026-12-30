@@ -504,7 +504,7 @@ tests/e2e/specs/player/     — слой 2: реальный браузер «д
        **Ключевая деталь `previous`:** перед командой зеркало
        синхронизируется позицией из часов (`positionSeconds` стора):
        `timeupdate` пишет якорь мимо диспетчера, иначе порог рестарта
-       `> 3 с` решался бы по протухшей позиции последнего seek/репорта.
+       `> 5 с` решался бы по протухшей позиции последнего seek/репорта.
        Быстрое листание без блокировки сохранено: ядро синхронно двигает
        `current`, гонки `/play` разруливает `playToken` + `playAbort`.
        `playOrToggle` на текущем треке уже идёт через `togglePlay` →
@@ -513,7 +513,7 @@ tests/e2e/specs/player/     — слой 2: реальный браузер «д
        диспетчере и для превью/prefetch — снос в 8e/9. Спеки:
        `tests/unit/player/runtime/dispatcher-manual.spec.ts` (10 кейсов:
        repeat=one при ручном next, пустой контекст → load-context,
-       волна без justEndedKey, порог 3 с от часов элемента, previous из
+       волна без justEndedKey, порог 5 с от часов элемента, previous из
        очереди в previous_*, быстрое листание с abort, playOrToggle);
        в `dispatcher-lists.spec.ts` подключены хуки `onPlayIntent`/
        `onLoadContext`. E2E `baseline.cy.ts` дополнен шагом `skipNext`
