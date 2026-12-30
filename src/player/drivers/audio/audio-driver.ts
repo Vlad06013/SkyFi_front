@@ -29,7 +29,9 @@ import type { AnySnapshot } from '@/types';
  * драйверу всё равно, он играет то, что дали. Смена трека бесшовная:
  * текущий элемент играет, пока свежий (WebView не отпускает декодер
  * старым) буферизует новый источник; обмен — пауза старого и старт
- * нового одним стеком по canplay. Здесь слушатели элемента,
+ * нового одним стеком по canplay. В фоне буферизующийся элемент
+ * кикается muted-play — иначе WebView откладывает его загрузку до
+ * разворота и автопереход встаёт. Здесь слушатели элемента,
  * автоплей-гейты, снятие потока при подмене клипом и офлайн-глушение.
  * Звучит только активное устройство; пульт синхронизирует UI и молчит.
  */
@@ -86,16 +88,26 @@ let pendingEl: HTMLAudioElement | null = null;
  * Fade-in нового трека: обмен рубит PCM посреди волны, и старт нового
  * на полной громкости щёлкает. Наращиваем от нуля по событию playing.
  * Опаздавший fade безвреден (трек просто позже набирает громкость) —
- * в отличие от fade-out, поэтому тут таймеры допустимы.
+ * в отличие от fade-out, поэтому тут таймеры допустимы. Драйвер двойной:
+ * rAF ведёт кадры на видимой странице, setTimeout — бэкстоп в фоне,
+ * где rAF стоит: таймеры душатся до ~1 c, но рамп считается по
+ * прошедшему времени и завершается с первого же тика.
  */
 const FADE_IN_MS = import.meta.env.VITEST ? 0 : 60;
 const pendingFadeIn = new WeakSet<HTMLAudioElement>();
 let fadeInEl: HTMLAudioElement | null = null;
 let fadeInRaf = 0;
+let fadeTimer: number | null = null;
+
+function clearFadeHandles(): void {
+  if (fadeInRaf) cancelAnimationFrame(fadeInRaf);
+  if (fadeTimer != null) window.clearTimeout(fadeTimer);
+  fadeInRaf = 0;
+  fadeTimer = null;
+}
 
 function cancelFadeIn(): void {
-  if (fadeInRaf) cancelAnimationFrame(fadeInRaf);
-  fadeInRaf = 0;
+  clearFadeHandles();
   fadeInEl = null;
 }
 
@@ -109,12 +121,18 @@ function rampFadeIn(el: HTMLAudioElement): void {
   fadeInEl = el;
   const step = () => {
     if (fadeInEl !== el || getAudioElement() !== el) return;
+    clearFadeHandles();
     const k = Math.min(1, (performance.now() - t0) / FADE_IN_MS);
     el.volume = mediaVolume() * k;
-    fadeInRaf = k < 1 ? requestAnimationFrame(step) : 0;
-    if (k >= 1) fadeInEl = null;
+    if (k < 1) {
+      fadeInRaf = requestAnimationFrame(step);
+      fadeTimer = window.setTimeout(step, FADE_IN_MS);
+    } else {
+      fadeInEl = null;
+    }
   };
   fadeInRaf = requestAnimationFrame(step);
+  fadeTimer = window.setTimeout(step, FADE_IN_MS);
 }
 
 function dropPending(): void {
@@ -160,7 +178,7 @@ function prepareSwap(key: string, url: string, startPosition: number, signal: Ab
     cleanup();
     if (pendingEl !== next) return;
     pendingEl = null;
-    swapToCurrent(next, key);
+    swapToCurrent(next, key, startPosition);
   };
   const onError = () => {
     cleanup();
@@ -178,6 +196,16 @@ function prepareSwap(key: string, url: string, startPosition: number, signal: Ab
   next.addEventListener('canplay', onReady);
   next.addEventListener('error', onError);
   next.src = url;
+  // Фон: WebView откладывает загрузку неиграющего элемента до разворота
+  // приложения — canplay на pending не придёт, и автопереход встанет
+  // (на заблокированном экране шторка уже новый трек, а звука нет).
+  // Кикаем muted-play: muted автополитика разрешает без жеста, звука
+  // нет (старый играет дальше или уже доиграл), загрузка идёт.
+  if (document.hidden && player.isActiveDevice && player.state.is_playing) {
+    next.muted = true;
+    next.volume = 0;
+    void next.play().catch(() => undefined);
+  }
 }
 
 /**
@@ -185,24 +213,57 @@ function prepareSwap(key: string, url: string, startPosition: number, signal: Ab
  * Один стек: пауза старого и старт нового без таймеров; из буфера ОС
  * доиграет ~20–40 мс уже отданного старого — предел платформы. Новый
  * стартует с fade-in громкости (от нуля по playing) — обмен рубит PCM
- * посреди волны, без нарастания слышен щелчок.
+ * посреди волны, без нарастания слышен щелчок. Фоновый кик уже гонял
+ * элемент (muted) с позиции старта: садимся на startPosition,
+ * размучиваем и доводим факты звучания (playing на элементе уже было,
+ * повторно не придёт). Пауза влетела, пока буферизовался (шторка) —
+ * подогретый элемент глушим, стор доведёт свои эффекты.
  */
-function swapToCurrent(next: HTMLAudioElement, key: string): void {
+function swapToCurrent(next: HTMLAudioElement, key: string, startPosition: number): void {
   const player = usePlayerStore();
   if (!player.effectiveCurrent || snapshotKey(player.effectiveCurrent) !== key) {
+    releaseAudio(next);
+    return;
+  }
+  if (!next.paused && !(player.isActiveDevice && player.state.is_playing)) {
     releaseAudio(next);
     return;
   }
   const prev = promoteAudio(next);
   appliedKey = key;
   bindAudioEvents(next);
-  if (FADE_IN_MS > 0) {
-    next.volume = 0;
-    pendingFadeIn.add(next);
-  }
   // Паузу ставит releaseAudio — отпускаем прежний целиком.
   if (prev) releaseAudio(prev);
-  tryPlay(next);
+  // Кик глушил буферизацию в mute. Флаг не должен пережить обмен ни
+  // по одной из веток: canplay приходит раньше playing, своп уходит по
+  // «паузному» пути — и элемент играет с прогрессом, но в тишине.
+  next.muted = false;
+  if (next.paused) {
+    if (FADE_IN_MS > 0) {
+      next.volume = 0;
+      pendingFadeIn.add(next);
+    }
+    tryPlay(next);
+    return;
+  }
+  // Элемент уже звучит (muted-кик в фоне): Опоздавшие tryPlay-прогоны
+  // старого элемента не должны его перезапускать.
+  playAttempt += 1;
+  next.currentTime = startPosition;
+  next.muted = false;
+  next.volume = 0;
+  rampFadeIn(next);
+  debugLog('audio', 'swap: фоновый старт, посадка на стартовую позицию', { key, startPosition });
+  const store = usePlayerStore();
+  const snap = store.effectiveCurrent;
+  if (snap?.type === 'track') {
+    eventSink({ type: 'playing', snapshot: snap });
+    store.setAudioPlaying(true);
+  }
+  streamRetriedKey = null;
+  store.setStreamWarming(false);
+  store.setPlaybackStalled(false);
+  armStallWatch(next);
 }
 
 /**

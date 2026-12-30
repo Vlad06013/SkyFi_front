@@ -186,4 +186,102 @@ describe('player/drivers/audio-driver: бесшовный обмен', () => {
     expect(el.muted).toBe(false);
     expect(el.volume).toBeCloseTo(0.72, 2);
   });
+
+  it('фон (document.hidden): pending кикается muted-play, своп садится на стартовую позицию', async () => {
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+    try {
+      const playSpy = vi.mocked(HTMLMediaElement.prototype.play);
+      const player = await playing(() => {
+        usePlayerStore().state = {
+          ...usePlayerStore().state,
+          current_snapshot: trackA,
+          is_playing: true,
+          active_device_id: 'uuid-1',
+        };
+      });
+
+      player.state = { ...player.state, current_snapshot: trackB };
+      await flushPromises();
+      const pendingB = withSrc()!;
+      // Кик загрузки: буферизующийся элемент играет в mute — WebView
+      // не откладывает его загрузку до разворота, звука нет.
+      expect(playSpy).toHaveBeenCalled();
+      expect(pendingB.muted).toBe(true);
+      expect(pauseSpy).not.toHaveBeenCalled();
+
+      // jsdom не переводит paused: эмулируем реально играющий (muted) элемент.
+      Object.defineProperty(pendingB, 'paused', { configurable: true, get: () => false });
+
+      // canplay → обмен: размучен, позиция на старте, стор слышит звучание.
+      swapIn();
+      await flushPromises();
+      const current = getAudioElement()!;
+      expect(current).toBe(pendingB);
+      expect(current.muted).toBe(false);
+      expect(current.currentTime).toBe(0);
+      expect(player.audioPlaying).toBe(true);
+    } finally {
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => false });
+    }
+  });
+
+  it('кик в фоне + своп до playing: mute не переживает обмен', async () => {
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+    try {
+      const player = await playing(() => {
+        usePlayerStore().state = {
+          ...usePlayerStore().state,
+          current_snapshot: trackA,
+          is_playing: true,
+          active_device_id: 'uuid-1',
+        };
+      });
+
+      player.state = { ...player.state, current_snapshot: trackB };
+      await flushPromises();
+      const pendingB = withSrc()!;
+      expect(pendingB.muted).toBe(true);
+
+      // canplay пришёл раньше playing (jsdom paused не переводит):
+      // своп по «паузному» пути — muted не должен остаться.
+      swapIn();
+      await flushPromises();
+      const current = getAudioElement()!;
+      expect(current).toBe(pendingB);
+      expect(current.muted).toBe(false);
+    } finally {
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => false });
+    }
+  });
+
+  it('пауза из шторки, пока pending буферизуется: подогретый элемент глушится', async () => {
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+    try {
+      const player = await playing(() => {
+        usePlayerStore().state = {
+          ...usePlayerStore().state,
+          current_snapshot: trackA,
+          is_playing: true,
+          active_device_id: 'uuid-1',
+        };
+      });
+
+      player.state = { ...player.state, current_snapshot: trackB };
+      await flushPromises();
+      const pendingB = withSrc()!;
+      expect(pendingB.muted).toBe(true);
+      // jsdom не переводит paused: эмулируем реально играющий (muted) элемент.
+      Object.defineProperty(pendingB, 'paused', { configurable: true, get: () => false });
+
+      // Пауза влетела, пока B буферизовался: своп глушит его, стор уже paused.
+      player.state = { ...player.state, is_playing: false };
+      swapIn();
+      await flushPromises();
+      expect(pendingB.isConnected).toBe(false);
+      expect(getAudioElement()).not.toBe(pendingB);
+      expect(player.audioPlaying).toBe(false);
+    } finally {
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => false });
+    }
+  });
 });
