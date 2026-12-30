@@ -12,7 +12,7 @@ import {
 } from '@/player/runtime/session';
 import { useDevicesStore } from '@/stores/devices';
 import { useFavoritesStore } from '@/stores/favorites';
-import type { AnySnapshot, EchoFields, PlaySource, PlayerDevice, PlayerStatePayload, PlayerStateView, QueueItem } from '@/types';
+import type { AnySnapshot, EchoFields, PlayerDevice, PlayerStatePayload, PlayerStateView, QueueItem } from '@/types';
 
 /**
  * Серверное зеркало плеера (runtime): применение серверного стейта
@@ -146,10 +146,6 @@ export async function resync(): Promise<void> {
       stillActive, playingHere, offlineLocal,
       version: payload.state?.version,
     });
-    // До слияния: локальный источник реального воспроизведения. После
-    // merge play_source перезапишется серверным, если не стоит флаг
-    // возврата в волну — решение о пуше принимаем здесь.
-    const prevChoice = b.getState();
     if (stillActive || playingHere || offlineLocal) applyServerStateMerged(payload);
     else applyServerState(payload, { force: true });
     // Офлайн-фолбэк (волна оборвалась → играет скачанное избранное)
@@ -161,61 +157,8 @@ export async function resync(): Promise<void> {
       const full = useFavoritesStore().tracks;
       if (full.length) b.setContextItems(full);
     }
-    // Ручной офлайн-выбор (флаг возврата снят): сервер всё ещё на волне
-    // и не знает, что мы играем другое. Отдаём ему реальное состояние —
-    // иначе пульт и плитка жили бы протухшей волной (баг 74). Решение —
-    // по пред-слиянному состоянию: merge мог уже перезаписать
-    // play_source серверным.
-    if (
-      offlineLocal &&
-      !shouldResumeWaveAfterCurrent() &&
-      payload.state.play_source === 'wave' &&
-      prevChoice.play_source !== 'wave' &&
-      prevChoice.current_snapshot &&
-      !sameSnapshot(prevChoice.current_snapshot, payload.state.current_snapshot)
-    ) {
-      void pushActualState(prevChoice.play_source);
-    }
   } catch {
     /* resync — лучшее, что могли */
-  }
-}
-
-/**
- * Офлайн-выбор взамен волны дошёл до reconnect: пушим серверу то, что
- * реально играем — /play текущего снапшота с реальным источником и сидом,
- * затем seek на реальную позицию (/play стартует с 0, api.md §5). Пауза
- * добирается паузой с позицией. Очередь не пушим: локальные pending-
- * элементы сервер не знает. Тихий best-effort: не вышло — повторит
- * следующий resync. Трек/is_playing/позиция — из живого стейта (merge
- * их хранит локальными), источник — из пред-слиянного выбора.
- */
-async function pushActualState(playSource: PlaySource): Promise<void> {
-  const b = requireBridge();
-  const state = b.getState();
-  const snap = state.current_snapshot;
-  if (!snap || playSource === 'queue') return;
-  try {
-    const payload = await b.withDevice((fields) =>
-      playerApi.playSnapshot(snap, playSource, fields, {
-        context_ref: state.context_ref ?? undefined,
-        shuffle_seed: state.shuffle_seed ?? undefined,
-      }),
-    );
-    if (!payload) return;
-    applyServerStateMerged(payload);
-    const position = Math.round(b.getState().position_seconds);
-    if (state.is_playing) {
-      if (position > 3) {
-        const seekPayload = await b.withDevice((fields) => playerApi.seekTo(position, fields));
-        if (seekPayload) applyServerStateMerged(seekPayload);
-      }
-    } else {
-      const pausePayload = await b.withDevice((fields) => playerApi.pausePlayback(fields, position));
-      if (pausePayload) applyServerStateMerged(pausePayload);
-    }
-  } catch {
-    /* следующий resync повторит */
   }
 }
 
@@ -240,11 +183,9 @@ export function applyServerStateMerged(payload: PlayerStatePayload): void {
     ...payload.state,
     current_snapshot: prev.current_snapshot,
     is_playing: prev.is_playing,
-    // Источник реального воспроизведения: серверный снапшот не совпал
-    // с локальным (офлайн-выбор/фолбэк — сервер протух, баги 14/74) —
-    // держим локальный play_source, иначе ручные шаги пошли бы по
-    // чужому контексту. Совпал — серверный свежее.
-    ...(!sameSnapshot(prev.current_snapshot, payload.state.current_snapshot) ? { play_source: prev.play_source } : {}),
+    // Скачанное после обрыва потока доигрывает своим списком: серверный
+    // play_source (волна) подхватится только когда этот трек кончится.
+    ...(shouldResumeWaveAfterCurrent() ? { play_source: prev.play_source } : {}),
   });
   b.writeLocalPosition();
   b.applyClipsEnabled(payload.state.clips_enabled);

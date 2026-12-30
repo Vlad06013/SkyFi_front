@@ -225,12 +225,6 @@ describe('player/drivers/video-driver: транспорт чистого вид�
     fetchAudioUrlMock.mockResolvedValue({ url: 'https://cdn.test/t-sub.mp3', ttlSec: 300 } as never);
     await player.playSnapshot(subTrack);
     await vi.advanceTimersByTimeAsync(0);
-    // Аудио-движок меняет треки бесшовно: pending ждёт canplay.
-    document
-      .querySelectorAll<HTMLAudioElement>('#skyfi-audio audio[src]')
-      .item(document.querySelectorAll('#skyfi-audio audio[src]').length - 1)
-      ?.dispatchEvent(new Event('canplay'));
-    await vi.advanceTimersByTimeAsync(0);
     expect(player.audioPlaying).toBe(true);
 
     // Клип подменяет трек; поток клипа ещё не приехал (streams пустые) —

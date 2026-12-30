@@ -11,11 +11,10 @@ import { noteExternalTransport, runOwned, runOwnedAsync } from '@/player/adapter
 import { isOwnedBlobUrl, releaseOwnedBlob, resolveAudioSource } from '@/player/runtime/source-resolver';
 import { armStallWatch, bufferDeadOffline, noteOfflineBufferEnd } from '@/player/drivers/audio/audio-buffer';
 import {
-  createNextAudio,
+  audioElementHeldMedia,
   ensureAudio,
   getAudioElement,
-  promoteAudio,
-  releaseAudio,
+  takeElementForSource,
 } from '@/player/drivers/elements';
 import { usePlayerStore } from '@/player/runtime/store';
 import { debugLog } from '@/lib/debug-log';
@@ -26,14 +25,10 @@ import type { AnySnapshot } from '@/types';
  * Аудио-драйвер (src/player/drivers/audio): политика трека — что поставить
  * в элемент, когда играть, когда молчать. Источник получает готовым от
  * резолвера (runtime/source-resolver): локальный файл, кеш или get-url —
- * драйверу всё равно, он играет то, что дали. Смена трека бесшовная:
- * текущий элемент играет, пока свежий (WebView не отпускает декодер
- * старым) буферизует новый источник; обмен — пауза старого и старт
- * нового одним стеком по canplay. В фоне буферизующийся элемент
- * кикается muted-play — иначе WebView откладывает его загрузку до
- * разворота и автопереход встаёт. Здесь слушатели элемента,
- * автоплей-гейты, снятие потока при подмене клипом и офлайн-глушение.
- * Звучит только активное устройство; пульт синхронизирует UI и молчит.
+ * драйверу всё равно, он играет то, что дали. Здесь слушатели элемента,
+ * автоплей-гейты, глушение исходящего хвоста, снятие потока при подмене
+ * клипом и офлайн-глушение. Звучит только активное устройство; пульт
+ * синхронизирует UI и молчит.
  */
 
 /** Ключ трека, для которого уже поднят поток — сравнение по snapshotKey,
@@ -44,6 +39,8 @@ let appliedKey: string | null = null;
 /** Летящий запрос: следующий запуск его отменяет — при быстром скипе на бэк
  *  уходит только последний запрос, а не вся пролистанная очередь. */
 let loadAbort: AbortController | null = null;
+/** Позиция для восстановления после подмены клипом: src пересоздаёт поток. */
+let resumeAt: number | null = null;
 /** Локальный файл один раз не открылся — дальше этот трек идёт через поток. */
 const localFailed = new Set<string>();
 
@@ -73,197 +70,100 @@ function mediaVolume(): number {
 }
 
 /**
- * Бесшовная смена трека: старый элемент играет, пока новый не готов.
- * Клик «следующий» → текущий НЕ трогаем; параллельно создаём свежий
- * <audio> (WebView не отпускает декодер старым элементом), ставим src
- * и ждём canplay. Новый готов → атомарный обмен одним стеком: пауза
- * старого, play() нового. Ссылка упала или смену перебил новый клик —
- * старый просто продолжает играть, неудачная смена ничего не трогает
- * (бывшие утечки mute/0/fade с липкими флагами удалены, баги 37/69/74).
+ * Хвост потока уже лежит в AudioTrack, сведённый текущей громкостью.
+ * Глушить элемент в тот же ход, что и play() следующего, поздно: в момент
+ * старта нового слышен кусок предыдущего с той позиции, где переключили
+ * (баг 37). То же и у локальных файлов скачанного/избранного: пауза и
+ * remove() играющего на полной громкости элемента дают щелчок/кваканье
+ * (баг 69). Глушим любой исходящий элемент сразу на смене трека, до
+ * get-url, и не стартуем следующий, пока устройство не приняло тишину.
  */
-/** Новый элемент, буферизующийся в фоне до обмена. */
-let pendingEl: HTMLAudioElement | null = null;
-
-/**
- * Fade-in нового трека: обмен рубит PCM посреди волны, и старт нового
- * на полной громкости щёлкает. Наращиваем от нуля по событию playing.
- * Опаздавший fade безвреден (трек просто позже набирает громкость) —
- * в отличие от fade-out, поэтому тут таймеры допустимы. Драйвер двойной:
- * rAF ведёт кадры на видимой странице, setTimeout — бэкстоп в фоне,
- * где rAF стоит: таймеры душатся до ~1 c, но рамп считается по
- * прошедшему времени и завершается с первого же тика.
- */
-const FADE_IN_MS = import.meta.env.VITEST ? 0 : 60;
-const pendingFadeIn = new WeakSet<HTMLAudioElement>();
-let fadeInEl: HTMLAudioElement | null = null;
-let fadeInRaf = 0;
+const DRAIN_MS = import.meta.env.VITEST ? 0 : 180;
+/** Короткое затухание перед нулём: резкий срез mid-peak сам по себе щёлкает. */
+const FADE_MS = import.meta.env.VITEST ? 0 : 40;
+let silencedAt: number | null = null;
 let fadeTimer: number | null = null;
 
-function clearFadeHandles(): void {
-  if (fadeInRaf) cancelAnimationFrame(fadeInRaf);
-  if (fadeTimer != null) window.clearTimeout(fadeTimer);
-  fadeInRaf = 0;
-  fadeTimer = null;
+function clearFadeTimer(): void {
+  if (fadeTimer != null) {
+    window.clearTimeout(fadeTimer);
+    fadeTimer = null;
+  }
 }
 
-function cancelFadeIn(): void {
-  clearFadeHandles();
-  fadeInEl = null;
+/** У исходящего элемента есть что доглушить: он держал любой источник (сеть или файл). */
+function hasMediaTail(el: HTMLAudioElement): boolean {
+  if (!audioElementHeldMedia()) return false;
+  return Boolean(el.currentSrc || el.hasAttribute('src'));
 }
 
-function rampFadeIn(el: HTMLAudioElement): void {
-  if (FADE_IN_MS <= 0) {
-    el.volume = mediaVolume();
+/** Глушение исходящего элемента до подмены src (сеть и локальный файл). */
+function silenceOutgoing(el: HTMLAudioElement) {
+  if (!hasMediaTail(el)) return;
+  if (silencedAt == null) silencedAt = performance.now();
+  if (FADE_MS <= 0 || el.paused || el.volume <= 0) {
+    el.muted = true;
+    el.volume = 0;
     return;
   }
-  cancelFadeIn();
-  const t0 = performance.now();
-  fadeInEl = el;
-  const step = () => {
-    if (fadeInEl !== el || getAudioElement() !== el) return;
-    clearFadeHandles();
-    const k = Math.min(1, (performance.now() - t0) / FADE_IN_MS);
-    el.volume = mediaVolume() * k;
-    if (k < 1) {
-      fadeInRaf = requestAnimationFrame(step);
-      fadeTimer = window.setTimeout(step, FADE_IN_MS);
-    } else {
-      fadeInEl = null;
-    }
-  };
-  fadeInRaf = requestAnimationFrame(step);
-  fadeTimer = window.setTimeout(step, FADE_IN_MS);
+  el.volume = Math.max(0, el.volume * 0.4);
+  clearFadeTimer();
+  fadeTimer = window.setTimeout(() => {
+    fadeTimer = null;
+    el.muted = true;
+    el.volume = 0;
+  }, FADE_MS);
 }
 
-function dropPending(): void {
-  const pending = pendingEl;
-  if (!pending) return;
-  pendingEl = null;
-  // Несыгравший элемент: пауза не нужна — снимаем ресурс и выходим из DOM.
-  pending.removeAttribute('src');
-  pending.load();
-  pending.remove();
+/** Отсрочка с отменой: drain обрывается скипом, не держим старт нового трека. */
+function delay(ms: number, signal: AbortSignal): Promise<boolean> {
+  if (ms <= 0 || signal.aborted) return Promise.resolve(!signal.aborted);
+  return new Promise((resolve) => {
+    const timer = window.setTimeout(() => resolve(true), ms);
+    signal.addEventListener(
+      'abort',
+      () => {
+        window.clearTimeout(timer);
+        resolve(false);
+      },
+      { once: true },
+    );
+  });
+}
+
+/** Доигрываем паузу после глушения, если get-url вернулся быстрее хвоста. */
+async function drainOutgoing(signal: AbortSignal): Promise<boolean> {
+  if (silencedAt == null) return !signal.aborted;
+  const rest = DRAIN_MS - (performance.now() - silencedAt);
+  if (rest > 0 && !(await delay(rest, signal))) return false;
+  return !signal.aborted;
 }
 
 /**
- * Ссылка готова: создаём новый элемент и ждём canplay. Старый звучит.
+ * Поднять источник в элемент: свежий <audio> (WebView не отпускает
+ * декодер), src, позиция для loadedmetadata, старт. Глушение снято только
+ * после drain — иначе хвост выйдет в динамик на новой громкости.
  */
-function prepareSwap(key: string, url: string, startPosition: number, signal: AbortSignal): void {
+async function commitSource(key: string, url: string, startPosition: number, signal: AbortSignal): Promise<void> {
+  if (!(await drainOutgoing(signal))) return;
   const player = usePlayerStore();
   if (signal.aborted) return;
   if (!player.effectiveCurrent || snapshotKey(player.effectiveCurrent) !== key) {
     if (loadedKey === key) loadedKey = null;
     return;
   }
-  dropPending();
-  const next = createNextAudio(mediaVolume());
-  pendingEl = next;
-  if (!url.startsWith('blob:')) releaseOwnedBlob();
-  if (startPosition > 0.5) {
-    // Общая позиция после клипа: seek до старта, loadedmetadata гарантированно
-    // позже присвоения src (слушатель вешаем до него).
-    next.addEventListener(
-      'loadedmetadata',
-      () => {
-        next.currentTime = startPosition;
-      },
-      { once: true },
-    );
-  }
-  const cleanup = () => {
-    next.removeEventListener('canplay', onReady);
-    next.removeEventListener('error', onError);
-  };
-  const onReady = () => {
-    cleanup();
-    if (pendingEl !== next) return;
-    pendingEl = null;
-    swapToCurrent(next, key, startPosition);
-  };
-  const onError = () => {
-    cleanup();
-    if (pendingEl !== next) return;
-    pendingEl = null;
-    releaseAudio(next);
-    debugLog('audio', 'pending: ошибка буфера нового трека', { key });
-    // Старый играет дальше; протухший поток инвалидируем — следующая
-    // попытка пойдёт за свежей ссылкой. Офлайн добирает скачанное.
-    const store = usePlayerStore();
-    if (store.effectiveCurrent) invalidateStream(store.effectiveCurrent);
-    if (loadedKey === key) loadedKey = null;
-    if (useOnlineStore().isOnline === false) store.continueOfflineDownloads({ force: true });
-  };
-  next.addEventListener('canplay', onReady);
-  next.addEventListener('error', onError);
-  next.src = url;
-  // Фон: WebView откладывает загрузку неиграющего элемента до разворота
-  // приложения — canplay на pending не придёт, и автопереход встанет
-  // (на заблокированном экране шторка уже новый трек, а звука нет).
-  // Кикаем muted-play: muted автополитика разрешает без жеста, звука
-  // нет (старый играет дальше или уже доиграл), загрузка идёт.
-  if (document.hidden && player.isActiveDevice && player.state.is_playing) {
-    next.muted = true;
-    next.volume = 0;
-    void next.play().catch(() => undefined);
-  }
-}
-
-/**
- * Обмен: новый элемент становится текущим, прежний — пауза и выход.
- * Один стек: пауза старого и старт нового без таймеров; из буфера ОС
- * доиграет ~20–40 мс уже отданного старого — предел платформы. Новый
- * стартует с fade-in громкости (от нуля по playing) — обмен рубит PCM
- * посреди волны, без нарастания слышен щелчок. Фоновый кик уже гонял
- * элемент (muted) с позиции старта: садимся на startPosition,
- * размучиваем и доводим факты звучания (playing на элементе уже было,
- * повторно не придёт). Пауза влетела, пока буферизовался (шторка) —
- * подогретый элемент глушим, стор доведёт свои эффекты.
- */
-function swapToCurrent(next: HTMLAudioElement, key: string, startPosition: number): void {
-  const player = usePlayerStore();
-  if (!player.effectiveCurrent || snapshotKey(player.effectiveCurrent) !== key) {
-    releaseAudio(next);
-    return;
-  }
-  if (!next.paused && !(player.isActiveDevice && player.state.is_playing)) {
-    releaseAudio(next);
-    return;
-  }
-  const prev = promoteAudio(next);
-  appliedKey = key;
+  // Раньше нового элемента: вотчер громкости не должен унаследовать ноль.
+  clearFadeTimer();
+  silencedAt = null;
+  const next = takeElementForSource(mediaVolume());
   bindAudioEvents(next);
-  // Паузу ставит releaseAudio — отпускаем прежний целиком.
-  if (prev) releaseAudio(prev);
-  // Кик глушил буферизацию в mute. Флаг не должен пережить обмен ни
-  // по одной из веток: canplay приходит раньше playing, своп уходит по
-  // «паузному» пути — и элемент играет с прогрессом, но в тишине.
-  next.muted = false;
-  if (next.paused) {
-    if (FADE_IN_MS > 0) {
-      next.volume = 0;
-      pendingFadeIn.add(next);
-    }
-    tryPlay(next);
-    return;
-  }
-  // Элемент уже звучит (muted-кик в фоне): Опоздавшие tryPlay-прогоны
-  // старого элемента не должны его перезапускать.
-  playAttempt += 1;
-  next.currentTime = startPosition;
-  next.muted = false;
-  next.volume = 0;
-  rampFadeIn(next);
-  debugLog('audio', 'swap: фоновый старт, посадка на стартовую позицию', { key, startPosition });
-  const store = usePlayerStore();
-  const snap = store.effectiveCurrent;
-  if (snap?.type === 'track') {
-    eventSink({ type: 'playing', snapshot: snap });
-    store.setAudioPlaying(true);
-  }
-  streamRetriedKey = null;
-  store.setStreamWarming(false);
-  store.setPlaybackStalled(false);
-  armStallWatch(next);
+  if (!url.startsWith('blob:')) releaseOwnedBlob();
+  appliedKey = key;
+  next.src = url;
+  // Продолжаем с общей позиции: после клипа она ушла вперёд, при обычном
+  // старте трека позиция ~0 и seek на 0 — безопасный no-op.
+  resumeAt = startPosition;
+  tryPlay(next);
 }
 
 /**
@@ -355,6 +255,13 @@ function bindAudioEvents(el: HTMLAudioElement) {
       eventSink({ type: 'ended', snapshot: store.effectiveCurrent });
     }
   });
+  el.addEventListener('loadedmetadata', () => {
+    if (!live()) return;
+    if (resumeAt != null) {
+      el.currentTime = resumeAt;
+      resumeAt = null;
+    }
+  });
   el.addEventListener('canplay', () => {
     if (!live()) return;
     // Ссылка доехала — play() после get-url мог быть отбракован, пробуем снова.
@@ -376,10 +283,6 @@ function bindAudioEvents(el: HTMLAudioElement) {
     if (!live()) return;
     const store = usePlayerStore();
     if (store.effectiveCurrent?.type !== 'track') return;
-    if (pendingFadeIn.has(el)) {
-      pendingFadeIn.delete(el);
-      rampFadeIn(el);
-    }
     debugLog('audio', 'факт playing', { key: snapshotKey(store.effectiveCurrent), at: el.currentTime.toFixed(2) });
     eventSink({ type: 'playing', snapshot: store.effectiveCurrent });
     streamRetriedKey = null;
@@ -429,6 +332,7 @@ function bindAudioEvents(el: HTMLAudioElement) {
   el.addEventListener('error', () => {
     if (!live()) return;
     const store = usePlayerStore();
+    resumeAt = null;
     debugLog('audio', 'факт error', { code: el.error?.code, src: el.currentSrc.split('?')[0].slice(-60) });
     if (isOwnedBlobUrl(el.src) || isOwnedBlobUrl(el.currentSrc)) releaseOwnedBlob();
     const snap = store.effectiveCurrent;
@@ -526,7 +430,8 @@ export async function loadSnapshot(snapshot: AnySnapshot | null) {
     // Пауза не останавливает докачку (preload=auto): src снимаем совсем,
     // иначе файл трека тянется в никуда параллельно с HLS клипа.
     if (owned) player.setAudioPlaying(false);
-    dropPending();
+    clearFadeTimer();
+    silencedAt = null;
     if (el.hasAttribute('src')) {
       el.removeAttribute('src');
       el.load();
@@ -535,11 +440,15 @@ export async function loadSnapshot(snapshot: AnySnapshot | null) {
   }
   const key = snapshotKey(snapshot);
   // Откат на трек, который уже стоит в элементе (неудачный next в мёртвой
-  // зоне, баг 65): элемент мы не трогали — он звучит. Сбрасываем только
-  // фоновую буферизацию ушедшего трека.
+  // зоне, баг 65): silenceOutgoing успел его заглушить — возвращаем звук.
   if (key === appliedKey) {
-    loadedKey = null;
-    dropPending();
+    if (silencedAt != null) {
+      clearFadeTimer();
+      silencedAt = null;
+      el.muted = false;
+      el.volume = mediaVolume();
+      tryPlay(el);
+    }
     return;
   }
   // Бронь до ответа: параллельные вспышки вотчера (несколько апдейтов
@@ -547,11 +456,6 @@ export async function loadSnapshot(snapshot: AnySnapshot | null) {
   if (key === loadedKey) return;
   loadedKey = key;
   loadAbort?.abort();
-  // Быстрое листание: первый тап бесшовный (прежний играет до canplay
-  // нового), а повторный тап, пока смена в полёте, отрывается от прежнего
-  // трека сразу — иначе листание «не отвечает» нажатиям.
-  if (pendingEl) runOwned(() => currentAudio().pause());
-  dropPending();
   const controller = new AbortController();
   loadAbort = controller;
   // Позиция для старта — с момента ТЕКУЩЕГО снапшота: пока летит ссылка,
@@ -559,9 +463,11 @@ export async function loadSnapshot(snapshot: AnySnapshot | null) {
   // позицию старого трека — читать позицию по окончании fetch нельзя.
   const startPosition = pendingStartPosition ?? player.positionSeconds;
   pendingStartPosition = null;
+  // Сразу, ещё до сети: на волне get-url по LTE длиннее хвоста динамика.
+  silenceOutgoing(el);
   // Источник звука решает резолвер (runtime/source-resolver): локальный
   // файл → кеш → get-url → blob своего потока. Драйвер получает готовую
-  // ссылку и не знает, откуда она. Текущий элемент продолжает играть.
+  // ссылку и не знает, откуда она.
   try {
     const result = await resolveAudioSource(snapshot, {
       signal: controller.signal,
@@ -577,7 +483,7 @@ export async function loadSnapshot(snapshot: AnySnapshot | null) {
     }
     if (result.status === 'ready') {
       debugLog('audio', 'load: источник готов', { key, url: result.url.split('?')[0].slice(-60), startPosition });
-      prepareSwap(key, result.url, startPosition, controller.signal);
+      await commitSource(key, result.url, startPosition, controller.signal);
       return;
     }
     if (loadedKey === key) loadedKey = null;
@@ -636,8 +542,13 @@ export function useAudioPlayback() {
     () => player.volume,
     () => {
       const current = currentAudio();
-      // Активный fade-in сам перечитывает mediaVolume() каждый кадр.
-      if (fadeInEl === current) return;
+      // Пока исходящий поток слит — не возвращаем ему громкость:
+      // иначе хвост снова выйдет тем уровнем, на котором переключили.
+      if (silencedAt != null && current === getAudioElement()) {
+        current.muted = true;
+        current.volume = 0;
+        return;
+      }
       current.volume = mediaVolume();
     },
     { immediate: true },

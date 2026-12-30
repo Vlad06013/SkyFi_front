@@ -103,22 +103,6 @@ export function takeElementForSource(initialVolume: number): HTMLAudioElement {
   return replaceAudioElement(initialVolume);
 }
 
-/**
- * Свежий элемент для фоновой буферизации следующего трека: текущий
- * (играющий) НЕ трогаем. Своп — через promoteAudio, когда новый готов.
- */
-export function createNextAudio(initialVolume: number): HTMLAudioElement {
-  elementHeldMedia = true;
-  return createAudio(initialVolume);
-}
-
-/** Сделать заранее созданный элемент текущим; прежний возвращаем — вызывающий ставит его на паузу и отпускает. */
-export function promoteAudio(next: HTMLAudioElement): HTMLAudioElement | null {
-  const prev = audio;
-  audio = next;
-  return prev ?? null;
-}
-
 /** Текущий аудио-элемент — для чтения buffered в UI (шкала буфера) и зонда output. */
 export function getAudioElement(): HTMLAudioElement | null {
   return audio;

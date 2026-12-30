@@ -2127,23 +2127,16 @@ describe('runtime/store: восстановление соединения по�
     await flushPromises();
     expect(player.state.current_snapshot?.source_id).toBe('t2');
 
-    // ...но контекст — уже полное избранное (баг 38): пока трек доигрывает.
-    // Ручной next с ждущим возвратом в волну = автопереход (баг 74):
-    // уходим в волну, а не на следующий трек избранного.
-    const fetchWave = vi.spyOn(waveApi, 'fetchWaveWindow').mockResolvedValue([
-      { ...track, source_id: 'w9', played: false },
-    ] as never);
+    // ...но контекст — уже полное избранное: ручной next идёт на НЕскачанный трек.
     player.skipNext();
     await flushPromises();
-    expect(fetchWave).toHaveBeenCalled();
-    expect(playSnapshotMock).not.toHaveBeenCalledWith(
+    expect(playSnapshotMock).toHaveBeenCalledWith(
       expect.objectContaining({ source_id: 't1' }),
       'favorites',
       expect.anything(),
       expect.anything(),
       expect.anything(),
     );
-    expect(player.state.play_source).toBe('wave');
   });
 
   it('reconnect без офлайн-сессии (пульт): стейт подменяется серверным', async () => {
