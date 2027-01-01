@@ -174,6 +174,28 @@ describe('репро: волна → офлайн → скачанное → о�
     expect(playerB.state.current_snapshot?.source_id).toBe('wave-3');
   });
 
+  it('микро-онлайн: неудачный joinWave не сжигает флаг возврата (баг 78)', async () => {
+    const player = await reachOfflineFallback();
+    backOnline();
+    // Окно не доехало: сеть сдохла прямо по дороге.
+    const fetchWave = vi.spyOn(waveApi, 'fetchWaveWindow').mockRejectedValue(new Error('network'));
+    await player.skipNext();
+    await flushPromises();
+    // Попытка была, возврата нет — но и флаг не снят: следующий шаг повторит.
+    expect(fetchWave).toHaveBeenCalled();
+    expect(shouldResumeWaveAfterCurrent()).toBe(true);
+    expect(player.state.play_source).toBe('favorites');
+
+    // Сеть устойчиво вернулась: тот же шаг теперь возвращает в волну.
+    fetchWave.mockResolvedValue([{ ...waveTrack, source_id: 'wave-2', played: false }] as never);
+    playSnapshotMock.mockResolvedValue({ state: null, queue: [] } as never);
+    await player.skipNext();
+    await flushPromises();
+    expect(shouldResumeWaveAfterCurrent()).toBe(false);
+    expect(player.state.play_source).toBe('wave');
+    expect(player.state.current_snapshot?.source_id).toBe('wave-2');
+  });
+
   it('осознанный выбор в офлайне: ни next, ни ended в волну не возвращают; reconnect отдаёт серверу реальное состояние', async () => {
     const player = await reachOfflineFallback();
 

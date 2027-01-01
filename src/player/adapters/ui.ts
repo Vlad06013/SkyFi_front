@@ -138,7 +138,7 @@ export function closeExpanded(): void {
 }
 
 /** Войти в волну с главной: играет первый непрослушанный трек серверного окна. */
-export function joinWave(): Promise<void> {
+export function joinWave(): Promise<boolean> {
   return usePlayerStore().joinWave();
 }
 

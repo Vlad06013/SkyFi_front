@@ -371,6 +371,9 @@ function stubBuffered(
   el: HTMLAudioElement,
   state: { duration: number; currentTime: number; bufferedEnd: number },
 ) {
+  // Элемент играет: моделируем упор во время воспроизведения, а не
+  // стартующую буферизацию (paused-гард bufferExhausted).
+  Object.defineProperty(el, 'paused', { configurable: true, get: () => false });
   Object.defineProperty(el, 'duration', { configurable: true, get: () => state.duration });
   Object.defineProperty(el, 'currentTime', {
     configurable: true,

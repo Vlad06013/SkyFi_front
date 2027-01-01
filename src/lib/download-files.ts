@@ -292,17 +292,32 @@ export async function fetchEntityDetailsNative(
 export async function saveCoverFromUrl(url: string, path: string, signal: AbortSignal): Promise<string | null> {
   if (signal.aborted) throw new DOMException('aborted', 'AbortError');
   if (Capacitor.isNativePlatform()) {
-    await Filesystem.downloadFile({
+    // Раньше здесь стоял Filesystem.downloadFile: вызовы плагина
+    // сериализуются, и на плохой сети многоминутная закачка кавера
+    // забивала очередь — playback-ный getUri вставал за ней, скачанный
+    // трек «не играл» вообще (баг 82, EDGE). CapacitorHttp — всё ещё
+    // нативный транспорт (CORS как был не страшен), readTimeout ограничивает
+    // худший случай, а writeFile с recursive создаёт каталог — downloadFile
+    // с recursive на свежей установке падал ENOENT (каталога covers/ не
+    // было, и ремонт кадрил очередь бесконечными ретраями).
+    const response = await CapacitorHttp.request({
+      method: 'GET',
       url,
-      path,
-      directory: Directory.External,
-      recursive: true,
+      connectTimeout: 15_000,
+      readTimeout: 30_000,
+      responseType: 'arraybuffer',
     });
     if (signal.aborted) {
-      await removeDownload(path);
+      await removeDownload(path).catch(() => undefined);
       throw new DOMException('aborted', 'AbortError');
     }
-    return 'image/jpeg';
+    if (response.status < 200 || response.status >= 300) return null;
+    const mime =
+      (response.headers as Record<string, string> | undefined)?.['content-type']?.split(';')[0]?.trim() || 'image/jpeg';
+    // Нативно arraybuffer приходит base64-строкой — прямо в writeFile,
+    // без кодирования на главном потоке JS (паттерн legacyNativeDownload).
+    await Filesystem.writeFile({ path, data: response.data as string, directory: Directory.External, recursive: true });
+    return mime;
   }
   const response = await fetch(url, { signal });
   if (!response.ok) return null;

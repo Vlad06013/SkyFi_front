@@ -23,24 +23,46 @@ export function playbackReachesFileEnd(el: HTMLAudioElement, position: number): 
 }
 
 /**
- * Поток встал без сети: впереди плейхеда (или точки seek) буфера нет.
- * `waiting`/`stalled` на WebView при упоре в край буфера часто не приходят,
- * поэтому ту же проверку зовут seek и таймер после остановки timeupdate.
+ * Факты буфера без гейта онлайна: поток уперся в край (впереди плейхеда
+ * буфера нет, не конец файла, не локальный файл), а элемент играл, а не
+ * стартует. `paused`-гард отсекает первую буферизацию трека: пустой буфер
+ * на старте — норма, а не смерть сети.
  */
-export function bufferDeadOffline(el: HTMLAudioElement, position = el.currentTime): boolean {
+export function bufferExhausted(el: HTMLAudioElement, position = el.currentTime): boolean {
   const player = usePlayerStore();
-  if (useOnlineStore().isOnline !== false) return false;
   if (!player.isActiveDevice || !player.state.is_playing) return false;
   const snap = player.effectiveCurrent;
   if (!snap || snap.type !== 'track') return false;
   if (isLocalPlaybackUrl(el.currentSrc) || isLocalPlaybackUrl(el.src)) return false;
   if (el.ended || playbackReachesFileEnd(el, position)) return false;
+  if (el.paused) return false;
   return bufferAheadSeconds(el.buffered, position) <= 0.75;
 }
 
-/** Упор в край офлайн: stalled + добор скачанного. Не упор — no-op. */
+/**
+ * Поток встал без сети: впереди плейхеда (или точки seek) буфера нет.
+ * `waiting`/`stalled` на WebView при упоре в край буфера часто не приходят,
+ * поэтому ту же проверку зовут seek и таймер после остановки timeupdate.
+ */
+export function bufferDeadOffline(el: HTMLAudioElement, position = el.currentTime): boolean {
+  return useOnlineStore().isOnline === false && bufferExhausted(el, position);
+}
+
+/**
+ * Упор в край: stalled + добор скачанного. Не упор — no-op.
+ * Факт буфера раньше сокета: коннективити мертва (navigator.onLine = false),
+ * а сокет ещё «онлайн» (грейс 3 с, half-open TCP в глушилке держит его
+ * десятки секунд) — переводим в офлайн сами, иначе все офлайн-гейты
+ * (этот фолбэк, переходы в сторе) ждали бы таймаута сокета. Без подтверждения
+ * onLine не зовём: медленная, но живая сеть дала бы ложный офлайн и спёрла
+ * бы играющий поток в скачанное.
+ */
 export function noteOfflineBufferEnd(el: HTMLAudioElement, position = el.currentTime) {
-  if (!bufferDeadOffline(el, position)) return;
+  if (!bufferExhausted(el, position)) return;
+  if (useOnlineStore().isOnline !== false && typeof navigator !== 'undefined' && navigator.onLine === false) {
+    useOnlineStore().noteServerUnreachable('упор в край буфера: нет коннективити');
+  }
+  if (useOnlineStore().isOnline !== false) return;
   const player = usePlayerStore();
   if (!player.playbackStalled) player.setPlaybackStalled(true, position);
   player.continueOfflineDownloads();

@@ -116,12 +116,14 @@ async function playWaveWindow(items: WaveItem[]): Promise<void> {
   });
 }
 
-/** Вход в волну с главной: окно на сервере, играем первый непрослушанный трек. */
-export async function joinWave(): Promise<void> {
+/** Вход в волну с главной: окно на сервере, играем первый непрослушанный трек. true — волна встала. */
+export async function joinWave(): Promise<boolean> {
   try {
     await playWaveWindow(await waveApi.fetchWaveWindow());
+    return true;
   } catch (cause) {
     requireBridge().toastError(cause, 'Не удалось включить волну');
+    return false;
   }
 }
 

@@ -494,6 +494,12 @@ export async function loadSnapshot(snapshot: AnySnapshot | null) {
       const current = currentAudio();
       runOwned(() => current.pause());
       current.removeAttribute('src');
+      // Без автоухода здесь — тупик до ручного шага (баг 78): нескачанный
+      // трек, ставший текущим под офлайном (сокетная подмена в микро-онлайн,
+      // умершая сеть посреди оптимистичного старта), глушил элемент навсегда
+      // — ended на элементе без src не приходит. Тот же фолбэк, что и по
+      // факту смерти буфера.
+      player.continueOfflineDownloads({ force: true });
     }
     if (result.status === 'local-broken') {
       debugLog('audio', 'load: скачанный файл не открылся', { key });

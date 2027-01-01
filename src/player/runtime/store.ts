@@ -358,10 +358,14 @@ export const usePlayerStore = defineStore('player', () => {
     }
     // Скачанное играет автоматически из-за обрыва, сеть вернулась: любой
     // ручной шаг = автопереход — возвращаем в волну (баг 74). Осознанный
-    // выбор пользователя флаг уже снял — тут не сработает.
+    // выбор пользователя флаг уже снял — тут не сработает. Флаг гасим только
+    // по факту возврата: при успехе его уже снял playSnapshot волны, а при
+    // падении joinWave в микро-онлайн попытка остаётся — её повторит
+    // следующий шаг (баг 78).
     if (shouldResumeWaveAfterCurrent() && !isOfflinePlayback()) {
-      setResumeWaveAfterCurrent(false);
-      void joinWave();
+      void joinWave().then((ok) => {
+        if (ok) setResumeWaveAfterCurrent(false);
+      });
       return;
     }
     const result = dispatchPlayerCommand({ type: 'next', reason: 'manual' });
@@ -377,8 +381,11 @@ export const usePlayerStore = defineStore('player', () => {
    */
   function handleTrackEnded() {
     if (shouldResumeWaveAfterCurrent() && !isOfflinePlayback()) {
-      setResumeWaveAfterCurrent(false);
-      void joinWave();
+      // Как в skipNext: флаг гасим только по факту возврата, неудачный
+      // joinWave в микро-онлайн должен оставить попытку следующему ended.
+      void joinWave().then((ok) => {
+        if (ok) setResumeWaveAfterCurrent(false);
+      });
       return;
     }
     // Поток доиграл буфер до конца файла: waiting не было, дальше волны
@@ -457,10 +464,12 @@ export const usePlayerStore = defineStore('player', () => {
       return;
     }
     // Симметрично skipNext: автофолбэк ждёт возврата в волну — ручной
-    // «назад» ведёт себя как автопереход (баг 74).
+    // «назад» ведёт себя как автопереход (баг 74). Флаг — как там же:
+    // только по факту возврата (баг 78).
     if (shouldResumeWaveAfterCurrent() && !isOfflinePlayback()) {
-      setResumeWaveAfterCurrent(false);
-      void joinWave();
+      void joinWave().then((ok) => {
+        if (ok) setResumeWaveAfterCurrent(false);
+      });
       return;
     }
     syncPlayerDispatcher({ positionSeconds: Math.round(positionSeconds.value) });

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { ensureAudio } from '@/player/drivers/elements';
+import { loadSnapshot } from '@/player/drivers/audio/audio-driver';
 import { bufferDeadOffline, noteOfflineBufferEnd } from '@/player/drivers/audio/audio-buffer';
 import { initPlayerSession } from '@/player/runtime/session';
 import { useDevicesStore } from '@/stores/devices';
@@ -55,6 +56,7 @@ function wire(online: boolean) {
   downloadsMock.mockReturnValue({
     isDownloaded: (snapshot: AnySnapshot) => snapshot.source_id === 'd1',
     items: [savedTrack],
+    localUrl: vi.fn(async () => null),
   } as never);
   useDevicesStore().myDeviceUuid = 'uuid-1';
   const player = usePlayerStore();
@@ -78,9 +80,12 @@ function wire(online: boolean) {
     getState: () => bridgeState,
     patchState: (patch) => Object.assign(bridgeState, patch),
   });
-  // Поток в элементе, буфера впереди нет (jsdom: buffered пуст).
+  // Поток в элементе, буфера впереди нет (jsdom: buffered пуст), элемент
+  // играл (не стартует) — иначе paused-гард bufferExhausted честно отсекает
+  // «мёртвый буфер» как стартующую буферизацию.
   const el = ensureAudio();
   el.src = 'https://streams.example/w1.mp3';
+  Object.defineProperty(el, 'paused', { value: false, configurable: true, writable: true });
   return { player, el, play };
 }
 
@@ -112,6 +117,48 @@ describe('волна в мёртвой зоне: восстановление с
     noteOfflineBufferEnd(el);
     // Тот же вызов, тот же элемент — единственная разница в флаге онлайна.
     expect(player.playbackStalled).toBe(true);
+    expect(play).toHaveBeenCalledTimes(1);
+    const [start, source] = vi.mocked(play).mock.calls[0];
+    expect(start.source_id).toBe('d1');
+    expect(source).toBe('favorites');
+  });
+
+  it('OS-коннективити мертва (onLine=false): буферный факт сам переводит в офлайн и фолбэк идёт', () => {
+    const { player, el, play } = wire(true);
+    vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(false);
+
+    // Сокет ещё «онлайн» — по старому гейту факт был бы невидим до таймаута.
+    expect(useOnlineStore().isOnline).toBe(true);
+    expect(bufferDeadOffline(el)).toBe(false);
+    noteOfflineBufferEnd(el);
+    expect(useOnlineStore().isOnline).toBe(false);
+    expect(player.playbackStalled).toBe(true);
+    expect(play).toHaveBeenCalledTimes(1);
+    const [start, source] = vi.mocked(play).mock.calls[0];
+    expect(start.source_id).toBe('d1');
+    expect(source).toBe('favorites');
+  });
+});
+
+describe('волновой трек, ставший текущим под офлайном: автоуход из тупика (баг 78)', () => {
+  let pauseSpy: ReturnType<typeof vi.spyOn> | null = null;
+  beforeEach(() => {
+    vi.clearAllMocks();
+    // jsdom не умеет медиа-методы — глушим шум и следим за вызовами.
+    pauseSpy = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => undefined);
+    vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => undefined);
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+  });
+
+  it('loadSnapshot по неиграбельному треку: элемент глушится и сразу включается скачанное', async () => {
+    const { player, el, play } = wire(false);
+    expect(player.state.current_snapshot?.source_id).toBe('w1');
+    // Тот же вход, что у вотчера драйвера: эффективный снапшот сменился на
+    // волновой (нескачанный), а сеть уже мертва. Раньше драйвер глушил
+    // элемент и оставлял тишину до ручного шага — ended без src не приходит.
+    await loadSnapshot(waveTrack);
+    expect(el.hasAttribute('src')).toBe(false);
+    expect(pauseSpy).toHaveBeenCalled();
     expect(play).toHaveBeenCalledTimes(1);
     const [start, source] = vi.mocked(play).mock.calls[0];
     expect(start.source_id).toBe('d1');

@@ -404,6 +404,16 @@ export function applySocketState(payload: PlayerStatePayload): void {
   if (!payload?.state) return;
   if (serverStateApplied && payload.state.version <= b.getState().version) return;
   if (serverStateApplied && b.isActiveDevice()) {
+    // Офлайн-сессия (баг 78): серверный стейт протух ещё до офлайна — ни
+    // один broadcast в микро-онлайн (автопауза по потере presence, чужой
+    // репорт, смена трека) не подменяет локальный транспорт и не сжигает
+    // расхождение: текущим становился волновой (нескачанный) трек, а
+    // clearOfflineSession в полной подмене снимал защиту resync. Та же
+    // вилка, что в resync (offlineLocal).
+    if (isOfflineSession()) {
+      applyServerStateMerged(payload);
+      return;
+    }
     const mine = b.getState();
     const theirs = payload.state;
     const sameTrack = sameSnapshot(theirs.current_snapshot, mine.current_snapshot);

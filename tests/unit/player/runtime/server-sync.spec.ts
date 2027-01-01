@@ -219,6 +219,25 @@ describe('applySocketState: слияние по владению', () => {
     expect(world.state.current_snapshot).toEqual(track('b'));
     expect(world.state.is_playing).toBe(false);
   });
+
+  it('офлайн-сессия: broadcast с волновым треком сливается, подмены и сброса сессии нет (баг 78)', () => {
+    const { world, setState } = mockBridge();
+    applyServerState(payload({ version: 1, play_source: 'wave', current_snapshot: track('wave') }));
+    setState({ current_snapshot: track('local'), play_source: 'favorites', is_playing: true, position_seconds: 30 });
+    sessionMock.clearOfflineSession.mockClear();
+    sessionMock.isOfflineSession.mockReturnValue(true);
+    // Сервер всё ещё на волне: тот же волновой трек, но autopause по потере
+    // presence — is_playing=false, версия выросла. В микро-онлайн это раньше
+    // давало полную подмену + clearOfflineSession → протекание волны в офлайн.
+    applySocketState(
+      payload({ version: 2, play_source: 'wave', current_snapshot: track('wave'), is_playing: false, position_seconds: 5 }),
+    );
+    expect(world.state.current_snapshot).toEqual(track('local'));
+    expect(world.state.is_playing).toBe(true);
+    expect(world.state.play_source).toBe('favorites');
+    expect(world.state.version).toBe(2);
+    expect(sessionMock.clearOfflineSession).not.toHaveBeenCalled();
+  });
 });
 
 describe('applyCommandState', () => {
